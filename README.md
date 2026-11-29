@@ -53,6 +53,8 @@ See [Release History][history] for complete release notes and older versions.
 - [Development Environment Setup](#development-environment-setup)
   - [Install](#install)
   - [Update](#update)
+- [3rd Party Tools](#3rd-party-tools)
+- [License](#license)
 
 ## Overview
 
@@ -1040,7 +1042,7 @@ The third-party tools, libraries, and actions this project depends on.
 | [SQLite][sqlite-link] | Embedded relational database engine. |
 | [xUnit.Net][xunit-link] | Test framework for .NET. |
 
-## License <!-- omit from toc -->
+## License
 
 Licensed under the [MIT License][license]\
 ![GitHub License][license-shield]
