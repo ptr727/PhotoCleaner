@@ -26,6 +26,7 @@
         "csharp.debug.symbolOptions.searchNuGetOrgSymbolServer": true,
         "csharp.debug.symbolOptions.searchMicrosoftSymbolServer": true,
         "files.encoding": "utf8",
+        "markdown.extension.toc.levels": "2..3",
         "csharp.debug.justMyCode": false
     },
     "extensions": {
