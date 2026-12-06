@@ -12,6 +12,7 @@ Utility to prepare photos and videos for import into photo managers.
 
 [![Release Status][release-status-shield]][actions-link]\
 [![Docker Status][docker-status-shield]][actions-link]\
+[![Coverage][coverage-shield]][coverage-link]\
 [![Last Commit][last-commit-shield]][commits-link]
 
 ### Releases <!-- omit from toc -->
@@ -53,6 +54,8 @@ See [Release History][history] for complete release notes and older versions.
 - [Development Environment Setup](#development-environment-setup)
   - [Install](#install)
   - [Update](#update)
+- [3rd Party Tools](#3rd-party-tools)
+- [License](#license)
 
 ## Overview
 
@@ -954,7 +957,7 @@ immich-go upload from-folder --server=https://your.immich.server \
 
 ## Questions or Issues
 
-Ask questions in the [Discussions][discussions-link] forum and report bugs in [GitHub Issues][issues-link].
+Ask questions and report bugs in [GitHub Issues][issues-link].
 
 ## Development Environment Setup
 
@@ -1017,36 +1020,40 @@ dotnet outdated --upgrade:prompt
 
 The third-party tools, libraries, and actions this project depends on.
 
-| Tool | Role |
-| --- | --- |
-| [AwesomeAssertions][awesomeassertions-link] | Assertion library for .NET tests. |
-| [BenchmarkDotNet][benchmarkdotnet-link] | Benchmarking library for .NET. |
-| [CliWrap][cliwrap-link] | Process execution library for .NET. |
-| [Codecov][codecov-link] | Code coverage reporting service. |
-| [CSharpier][csharpier-link] | C# code formatter. |
-| [cspell][cspell-link] | Spell checker. |
-| [Docker Hub Description][docker-hub-description-link] | GitHub action that publishes a Docker Hub repository overview. |
-| [dotnet-outdated][dotnet-outdated-link] | Outdated NuGet dependency reporter. |
-| [editorconfig-checker][editorconfig-checker-link] | Line-ending and whitespace linter. |
-| [ExifTool][exiftool-link] | Media metadata reader and writer. |
-| [FFmpeg][ffmpeg-link] | Media transcoder. |
-| [GH Release][gh-release-link] | GitHub action that creates a release. |
-| [GitHub Actions][github-actions-link] | CI and automation runner. |
-| [GitHub Dependabot][dependabot-link] | Dependency update bot. |
-| [Husky.Net][husky-link] | Git hook manager for .NET. |
-| [markdownlint-cli2][markdownlint-link] | Markdown linter. |
-| [Nerdbank.GitVersioning][nbgv-link] | Version computation from git height. |
-| [Serilog][serilog-link] | Structured logging library for .NET. |
-| [SQLite][sqlite-link] | Embedded relational database engine. |
-| [xUnit.Net][xunit-link] | Test framework for .NET. |
+- [AwesomeAssertions][awesomeassertions-link]: Assertion library for .NET tests.
+- [BenchmarkDotNet][benchmarkdotnet-link]: Benchmarking library for .NET.
+- [CliWrap][cliwrap-link]: Process execution library for .NET.
+- [Codecov][codecov-link]: Coverage reporting service.
+- [CodeRabbit][coderabbit-link]: AI code review service.
+- [CSharpier][csharpier-link]: C# code formatter.
+- [cspell][cspell-link]: Spell checker.
+- [Docker][docker-link]: Container build and runtime platform.
+- [dotnet-outdated][dotnet-outdated-link]: Outdated NuGet dependency reporter.
+- [editorconfig-checker][editorconfig-checker-link]: Line-ending and whitespace linter.
+- [ExifTool][exiftool-link]: Media metadata reader and writer.
+- [FFmpeg][ffmpeg-link]: Media transcoder.
+- [GitHub Actions][github-actions-link]: CI and automation runner.
+- [GitHub Copilot][copilot-link]: AI coding assistant and code reviewer.
+- [GitHub Dependabot][dependabot-link]: Dependency update bot.
+- [Husky.Net][husky-link]: Git hook manager for .NET.
+- [Immich][immich-link]: Self-hosted photo and video management platform.
+- [markdownlint-cli2][markdownlint-link]: Markdown linter.
+- [Nerdbank.GitVersioning][nbgv-link]: Version computation from git height.
+- [Paths Filter][paths-filter-link]: GitHub action that filters jobs by changed paths.
+- [Qodo][qodo-link]: AI code review service.
+- [Serilog][serilog-link]: Structured logging library for .NET.
+- [SQLite][sqlite-link]: Embedded relational database engine.
+- [System.CommandLine][system-commandline-link]: Command-line parsing library for .NET.
+- [xUnit.Net][xunit-link]: Test framework for .NET.
 
-## License <!-- omit from toc -->
+## License
 
 Licensed under the [MIT License][license]\
 ![GitHub License][license-shield]
 
 <!-- Shields -->
 
+[coverage-shield]: https://img.shields.io/codecov/c/github/ptr727/PhotoCleaner/main?logo=codecov&label=Coverage
 [docker-develop-version-shield]: https://img.shields.io/docker/v/ptr727/photocleaner/develop?label=Docker%20Develop&logo=docker&color=orange
 [docker-latest-version-shield]: https://img.shields.io/docker/v/ptr727/photocleaner/latest?label=Docker%20Latest&logo=docker
 [docker-status-shield]: https://img.shields.io/github/actions/workflow/status/ptr727/PhotoCleaner/publish-release.yml?event=schedule&logo=github&label=Docker%20Build
@@ -1060,7 +1067,6 @@ Licensed under the [MIT License][license]\
 
 [actions-link]: https://github.com/ptr727/PhotoCleaner/actions
 [commits-link]: https://github.com/ptr727/PhotoCleaner/commits/main
-[discussions-link]: https://github.com/ptr727/PhotoCleaner/discussions
 [docker-hub-link]: https://hub.docker.com/r/ptr727/photocleaner
 [github-link]: https://github.com/ptr727/PhotoCleaner
 [issues-link]: https://github.com/ptr727/PhotoCleaner/issues
@@ -1077,16 +1083,18 @@ Licensed under the [MIT License][license]\
 [awesomeassertions-link]: https://awesomeassertions.org/
 [benchmarkdotnet-link]: https://benchmarkdotnet.org/
 [cliwrap-link]: https://github.com/Tyrrrz/CliWrap
-[codecov-link]: https://codecov.io/
+[codecov-link]: https://about.codecov.io/
+[coderabbit-link]: https://www.coderabbit.ai/
+[copilot-link]: https://github.com/features/copilot
+[coverage-link]: https://app.codecov.io/gh/ptr727/PhotoCleaner/tree/main
 [csharpier-link]: https://csharpier.com/
 [cspell-link]: https://cspell.org
 [dependabot-link]: https://github.com/dependabot
-[docker-hub-description-link]: https://github.com/marketplace/actions/docker-hub-description
+[docker-link]: https://www.docker.com/
 [dotnet-outdated-link]: https://github.com/dotnet-outdated/dotnet-outdated
 [editorconfig-checker-link]: https://github.com/editorconfig-checker/editorconfig-checker
 [exiftool-link]: https://exiftool.org/
 [ffmpeg-link]: https://www.ffmpeg.org/
-[gh-release-link]: https://github.com/marketplace/actions/gh-release
 [github-actions-link]: https://github.com/actions
 [husky-link]: https://alirezanet.github.io/Husky.Net/
 [immich-cli-link]: https://docs.immich.app/features/command-line-interface
@@ -1094,7 +1102,10 @@ Licensed under the [MIT License][license]\
 [immich-link]: https://immich.app
 [markdownlint-link]: https://github.com/DavidAnson/markdownlint-cli2
 [nbgv-link]: https://github.com/dotnet/Nerdbank.GitVersioning
+[paths-filter-link]: https://github.com/dorny/paths-filter
+[qodo-link]: https://www.qodo.ai/
 [rclone-link]: https://rclone.org
 [serilog-link]: https://serilog.net/
 [sqlite-link]: https://www.sqlite.org/
+[system-commandline-link]: https://github.com/dotnet/command-line-api
 [xunit-link]: https://xunit.net/
