@@ -957,7 +957,7 @@ immich-go upload from-folder --server=https://your.immich.server \
 
 ## Questions or Issues
 
-Ask questions in the [Discussions][discussions-link] forum and report bugs in [GitHub Issues][issues-link].
+Ask questions and report bugs in [GitHub Issues][issues-link].
 
 ## Development Environment Setup
 
@@ -1067,7 +1067,6 @@ Licensed under the [MIT License][license]\
 
 [actions-link]: https://github.com/ptr727/PhotoCleaner/actions
 [commits-link]: https://github.com/ptr727/PhotoCleaner/commits/main
-[discussions-link]: https://github.com/ptr727/PhotoCleaner/discussions
 [docker-hub-link]: https://hub.docker.com/r/ptr727/photocleaner
 [github-link]: https://github.com/ptr727/PhotoCleaner
 [issues-link]: https://github.com/ptr727/PhotoCleaner/issues
