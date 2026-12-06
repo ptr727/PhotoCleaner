@@ -23,8 +23,7 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
     // -- Live photo pairing through the catalog --------------------------------
 
     [Fact]
-    public async Task ExecuteAsync_DifferingStems_DeletesVideo()
-    {
+    public async Task ExecuteAsync_DifferingStems_DeletesVideo() =>
         // The rclone mirror inserts an asset id into a colliding name, so the stems differ.
         await RunPairAsync(
             "IMG_1234.heic",
@@ -33,11 +32,9 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             "uuid-differing-stems",
             expected: ProcessTask.ProcessResult.Deleted
         );
-    }
 
     [Fact]
-    public async Task ExecuteAsync_DifferentDateFolders_DeletesVideo()
-    {
+    public async Task ExecuteAsync_DifferentDateFolders_DeletesVideo() =>
         await RunPairAsync(
             Path.Combine("2024", "01", "01", "IMG_1234.heic"),
             Path.Combine("2024", "01", "02", "IMG_1234.mp4"),
@@ -45,7 +42,6 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             "uuid-folders",
             expected: ProcessTask.ProcessResult.Deleted
         );
-    }
 
     [Fact]
     public async Task ExecuteAsync_AssetIdWithPlusAndFullwidthSlash_DeletesVideo()
@@ -62,8 +58,7 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
     }
 
     [Fact]
-    public async Task ExecuteAsync_StillRemovedFromDiskButCatalogued_DeletesVideo()
-    {
+    public async Task ExecuteAsync_StillRemovedFromDiskButCatalogued_DeletesVideo() =>
         await RunPairAsync(
             "IMG_1234.heic",
             "IMG_1234_QWJj.mp4",
@@ -72,11 +67,9 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             expected: ProcessTask.ProcessResult.Deleted,
             deleteStillBeforeProcess: true
         );
-    }
 
     [Fact]
-    public async Task ExecuteAsync_VideoWithoutContentIdentifier_KeepsVideo()
-    {
+    public async Task ExecuteAsync_VideoWithoutContentIdentifier_KeepsVideo() =>
         await RunPairAsync(
             "IMG_1234.heic",
             "IMG_1234_QWJj.mp4",
@@ -84,11 +77,9 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             null,
             expected: ProcessTask.ProcessResult.Success
         );
-    }
 
     [Fact]
-    public async Task ExecuteAsync_NonMatchingContentIdentifier_KeepsVideo()
-    {
+    public async Task ExecuteAsync_NonMatchingContentIdentifier_KeepsVideo() =>
         await RunPairAsync(
             "IMG_1234.heic",
             "IMG_1234_QWJj.mp4",
@@ -96,11 +87,9 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             "uuid-video-BBB",
             expected: ProcessTask.ProcessResult.Success
         );
-    }
 
     [Fact]
-    public async Task ExecuteAsync_NoDatabaseAndDifferingStems_KeepsVideo()
-    {
+    public async Task ExecuteAsync_NoDatabaseAndDifferingStems_KeepsVideo() =>
         // Without a database the lookup stays the same-folder name match.
         await RunPairAsync(
             "IMG_1234.heic",
@@ -110,11 +99,9 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             expected: ProcessTask.ProcessResult.Success,
             useDatabase: false
         );
-    }
 
     [Fact]
-    public async Task ExecuteAsync_NoDatabaseAndSameStem_DeletesVideo()
-    {
+    public async Task ExecuteAsync_NoDatabaseAndSameStem_DeletesVideo() =>
         await RunPairAsync(
             "IMG_1234.heic",
             "IMG_1234.mp4",
@@ -123,7 +110,6 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             expected: ProcessTask.ProcessResult.Deleted,
             useDatabase: false
         );
-    }
 
     [Fact]
     public async Task ExecuteAsync_StillCatalogedAsHeifThenRenamedToHeic_DeletesVideo()
@@ -165,8 +151,7 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
     }
 
     [Fact]
-    public async Task ExecuteAsync_NoDatabaseAndHeifCompanion_DeletesVideo()
-    {
+    public async Task ExecuteAsync_NoDatabaseAndHeifCompanion_DeletesVideo() =>
         await RunPairAsync(
             "IMG_1234.heif",
             "IMG_1234.mp4",
@@ -175,7 +160,6 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             expected: ProcessTask.ProcessResult.Deleted,
             useDatabase: false
         );
-    }
 
     // -- Catalog columns -------------------------------------------------------
 

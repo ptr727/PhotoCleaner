@@ -12,6 +12,7 @@ Utility to prepare photos and videos for import into photo managers.
 
 [![Release Status][release-status-shield]][actions-link]\
 [![Docker Status][docker-status-shield]][actions-link]\
+[![Coverage][coverage-shield]][coverage-link]\
 [![Last Commit][last-commit-shield]][commits-link]
 
 ### Releases <!-- omit from toc -->
@@ -1052,6 +1053,7 @@ Licensed under the [MIT License][license]\
 
 <!-- Shields -->
 
+[coverage-shield]: https://img.shields.io/codecov/c/github/ptr727/PhotoCleaner/main?logo=codecov&label=Coverage
 [docker-develop-version-shield]: https://img.shields.io/docker/v/ptr727/photocleaner/develop?label=Docker%20Develop&logo=docker&color=orange
 [docker-latest-version-shield]: https://img.shields.io/docker/v/ptr727/photocleaner/latest?label=Docker%20Latest&logo=docker
 [docker-status-shield]: https://img.shields.io/github/actions/workflow/status/ptr727/PhotoCleaner/publish-release.yml?event=schedule&logo=github&label=Docker%20Build
@@ -1085,6 +1087,7 @@ Licensed under the [MIT License][license]\
 [codecov-link]: https://about.codecov.io/
 [coderabbit-link]: https://www.coderabbit.ai/
 [copilot-link]: https://github.com/features/copilot
+[coverage-link]: https://app.codecov.io/gh/ptr727/PhotoCleaner/tree/main
 [csharpier-link]: https://csharpier.com/
 [cspell-link]: https://cspell.org
 [dependabot-link]: https://github.com/dependabot

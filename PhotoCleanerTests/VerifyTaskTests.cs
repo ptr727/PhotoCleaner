@@ -566,11 +566,9 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
         };
 
     [Fact]
-    public void ImmichImage_UsesReleaseTag()
-    {
+    public void ImmichImage_UsesReleaseTag() =>
         // Immich publishes no :latest tag, so a wrong tag here fails preflight on every run.
         VerifyTask.ImmichImage.Should().Be("ghcr.io/immich-app/immich-server:release");
-    }
 
     [Fact]
     public void VerifyScript_ReferencesImmichOwnModules()
