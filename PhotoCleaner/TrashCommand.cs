@@ -17,22 +17,20 @@ internal sealed class TrashCommand(
                         options.TrashDbFile,
                         async trashDatabase =>
                         {
-                            if (trashDatabase is null)
-                            {
-                                throw new InvalidOperationException(
+                            return trashDatabase is null
+                                ? throw new InvalidOperationException(
                                     "Trash database path is required (--trashdb)"
-                                );
-                            }
-
-                            return await DatabaseScope
-                                .RunAsync(
-                                    options.DbFile,
-                                    processDatabase => SyncAsync(trashDatabase, processDatabase),
-                                    readOnly: true,
-                                    label: "process database",
-                                    cancellationToken: cancellationToken
                                 )
-                                .ConfigureAwait(false);
+                                : await DatabaseScope
+                                    .RunAsync(
+                                        options.DbFile,
+                                        processDatabase =>
+                                            SyncAsync(trashDatabase, processDatabase),
+                                        readOnly: true,
+                                        label: "process database",
+                                        cancellationToken: cancellationToken
+                                    )
+                                    .ConfigureAwait(false);
                         },
                         cancellationToken: cancellationToken
                     )

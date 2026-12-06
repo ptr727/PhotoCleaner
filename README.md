@@ -12,6 +12,7 @@ Utility to prepare photos and videos for import into photo managers.
 
 [![Release Status][release-status-shield]][actions-link]\
 [![Docker Status][docker-status-shield]][actions-link]\
+[![Coverage][coverage-shield]][coverage-link]\
 [![Last Commit][last-commit-shield]][commits-link]
 
 ### Releases <!-- omit from toc -->
@@ -956,7 +957,7 @@ immich-go upload from-folder --server=https://your.immich.server \
 
 ## Questions or Issues
 
-Ask questions in the [Discussions][discussions-link] forum and report bugs in [GitHub Issues][issues-link].
+Ask questions and report bugs in [GitHub Issues][issues-link].
 
 ## Development Environment Setup
 
@@ -1052,6 +1053,7 @@ Licensed under the [MIT License][license]\
 
 <!-- Shields -->
 
+[coverage-shield]: https://img.shields.io/codecov/c/github/ptr727/PhotoCleaner/main?logo=codecov&label=Coverage
 [docker-develop-version-shield]: https://img.shields.io/docker/v/ptr727/photocleaner/develop?label=Docker%20Develop&logo=docker&color=orange
 [docker-latest-version-shield]: https://img.shields.io/docker/v/ptr727/photocleaner/latest?label=Docker%20Latest&logo=docker
 [docker-status-shield]: https://img.shields.io/github/actions/workflow/status/ptr727/PhotoCleaner/publish-release.yml?event=schedule&logo=github&label=Docker%20Build
@@ -1065,7 +1067,6 @@ Licensed under the [MIT License][license]\
 
 [actions-link]: https://github.com/ptr727/PhotoCleaner/actions
 [commits-link]: https://github.com/ptr727/PhotoCleaner/commits/main
-[discussions-link]: https://github.com/ptr727/PhotoCleaner/discussions
 [docker-hub-link]: https://hub.docker.com/r/ptr727/photocleaner
 [github-link]: https://github.com/ptr727/PhotoCleaner
 [issues-link]: https://github.com/ptr727/PhotoCleaner/issues
@@ -1085,6 +1086,7 @@ Licensed under the [MIT License][license]\
 [codecov-link]: https://about.codecov.io/
 [coderabbit-link]: https://www.coderabbit.ai/
 [copilot-link]: https://github.com/features/copilot
+[coverage-link]: https://app.codecov.io/gh/ptr727/PhotoCleaner/tree/main
 [csharpier-link]: https://csharpier.com/
 [cspell-link]: https://cspell.org
 [dependabot-link]: https://github.com/dependabot
