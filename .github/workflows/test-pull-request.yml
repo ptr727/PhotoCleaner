@@ -51,7 +51,7 @@ jobs:
 
   validate:
     name: Validate sources job
-    uses: ptr727/ProjectTemplate/.github/workflows/validate-task.yml@5020c1638fdbc45d6e3f5f6d0649492304144d60 # 2.0.1711
+    uses: ptr727/ProjectTemplate/.github/workflows/validate-task.yml@40269051daea8d7dbfb09fc9891e063821f34b74 # 2.0.1740
     permissions:
       contents: read
     secrets:
@@ -64,7 +64,7 @@ jobs:
     name: Smoke build job
     needs: [changes]
     if: needs.changes.outputs.release == 'true'
-    uses: ptr727/ProjectTemplate/.github/workflows/build-release-task.yml@5020c1638fdbc45d6e3f5f6d0649492304144d60 # 2.0.1711
+    uses: ptr727/ProjectTemplate/.github/workflows/build-release-task.yml@40269051daea8d7dbfb09fc9891e063821f34b74 # 2.0.1740
     permissions:
       contents: read
     secrets:
