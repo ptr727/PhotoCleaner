@@ -1,5 +1,6 @@
 name: Publish project release action
 
+# Publishing model: scheduled.
 # Scheduled + on-demand publisher, one run = one branch (the trigger ref). The weekly schedule rebuilds
 # `main` only (native binaries + multi-arch Docker image + GitHub release; refreshes the `latest` image and
 # its `dotnet/runtime:10.0-alpine` base for CVEs). A manual dispatch publishes the branch it is started from (main =>
@@ -34,7 +35,7 @@ jobs:
   # The schedule always publishes, matching this workflow's own trigger.
   plan:
     name: Plan release job
-    uses: ptr727/ProjectTemplate/.github/workflows/publish-plan-task.yml@f30e41081927241ce3a01011c323db23ae5f1cb1 # 2.0.1752
+    uses: ptr727/ProjectTemplate/.github/workflows/publish-plan-task.yml@417a4aef12d2780c7e92d8663422ce12009f0042 # 2.0.1828
     with:
       event_name: ${{ github.event_name }}
       actor: ${{ github.actor }}
@@ -46,9 +47,10 @@ jobs:
     name: Validate job
     needs: [plan]
     if: ${{ needs.plan.outputs.publish == 'true' }}
-    uses: ptr727/ProjectTemplate/.github/workflows/validate-task.yml@f30e41081927241ce3a01011c323db23ae5f1cb1 # 2.0.1752
+    uses: ptr727/ProjectTemplate/.github/workflows/validate-task.yml@417a4aef12d2780c7e92d8663422ce12009f0042 # 2.0.1828
     permissions:
       contents: read
+      pull-requests: read
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
@@ -61,7 +63,7 @@ jobs:
     needs: [plan, validate]
     if: >-
       ${{ needs.plan.outputs.publish == 'true' && needs.validate.result == 'success' }}
-    uses: ptr727/ProjectTemplate/.github/workflows/build-release-task.yml@f30e41081927241ce3a01011c323db23ae5f1cb1 # 2.0.1752
+    uses: ptr727/ProjectTemplate/.github/workflows/build-release-task.yml@417a4aef12d2780c7e92d8663422ce12009f0042 # 2.0.1828
     permissions:
       contents: write
       # actions: write lets the reusable github-release job delete its release-asset-* transfer artifacts (D5.1).
@@ -91,7 +93,7 @@ jobs:
     if: ${{ needs.publish.result == 'success' }}
     permissions:
       contents: read
-    uses: ptr727/ProjectTemplate/.github/workflows/publish-docker-readme-task.yml@f30e41081927241ce3a01011c323db23ae5f1cb1 # 2.0.1752
+    uses: ptr727/ProjectTemplate/.github/workflows/publish-docker-readme-task.yml@417a4aef12d2780c7e92d8663422ce12009f0042 # 2.0.1828
     secrets:
       DOCKER_HUB_USERNAME: ${{ secrets.DOCKER_HUB_USERNAME }}
       DOCKER_HUB_ACCESS_TOKEN: ${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}
