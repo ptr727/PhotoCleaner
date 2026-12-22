@@ -283,7 +283,8 @@ Options:
   the skipped date.
   - For `process`, only a converted file is dated, and only when its source has no date. The date
     comes from the source's file name, or else from its folders below `--path`:
-    - A folder such as `2009-01-02`, or nested folders such as `2009/01/02`, give that day.
+    - A folder named `2009-01-02`, `2009_01_02`, or `20090102` gives that day, and so do nested
+      folders such as `2009/01/02`.
     - A year folder with no full date below or above it, as in `2009/01`, gives January 1.
     - Any other folder gives no date, and the output stays undated with a warning.
 
