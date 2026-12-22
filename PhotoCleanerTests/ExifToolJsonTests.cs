@@ -67,6 +67,9 @@ public sealed class ExifToolJsonTests
             new ExifToolJson { H264DateTimeOriginal = "2024:01:15 12:30:45" },
             new ExifToolJson { ASFCreationDate = "2024:01:15 12:30:45" },
             new ExifToolJson { MatroskaDateTimeOriginal = "2024:01:15 12:30:45" },
+            new ExifToolJson { XMPDateTimeOriginal = "2024:01:15 12:30:45" },
+            new ExifToolJson { XMPDateCreated = "2024:01:15 12:30:45" },
+            new ExifToolJson { CompositeDateTimeCreated = "2024:01:15 12:30:45-08:00" },
         ];
 
     public static TheoryData<ExifToolJson, string> GetDateString_SingleFieldData =>
@@ -439,6 +442,31 @@ public sealed class ExifToolJsonTests
         json.GetDateString().Should().Be("2024:01:21 18:00:00");
         json.GetDate().Should().Be(new DateTime(2024, 1, 21, 18, 0, 0));
     }
+
+    [Fact]
+    public void GetDateString_PrioritizesRiffOverXmpAndIptcOriginalDates()
+    {
+        ExifToolJson json = new()
+        {
+            RIFFDateTimeOriginal = "2024:01:21 18:00:00",
+            XMPDateTimeOriginal = "2024:01:22 18:00:00",
+            XMPDateCreated = "2024:01:23 18:00:00",
+            CompositeDateTimeCreated = "2024:01:24 18:00:00",
+        };
+
+        json.GetDateString().Should().Be("2024:01:21 18:00:00");
+    }
+
+    [Theory]
+    [InlineData("2020:01:02 03:04:05+02:00", true)]
+    [InlineData("2020:01:02 03:04-11:30", true)]
+    [InlineData("2020:01:02 03:04:05.25Z", true)]
+    [InlineData("2020:01:02 03:04:05", false)]
+    [InlineData("2020:01:02 03:04", false)]
+    [InlineData("2020:01:02 03:04:05.123456", false)]
+    [InlineData("", false)]
+    public void HasOffset_ReturnsWhetherTheDateRecordsOne(string value, bool expected) =>
+        ExifToolJson.HasOffset(value).Should().Be(expected);
 
     [Fact]
     public void GetDateString_WhenFirstDateIsZero_ReturnsNextDateThatParses()

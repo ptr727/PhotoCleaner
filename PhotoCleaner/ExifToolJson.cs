@@ -130,6 +130,9 @@ public sealed class ExifToolJson
     [JsonPropertyName("XMP:Subject")]
     public string[]? XMPSubject { get; set; }
 
+    [JsonPropertyName("XMP:DateTimeOriginal")]
+    public string? XMPDateTimeOriginal { get; set; }
+
     [JsonPropertyName("XMP:DateCreated")]
     public string? XMPDateCreated { get; set; }
 
@@ -192,21 +195,29 @@ public sealed class ExifToolJson
     {
         foreach (string dateStr in GetDateStrings())
         {
-            if (
-                DateTimeOffset.TryParseExact(
-                    TrimFraction(dateStr),
-                    s_exifDateFormats,
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal,
-                    out DateTimeOffset date
-                )
-            )
+            if (ParseDate(dateStr) is { } date)
             {
                 return (dateStr, date.DateTime);
             }
         }
         return null;
     }
+
+    // A date without an offset parses with a zero offset, so the result alone does not say whether one was recorded.
+    internal static DateTimeOffset? ParseDate(string dateStr) =>
+        DateTimeOffset.TryParseExact(
+            TrimFraction(dateStr),
+            s_exifDateFormats,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal,
+            out DateTimeOffset date
+        )
+            ? date
+            : null;
+
+    // True for a date that ends in Z or in an offset such as +02:00.
+    internal static bool HasOffset(string dateStr) =>
+        dateStr.EndsWith('Z') || (dateStr.Length > 6 && dateStr[^6] is '+' or '-');
 
     private static string TrimFraction(string dateStr)
     {
@@ -267,6 +278,18 @@ public sealed class ExifToolJson
         if (!string.IsNullOrEmpty(RIFFDateTimeOriginal))
         {
             yield return RIFFDateTimeOriginal;
+        }
+        if (!string.IsNullOrEmpty(XMPDateTimeOriginal))
+        {
+            yield return XMPDateTimeOriginal;
+        }
+        if (!string.IsNullOrEmpty(XMPDateCreated))
+        {
+            yield return XMPDateCreated;
+        }
+        if (!string.IsNullOrEmpty(CompositeDateTimeCreated))
+        {
+            yield return CompositeDateTimeCreated;
         }
     }
 

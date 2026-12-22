@@ -13,6 +13,13 @@ Utility to prepare photos and videos for import into photo managers.
 - The exiftool metadata read now always passes `-validate`:
   - Files exiftool reports errors on are marked invalid by `process` and skipped by `import`.
   - Validation warnings are logged at debug level only, because many healthy files do produce warnings.
+- `import --datepath` reads more names, and reads them more strictly:
+  - The time in an `_iOS` file name is written as UTC, with its offset.
+  - A time after a hyphen, after a space, or with no separator is kept, where the photo was dated midnight before.
+  - A date has to stand alone in the name, so part of a longer number is not a date.
+  - The directory nearest the file gives the date, where the outermost one did before.
+- A date held only in `XMP:DateTimeOriginal`, `XMP:DateCreated`, or the IPTC date counts as an embedded date.
+- A converted video keeps the right moment when its source date has a time zone offset.
 - **Breaking**:
   - Commands now exit `2` when they complete with per-file failures, where `process` previously exited `0`. `0` still means success and `1` still means the command could not run.
   - `trash` exits `2` when pagination stops early and the trash database ends up short of the server, where it previously reported success.

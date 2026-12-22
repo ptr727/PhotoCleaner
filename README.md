@@ -272,8 +272,10 @@ Options:
   same remove-then-add pattern as `--tagpath`. Can be combined with `--tagpath`, and both sets of
   tags are merged. Only types in the same write list are tagged, as with `--tagpath`.
 - `--datepath`: optional (`import` only). When a file has no embedded creation date, infers
-  one from the filename or directory path structure (via `DateFromPath`) and writes it to the
-  destination file before restoring mtime. Opt-in because writing to files is destructive and
+  one from the filename or directory path structure (via `DateFromPath`). It writes that date to
+  the destination file before restoring mtime. The time in an iPhone name such as
+  `20210502_200152957_iOS.jpg` is UTC, so it is written with a `+00:00` offset. Any other time is
+  written with no offset, since its zone is unknown. A year directory alone gives January 1. Opt-in because writing to files is destructive and
   the source path context is only available during `import` (before files move to date-based
   directories). A type outside that write list imports without the date, with a warning naming
   the skipped date.

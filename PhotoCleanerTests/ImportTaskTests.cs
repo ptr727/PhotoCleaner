@@ -1840,7 +1840,85 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    [Theory]
+    [InlineData("a.mp4", "2021:05:02 20:01:52+02:00", "-QuickTime:CreateDate=2021:05:02 18:01:52")]
+    [InlineData("a.mov", "2021:05:02 23:01:52-08:00", "-QuickTime:CreateDate=2021:05:03 07:01:52")]
+    [InlineData("a.mp4", "2021:05:02 20:01:52.5Z", "-QuickTime:CreateDate=2021:05:02 20:01:52")]
+    [InlineData("a.mp4", "2021:05:02 20:01:52", "-QuickTime:CreateDate=2021:05:02 20:01:52")]
+    [InlineData("a.jpg", "2021:05:02 20:01:52+00:00", "-EXIF:OffsetTimeOriginal=+00:00")]
+    [InlineData("a.jpg", "2021:05:02 20:01:52Z", "-EXIF:OffsetTimeDigitized=+00:00")]
+    [InlineData("a.jpg", "2021:05:02 20:01:52-03:30", "-EXIF:OffsetTimeOriginal=-03:30")]
+    [InlineData("a.gif", "2021:05:02 20:01:52+00:00", "-XMP:CreateDate=2021:05:02 20:01:52+00:00")]
+    public void CreateDateArguments_KeepsTheInstant(string file, string date, string expected) =>
+        MediaUtilities.CreateDateArguments(date, file).Should().Contain(expected);
+
+    [Theory]
+    [InlineData("a.jpg", "2021:05:02 20:01:52")]
+    [InlineData("a.gif", "2021:05:02 20:01:52+00:00")]
+    [InlineData("a.mp4", "2021:05:02 20:01:52+02:00")]
+    public void CreateDateArguments_WithoutAnExifOffset_WritesNone(string file, string date) =>
+        MediaUtilities
+            .CreateDateArguments(date, file)
+            .Should()
+            .NotContain(argument => argument.Contains("OffsetTime", StringComparison.Ordinal));
+
     // -- datePath: missing EXIF date inferred from path -----------------------
+
+    [Theory]
+    [InlineData("20210502_030000000_iOS.jpg", "2021:05:02 03:00:00", "+00:00")]
+    [InlineData("20210502_030000.jpg", "2021:05:02 03:00:00", "")]
+    public async Task ExecuteAsync_DatePath_WritesTheOffsetOnlyForAnIosName(
+        string name,
+        string expectedDate,
+        string expectedOffset
+    )
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            string jpg = Path.Combine(srcDir, name);
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), jpg);
+
+            ImportTask task = new(
+                CreateOptions(outDir, datePath: true),
+                database: null,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            (int organized, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
+                [jpg],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            organized.Should().Be(1);
+            failed.Should().Be(0);
+            string dest = Path.Combine(outDir, "2021-05", name);
+            BufferedCommandResult tags = await Cli.Wrap("exiftool")
+                .WithArguments([
+                    "-s3",
+                    "-f",
+                    "-EXIF:DateTimeOriginal",
+                    "-EXIF:CreateDate",
+                    "-EXIF:OffsetTimeOriginal",
+                    "-EXIF:OffsetTimeDigitized",
+                    dest,
+                ])
+                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+            string offset = expectedOffset.Length == 0 ? "-" : expectedOffset;
+            tags.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => line.Trim())
+                .Should()
+                .Equal(expectedDate, expectedDate, offset, offset);
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
 
     [Fact]
     public async Task ExecuteAsync_DateWriteFails_CountsFailedAndRemovesCopy()

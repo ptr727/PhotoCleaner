@@ -26,7 +26,19 @@ public sealed class DateInferenceTests
     [InlineData("WhatsApp Image 2024-06-30 at 12.00.00 AM.jpg", "2024:06:30 00:00:00")]
     [InlineData("WhatsApp Image 2024-06-30 at 12.30.00 PM.jpg", "2024:06:30 12:30:00")]
     [InlineData("IMG_2023-01-01_New_Year.jpg", "2023:01:01 00:00:00")]
-    [InlineData("Video_2022-06-15_12-30-45_HD.mp4", "2022:06:15 00:00:00")] // _12 is only 2 digits
+    [InlineData("Video_2022-06-15_12-30-45_HD.mp4", "2022:06:15 12:30:45")]
+    [InlineData("Screenshot_20210502-200152.png", "2021:05:02 20:01:52")]
+    [InlineData("20210502200152.jpg", "2021:05:02 20:01:52")]
+    [InlineData("2021-05-02 20.01.52.jpg", "2021:05:02 20:01:52")]
+    [InlineData("2021_05_02_20_01_52.jpg", "2021:05:02 20:01:52")]
+    [InlineData("Screenshot 2023-12-25 at 22.30.15.png", "2023:12:25 22:30:15")]
+    [InlineData("WhatsApp Image 2024-06-30 at 13.30.00 PM.jpg", "2024:06:30 00:00:00")] // No hour 13 PM
+    [InlineData("20210502_246060.jpg", "2021:05:02 00:00:00")] // Impossible time keeps the date
+    [InlineData("55359129300_20150704_120000.jpg", "2015:07:04 12:00:00")] // An ID number comes first
+    [InlineData("12345678_20150704.jpg", "2015:07:04 00:00:00")] // 1234-56-78 is no date
+    [InlineData("17760704_20150704.jpg", "2015:07:04 00:00:00")] // The first date is implausible
+    [InlineData("20151340_2015-07-04.jpg", "2015:07:04 00:00:00")]
+    [InlineData("20150704_20160805.jpg", "2015:07:04 00:00:00")] // A second date is not a time
     [InlineData("Backup_2021-03-20_evening.jpg", "2021:03:20 00:00:00")]
     [InlineData("20240229_120000.jpg", "2024:02:29 12:00:00")] // leap year
     [InlineData("20230228_120000.jpg", "2023:02:28 12:00:00")]
@@ -59,6 +71,10 @@ public sealed class DateInferenceTests
     [InlineData("IMG-2023-13-01.jpg")] // Month 13
     [InlineData("VID-2022-06-32.jpg")] // Day 32
     [InlineData("20240230_120000.jpg")] // February 30th compact
+    [InlineData("20150704123_n.jpg")] // Part of a longer number
+    [InlineData("99920150704.jpg")]
+    [InlineData("120210-05-02.jpg")]
+    [InlineData("2021-05_02.jpg")] // Mixed separators
     public void ExtractDateFromFilename_InvalidOrNoDate_ReturnsNull(string filename)
     {
         // Act
@@ -126,6 +142,29 @@ public sealed class DateInferenceTests
     }
 
     [Theory]
+    [InlineData("/import/2026-01-26/2015/2015-07-04/a.jpg", "2015:07:04 00:00:00")]
+    [InlineData("/import/20260126/2015/07/04/a.jpg", "2015:07:04 00:00:00")]
+    [InlineData("/import/2026-01-26/trip/a.jpg", "2026:01:26 00:00:00")]
+    [InlineData("/import/2020-01-01/2015-07-04/a.jpg", "2015:07:04 00:00:00")] // Adjacent directories
+    [InlineData("/import/2015-07-04/2015-13-01/a.jpg", "2015:07:04 00:00:00")] // The nearest is no date
+    [InlineData("/import/2015-07-04/2099-01-01/a.jpg", "2015:07:04 00:00:00")] // The nearest is in the future
+    [InlineData("/import/2020/2015/a.jpg", "2015:01:01 00:00:00")]
+    [InlineData("/import/2015/9999/a.jpg", "2015:01:01 00:00:00")]
+    [InlineData("/import/2015-07-04/2020/a.jpg", "2015:07:04 00:00:00")] // A full date beats a year
+    public void ExtractDateFromPath_SeveralDates_ReturnsTheNearestPlausibleDate(
+        string fullPath,
+        string expectedDateString
+    )
+    {
+        DateTime? result = PhotoCleaner.DateFromPath.ExtractDateFromPath(fullPath);
+
+        result
+            ?.ToString("yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture)
+            .Should()
+            .Be(expectedDateString);
+    }
+
+    [Theory]
     [InlineData("random/path/file.jpg")]
     [InlineData("no/date/in/path.mov")]
     [InlineData("photos/not_a_date/image.png")]
@@ -180,6 +219,12 @@ public sealed class DateInferenceTests
         result.Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(3, false)]
+    public void IsDateValid_DaysAhead_RejectsAFutureDate(int days, bool expected) =>
+        PhotoCleaner.DateFromPath.IsDateValid(DateTime.UtcNow.AddDays(days)).Should().Be(expected);
+
     [Fact]
     public void IsDateValid_FutureYear_ReturnsFalse()
     {
@@ -206,6 +251,25 @@ public sealed class DateInferenceTests
         // Assert
         result.Should().BeTrue();
         createdDate.Should().Be(expectedDate);
+    }
+
+    [Theory]
+    [InlineData("a/20210502_200152957_iOS.jpg", "2021:05:02 20:01:52+00:00")]
+    [InlineData("a/20210502_200152957_iOS-1747.jpg", "2021:05:02 20:01:52+00:00")]
+    [InlineData("a/20210502_200152957_ios.mp4", "2021:05:02 20:01:52+00:00")]
+    [InlineData("a/Foo_2021-05-02_200152957_iOS.jpg", "2021:05:02 20:01:52+00:00")]
+    [InlineData("a/20210502_200152957.jpg", "2021:05:02 20:01:52")]
+    [InlineData("a/20210502_200152957_iOSphere.jpg", "2021:05:02 20:01:52")]
+    [InlineData("a/20210502_iOS.jpg", "2021:05:02 00:00:00")] // No time to read as UTC
+    [InlineData("a/20210502_996060957_iOS.jpg", "2021:05:02 00:00:00")]
+    [InlineData("photos/2021/05/02/iOS.jpg", "2021:05:02 00:00:00")]
+    public void InferCreatedDate_OnlyAnIosTimeCarriesTheUtcOffset(string path, string expected)
+    {
+        string createdDate = string.Empty;
+
+        PhotoCleaner.DateFromPath.InferCreatedDate(path, ref createdDate).Should().BeTrue();
+
+        createdDate.Should().Be(expected);
     }
 
     [Theory]

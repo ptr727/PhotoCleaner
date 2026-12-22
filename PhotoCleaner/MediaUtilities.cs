@@ -287,11 +287,20 @@ internal static class MediaUtilities
                 && count > 0
             );
 
-    private static string[] CreateDateArguments(string createdDate, string outputFile)
+    // QuickTime dates are UTC with no offset, so a date that records an offset is converted.
+    // EXIF keeps the offset in tags of its own.
+    internal static string[] CreateDateArguments(string createdDate, string outputFile)
     {
         string extension = Path.GetExtension(outputFile);
+        DateTimeOffset? zoned = ExifToolJson.HasOffset(createdDate)
+            ? ExifToolJson.ParseDate(createdDate)
+            : null;
         if (s_quicktimeExtensions.Contains(extension))
         {
+            createdDate = zoned?.UtcDateTime.ToString(
+                "yyyy:MM:dd HH:mm:ss",
+                CultureInfo.InvariantCulture
+            ) ?? createdDate;
             return
             [
                 "-overwrite_original",
@@ -301,14 +310,18 @@ internal static class MediaUtilities
             ];
         }
 
-        string group = string.Equals(extension, ".gif", StringComparison.OrdinalIgnoreCase)
-            ? "XMP"
-            : "EXIF";
+        bool isGif = string.Equals(extension, ".gif", StringComparison.OrdinalIgnoreCase);
+        string group = isGif ? "XMP" : "EXIF";
+        string? offset = isGif ? null : zoned?.ToString("zzz", CultureInfo.InvariantCulture);
+        string[] offsetArguments = offset is null
+            ? []
+            : [$"-EXIF:OffsetTimeDigitized={offset}", $"-EXIF:OffsetTimeOriginal={offset}"];
         return
         [
             "-overwrite_original",
             $"-{group}:CreateDate={createdDate}",
             $"-{group}:DateTimeOriginal={createdDate}",
+            .. offsetArguments,
             outputFile,
         ];
     }
