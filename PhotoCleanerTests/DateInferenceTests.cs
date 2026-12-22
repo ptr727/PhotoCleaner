@@ -41,6 +41,11 @@ public sealed class DateInferenceTests
     [InlineData("Screenshot 2023-12-25 223015.png", "2023:12:25 22:30:15")]
     [InlineData("signal-2021-05-02-200152.jpg", "2021:05:02 20:01:52")]
     [InlineData("20210502 200152.jpg", "2021:05:02 20:01:52")]
+    [InlineData("Screen Shot 2019-04-12 at 2.32.11 p.m..png", "2019:04:12 14:32:11")]
+    [InlineData("Screen Shot 2019-04-12 at 12.32.11 a.m..png", "2019:04:12 00:32:11")]
+    [InlineData("2019-04-12 02.32.11 PM.jpg", "2019:04:12 14:32:11")]
+    [InlineData("20190412 02.32.11 pm.jpg", "2019:04:12 14:32:11")]
+    [InlineData("2019-04-12 14.32.11 Amsterdam.jpg", "2019:04:12 14:32:11")] // Not an AM marker
     [InlineData("WP_20131026_12_30_45_Pro.jpg", "2013:10:26 12:30:45")]
     [InlineData("201507041234.jpg", "2015:07:04 12:34:00")]
     [InlineData("201507049999.jpg", "2015:07:04 00:00:00")]

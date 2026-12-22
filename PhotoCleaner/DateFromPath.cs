@@ -69,7 +69,7 @@ internal static partial class DateFromPath
             {
                 return date;
             }
-            bool isPm = match.Groups["half"].Value.Equals("PM", StringComparison.OrdinalIgnoreCase);
+            bool isPm = match.Groups["half"].Value.Equals("P", StringComparison.OrdinalIgnoreCase);
             hour = (hour % 12) + (isPm ? 12 : 0);
         }
         if (hour > 23 || minute > 59 || second > 59)
@@ -111,15 +111,24 @@ internal static partial class DateFromPath
             ? date
             : null;
 
-    // The digits have to stand alone, so a longer number is not read as a date.
     // A time holds 6 digits, or 9 with milliseconds, so a second 8-digit date is not read as a time.
-    // A 4-digit time counts only when joined to the date, since a separate 4-digit number is mostly a counter.
     // An iPhone file name ending in _iOS holds UTC.
+    private const string CompactTime =
+        @"(?<hour>[0-9]{2})(?<minute>[0-9]{2})(?<second>[0-9]{2})(?:[0-9]{3})?(?!\d)(?<utc>_iOS(?![A-Za-z]))?";
+
+    // The hour, minute, and second share one mark, and a 12-hour time ends in AM, PM, a.m., or p.m.
+    private const string MarkedTime =
+        @"(?<hour>[0-9]{1,2})(?<mark>[-._])(?<minute>[0-9]{2})\k<mark>(?<second>[0-9]{2})(?!\d)"
+        + @"(?:\s*(?<half>[AP])\.?M(?![A-Za-z]))?";
+
+    // The digits have to stand alone, so a longer number is not read as a date.
+    // A 4-digit time counts only when joined to the date, since a separate 4-digit number is mostly a counter.
     // Handles: 20210502_200152957_iOS-1747.jpg, Screenshot_20210502-200152.png, 20210502200152.jpg, EX_20030219_3378.jpg
     [GeneratedRegex(
-        @"(?<!\d)(?<year>[0-9]{4})(?<month>[0-9]{2})(?<day>[0-9]{2})"
-            + @"(?:[-_\s]?(?<hour>[0-9]{2})(?<minute>[0-9]{2})(?<second>[0-9]{2})(?:[0-9]{3})?(?!\d)(?<utc>_iOS(?![A-Za-z]))?"
-            + @"|[-_\s](?<hour>[0-9]{2})(?<mark>[-._])(?<minute>[0-9]{2})\k<mark>(?<second>[0-9]{2})(?!\d)"
+        @"(?<!\d)(?<year>[0-9]{4})(?<month>[0-9]{2})(?<day>[0-9]{2})(?:[-_\s]?"
+            + CompactTime
+            + @"|[-_\s]"
+            + MarkedTime
             + @"|(?<hour>[0-9]{2})(?<minute>[0-9]{2}))?(?!\d)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
     )]
@@ -129,10 +138,11 @@ internal static partial class DateFromPath
     // Handles: 2021-05-02_200152957_iOS.jpg, PHOTO-2024-06-22-07-56-41.jpg, 2021-05-02 20.01.52.jpg,
     // WhatsApp Image 2018-09-22 at 7.48.17 PM.jpg, EV 2014 07 03_0003.tif
     [GeneratedRegex(
-        @"(?<!\d)(?<year>[0-9]{4})(?<separator>[-_]|\s+)(?<month>[0-9]{2})\k<separator>(?<day>[0-9]{2})(?!\d)"
-            + @"(?:[-_\s](?<hour>[0-9]{2})(?<minute>[0-9]{2})(?<second>[0-9]{2})(?:[0-9]{3})?(?!\d)(?<utc>_iOS(?![A-Za-z]))?"
-            + @"|[-_\s](?<hour>[0-9]{2})(?<mark>[-._])(?<minute>[0-9]{2})\k<mark>(?<second>[0-9]{2})(?!\d)"
-            + @"|\s+at\s+(?<hour>[0-9]{1,2})\.(?<minute>[0-9]{2})\.(?<second>[0-9]{2})(?!\d)(?:\s*(?<half>AM|PM))?)?",
+        @"(?<!\d)(?<year>[0-9]{4})(?<separator>[-_]|\s+)(?<month>[0-9]{2})\k<separator>(?<day>[0-9]{2})(?!\d)(?:[-_\s]"
+            + CompactTime
+            + @"|(?:[-_\s]|\s+at\s+)"
+            + MarkedTime
+            + ")?",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
     )]
     private static partial Regex FilenameSeparatedRegex();
