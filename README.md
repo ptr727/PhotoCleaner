@@ -278,12 +278,14 @@ Options:
   `20210502_200152957_iOS.jpg` is UTC, so it is written with a `+00:00` offset. Any other time is
   written with no offset, since its zone is unknown. A year directory gives
   January 1, and only when no directory in the path holds a full date. Opt-in because writing to
-  files is destructive and the source path context is only available during `import` (before files
-  move to date-based directories). A type outside that write list imports without the date, with a warning naming
+  files is destructive. Use it on `import`, since the source path can hold a date that the
+  organized path does not. A type outside that write list imports without the date, with a warning naming
   the skipped date.
   - For `process`, only a converted file is dated, and only when its source has no date. The date
     comes from the source's name or its folder under the same rules. So an `.avi` that `import`
-    filed by date without writing one gets its date in the `.mp4`. A video date is read as UTC, so
+    filed by date without writing one gets that day in the `.mp4`. This needs a full date in the
+    file name or in the folders `--format` makes, as the default format gives. With `yyyy/MM` the
+    year alone is found, which gives January 1. A video date is read as UTC, so
     a time with no known zone is stored as it stands.
 - `--failunwritable`: optional (`import` only). A type outside that write list counts as
   failed when given a `--tagpath`, `--tags`, or `--datepath` write it cannot take. It is not
