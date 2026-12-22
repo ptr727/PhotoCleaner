@@ -275,9 +275,10 @@ Options:
   one from the filename or directory path structure (via `DateFromPath`). It writes that date to
   the destination file before restoring mtime. The time in an iPhone name such as
   `20210502_200152957_iOS.jpg` is UTC, so it is written with a `+00:00` offset. Any other time is
-  written with no offset, since its zone is unknown. A year directory alone gives January 1. Opt-in because writing to files is destructive and
-  the source path context is only available during `import` (before files move to date-based
-  directories). A type outside that write list imports without the date, with a warning naming
+  written with no offset, since its zone is unknown. A year directory gives
+  January 1, and only when no directory in the path holds a full date. Opt-in because writing to
+  files is destructive and the source path context is only available during `import` (before files
+  move to date-based directories). A type outside that write list imports without the date, with a warning naming
   the skipped date.
 - `--failunwritable`: optional (`import` only). A type outside that write list counts as
   failed when given a `--tagpath`, `--tags`, or `--datepath` write it cannot take. It is not

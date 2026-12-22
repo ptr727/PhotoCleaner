@@ -214,6 +214,7 @@ public sealed class ExifToolJson
 
     public DateTime? GetDate() => FindDate()?.Date;
 
+    // A date with a time in any tag comes ahead of a day alone, which reads as midnight.
     private (string Raw, DateTime Date)? FindDate()
     {
         foreach (string dateStr in GetDateStrings())
@@ -221,6 +222,14 @@ public sealed class ExifToolJson
             if (ParseDate(dateStr) is { } date)
             {
                 return (dateStr, date.DateTime);
+            }
+        }
+        foreach (string day in GetDateStrings())
+        {
+            string midnight = day + " 00:00:00";
+            if (ParseDate(midnight) is { } date)
+            {
+                return (midnight, date.DateTime);
             }
         }
         return null;
@@ -313,6 +322,10 @@ public sealed class ExifToolJson
         if (!string.IsNullOrEmpty(CompositeDateTimeCreated))
         {
             yield return CompositeDateTimeCreated;
+        }
+        if (!string.IsNullOrEmpty(IPTCDateCreated))
+        {
+            yield return IPTCDateCreated;
         }
     }
 

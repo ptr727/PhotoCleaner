@@ -18,8 +18,8 @@ Utility to prepare photos and videos for import into photo managers.
   - A time after a hyphen, after a space, or with no separator is kept, where the photo was dated midnight before.
   - The first plausible date in the name wins, whichever form it takes.
   - A date has to stand alone in the name, so part of a longer number is not a date.
-  - The directory nearest the file gives the date, where the outermost one did before.
-- A date held only in `XMP:DateTimeOriginal`, `XMP:DateCreated`, or the IPTC date counts as an embedded date.
+  - The nearest directory that holds a full date gives the date, where the outermost one did before. A year directory counts only when no directory holds a full date.
+- A date held only in `XMP:DateTimeOriginal`, `XMP:DateCreated`, or the IPTC date counts as an embedded date. A day with no time counts too, and reads as midnight.
 - An XMP date that holds a year alone no longer fails the import.
 - A converted video keeps the right moment when its source date has a time zone offset.
 - **Breaking**:

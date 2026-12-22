@@ -41,6 +41,7 @@ public sealed class DateInferenceTests
     [InlineData("Screenshot 2023-12-25 223015.png", "2023:12:25 22:30:15")]
     [InlineData("signal-2021-05-02-200152.jpg", "2021:05:02 20:01:52")]
     [InlineData("20210502 200152.jpg", "2021:05:02 20:01:52")]
+    [InlineData("WP_20131026_12_30_45_Pro.jpg", "2013:10:26 12:30:45")]
     [InlineData("201507041234.jpg", "2015:07:04 12:34:00")]
     [InlineData("201507049999.jpg", "2015:07:04 00:00:00")]
     [InlineData("2015-07-04_20160126.jpg", "2015:07:04 00:00:00")] // The first date wins in either form

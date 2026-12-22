@@ -119,6 +119,7 @@ internal static partial class DateFromPath
     [GeneratedRegex(
         @"(?<!\d)(?<year>[0-9]{4})(?<month>[0-9]{2})(?<day>[0-9]{2})"
             + @"(?:[-_\s]?(?<hour>[0-9]{2})(?<minute>[0-9]{2})(?<second>[0-9]{2})(?:[0-9]{3})?(?!\d)(?<utc>_iOS(?![A-Za-z]))?"
+            + @"|[-_\s](?<hour>[0-9]{2})(?<mark>[-._])(?<minute>[0-9]{2})\k<mark>(?<second>[0-9]{2})(?!\d)"
             + @"|(?<hour>[0-9]{2})(?<minute>[0-9]{2}))?(?!\d)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
     )]

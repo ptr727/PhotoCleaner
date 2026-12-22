@@ -471,6 +471,30 @@ public sealed class ExifToolJsonTests
         json.GetDateString().Should().Be("2024:01:21 18:00:00");
     }
 
+    [Fact]
+    public void GetDateString_WhenOnlyADayIsRecorded_ReturnsMidnight()
+    {
+        ExifToolJson xmp = new() { XMPDateCreated = "1965:07:04" };
+        ExifToolJson iptc = new() { IPTCDateCreated = "1965:07:04" };
+
+        xmp.GetDateString().Should().Be("1965:07:04 00:00:00");
+        xmp.GetDate().Should().Be(new DateTime(1965, 7, 4));
+        iptc.GetDateString().Should().Be("1965:07:04 00:00:00");
+        iptc.IsDateSet().Should().BeTrue();
+    }
+
+    [Fact]
+    public void GetDateString_WhenALaterTagRecordsATime_PrefersItOverADay()
+    {
+        ExifToolJson json = new()
+        {
+            XMPCreateDate = "2020:01:02",
+            QuickTimeCreateDate = "2020:01:02 03:04:05",
+        };
+
+        json.GetDateString().Should().Be("2020:01:02 03:04:05");
+    }
+
     [Theory]
     [InlineData("2020:01:02 03:04:05+02:00", true)]
     [InlineData("2020:01:02 03:04-11:30", true)]
