@@ -931,7 +931,10 @@ internal sealed class ProcessTask(
         }
 
         string createdDate = string.Empty;
-        string relativePath = Path.GetRelativePath(options.Path.FullName, fileInfo.FullName);
+        // A folder name counts only between separators, so the first one needs its own.
+        string relativePath =
+            Path.DirectorySeparatorChar
+            + Path.GetRelativePath(options.Path.FullName, fileInfo.FullName);
         if (!DateFromPath.InferCreatedDate(relativePath, ref createdDate))
         {
             Log.Warning("Failed to infer date from path: '{FilePath}'", fileInfo.FullName);

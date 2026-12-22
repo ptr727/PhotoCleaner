@@ -1090,6 +1090,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
     [InlineData("2009-01-02_clip.avi", "", true, "2009:01:02 00:00:00")]
     [InlineData("20090102_030405123_iOS.avi", "", true, "2009:01:02 03:04:05")]
     [InlineData("clip.avi", "2009-01-02", true, "2009:01:02 00:00:00")]
+    [InlineData("clip.avi", "2009/01/02", true, "2009:01:02 00:00:00")]
     [InlineData("clip.avi", "", true, "0000:00:00 00:00:00")]
     [InlineData("clip.avi", "0001/01/01", true, "0000:00:00 00:00:00")]
     [InlineData("2009-01-02_clip.avi", "", false, "0000:00:00 00:00:00")]
