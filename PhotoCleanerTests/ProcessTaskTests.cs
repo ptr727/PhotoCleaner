@@ -1091,6 +1091,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
     [InlineData("20090102_030405123_iOS.avi", "", true, "2009:01:02 03:04:05")]
     [InlineData("clip.avi", "2009-01-02", true, "2009:01:02 00:00:00")]
     [InlineData("clip.avi", "", true, "0000:00:00 00:00:00")]
+    [InlineData("clip.avi", "0001/01/01", true, "0000:00:00 00:00:00")]
     [InlineData("2009-01-02_clip.avi", "", false, "0000:00:00 00:00:00")]
     public async Task ExecuteAsync_ConvertedUndatedSource_DatePathDatesTheOutput(
         string fileName,
@@ -1102,11 +1103,14 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         string workDir = TempDirectoryFixture.CreateWorkDir();
         try
         {
-            string dir = Directory.CreateDirectory(Path.Combine(workDir, folder)).FullName;
+            string root = Path.Combine(workDir, "2015-06-07");
+            string dir = Directory.CreateDirectory(Path.Combine(root, folder)).FullName;
             string filePath = Path.Combine(dir, fileName);
             File.Copy(fixture.SourceFile(TempDirectoryFixture.AviFile), filePath);
 
-            (await RunAsync(filePath, datePath)).Should().NotBe(ProcessTask.ProcessResult.Failure);
+            (await RunAsync(filePath, datePath, root))
+                .Should()
+                .NotBe(ProcessTask.ProcessResult.Failure);
 
             (await ReadVideoDateAsync(Path.ChangeExtension(filePath, ".mp4")))
                 .Should()
@@ -1134,7 +1138,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 ])
                 .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
 
-            (await RunAsync(filePath, datePath: true))
+            (await RunAsync(filePath, datePath: true, workDir))
                 .Should()
                 .NotBe(ProcessTask.ProcessResult.Failure);
 
@@ -2355,9 +2359,13 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
 
     // -- Helpers ---------------------------------------------------------------
 
-    private static Task<ProcessTask.ProcessResult> RunAsync(string filePath, bool datePath) =>
+    private static Task<ProcessTask.ProcessResult> RunAsync(
+        string filePath,
+        bool datePath,
+        string path
+    ) =>
         ProcessTask.ExecuteAsync(
-            CreateOptions(datePath: datePath),
+            CreateOptions(datePath: datePath, path: path),
             new FileInfo(filePath),
             null,
             null,

@@ -922,7 +922,7 @@ internal sealed class ProcessTask(
         return failure;
     }
 
-    // Uses the source's own name and folder, since its backup has an added extension.
+    // Reads the path below --path alone, since a date in a folder above it says nothing about the file.
     private string? InferCreatedDate()
     {
         if (!options.DatePath)
@@ -931,7 +931,8 @@ internal sealed class ProcessTask(
         }
 
         string createdDate = string.Empty;
-        if (!DateFromPath.InferCreatedDate(fileInfo.FullName, ref createdDate))
+        string relativePath = Path.GetRelativePath(options.Path.FullName, fileInfo.FullName);
+        if (!DateFromPath.InferCreatedDate(relativePath, ref createdDate))
         {
             Log.Warning("Failed to infer date from path: '{FilePath}'", fileInfo.FullName);
             return null;

@@ -282,7 +282,7 @@ Options:
   organized path does not. A type outside that write list imports without the date, with a warning naming
   the skipped date.
   - For `process`, only a converted file is dated, and only when its source has no date. The date
-    comes from the source's name or its folder under the same rules. So an `.avi` that `import`
+    comes from the source's name or its folders below `--path`, under the same rules. So an `.avi` that `import`
     filed by date without writing one gets that day in the `.mp4`. This needs a full date in the
     file name or in the folders `--format` makes, as the default format gives. With `yyyy/MM` the
     year alone is found, which gives January 1. A video date is read as UTC, so
