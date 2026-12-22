@@ -165,6 +165,7 @@ Options:
   --reprocess                   Re-run every file even if the database marks it done
   --trashdb <trashdb>           SQLite database with Immich trash hashes (read-only)
   --imagehash                   Also match files by image data hash, so a copy differing only in metadata counts as already imported or trashed
+  --datepath                    Set missing creation date of a converted file from its file path
 ```
 
 ```text
@@ -271,15 +272,21 @@ Options:
   every organized file (e.g. `--tags "vacation,family trip,2018"`). Tags are applied using the
   same remove-then-add pattern as `--tagpath`. Can be combined with `--tagpath`, and both sets of
   tags are merged. Only types in the same write list are tagged, as with `--tagpath`.
-- `--datepath`: optional (`import` only). When a file has no embedded creation date, infers
+- `--datepath`: optional (`import`, `process`). When a file has no embedded creation date, infers
   one from the filename or directory path structure (via `DateFromPath`). It writes that date to
   the destination file before restoring mtime. The time in an iPhone name such as
   `20210502_200152957_iOS.jpg` is UTC, so it is written with a `+00:00` offset. Any other time is
   written with no offset, since its zone is unknown. A year directory gives
   January 1, and only when no directory in the path holds a full date. Opt-in because writing to
-  files is destructive and the source path context is only available during `import` (before files
-  move to date-based directories). A type outside that write list imports without the date, with a warning naming
+  files is destructive. Use it on `import`, since the source path can hold a date that the
+  organized path does not. A type outside that write list imports without the date, with a warning naming
   the skipped date.
+  - For `process`, only a converted file is dated, and only when its source has no date. The date
+    comes from the source's name or its folders below `--path`, under the same rules. So an `.avi` that `import`
+    filed by date without writing one gets that day in the `.mp4`. This needs a full date in the
+    file name or in the folders `--format` makes, as the default format gives. With `yyyy/MM` the
+    year alone is found, which gives January 1. A video date is read as UTC, so
+    a time with no known zone is stored as it stands.
 - `--failunwritable`: optional (`import` only). A type outside that write list counts as
   failed when given a `--tagpath`, `--tags`, or `--datepath` write it cannot take. It is not
   copied or moved, where by default it imports with a warning.
@@ -505,7 +512,8 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
       - Re-encode PCM audio: MOV, MP4 with PCM audio (AAC 128k, video stream copied)
       - A short clip converted from MTS, M2TS, MKV, WMV, ASF, AVI, or 3GP is deleted by the next
         round. Under `--skipbackup` nothing of it is kept
-      - After every conversion: all source metadata copied to output via `exiftool -TagsFromFile`
+      - After every conversion: all source metadata copied to output via `exiftool -TagsFromFile`.
+        With `--datepath`, a source with no date takes one from its name or folder
    5. Warn on DNG version > v1.4.
 5. **Reprocess loop**: Any file that was renamed or converted is re-queued until stable.
 6. **Results summary**: Reports counts of failed, invalid, modified, and successfully processed
