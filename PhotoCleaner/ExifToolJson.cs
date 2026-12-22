@@ -47,7 +47,7 @@ internal sealed class StringOrStringArrayConverter : JsonConverter<string[]?>
         throw new JsonException($"Unexpected token {reader.TokenType} for XMP:Subject");
     }
 
-    private static string ReadNumberAsString(ref Utf8JsonReader reader) =>
+    internal static string ReadNumberAsString(ref Utf8JsonReader reader) =>
         reader.TryGetInt64(out long l)
             ? l.ToString(CultureInfo.InvariantCulture)
             : reader.GetDouble().ToString(CultureInfo.InvariantCulture);
@@ -72,6 +72,25 @@ internal sealed class StringOrStringArrayConverter : JsonConverter<string[]?>
 
         writer.WriteEndArray();
     }
+}
+
+// An XMP date can hold a year alone, which exiftool outputs as a bare number
+internal sealed class StringOrNumberConverter : JsonConverter<string?>
+{
+    public override string? Read(
+        ref Utf8JsonReader reader,
+        Type typeToConvert,
+        JsonSerializerOptions options
+    ) =>
+        reader.TokenType == JsonTokenType.Number
+            ? StringOrStringArrayConverter.ReadNumberAsString(ref reader)
+            : reader.GetString();
+
+    public override void Write(
+        Utf8JsonWriter writer,
+        string? value,
+        JsonSerializerOptions options
+    ) => writer.WriteStringValue(value);
 }
 
 public sealed class ExifToolJson
@@ -115,9 +134,11 @@ public sealed class ExifToolJson
     [JsonPropertyName("EXIF:DNGVersion")]
     public string? EXIFDNGVersion { get; set; }
 
+    [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("XMP:ModifyDate")]
     public string? XMPModifyDate { get; set; }
 
+    [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("XMP:CreateDate")]
     public string? XMPCreateDate { get; set; }
 
@@ -130,6 +151,11 @@ public sealed class ExifToolJson
     [JsonPropertyName("XMP:Subject")]
     public string[]? XMPSubject { get; set; }
 
+    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonPropertyName("XMP:DateTimeOriginal")]
+    public string? XMPDateTimeOriginal { get; set; }
+
+    [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("XMP:DateCreated")]
     public string? XMPDateCreated { get; set; }
 
@@ -188,25 +214,42 @@ public sealed class ExifToolJson
 
     public DateTime? GetDate() => FindDate()?.Date;
 
+    // A date with a time in any tag comes ahead of a day alone, which reads as midnight.
     private (string Raw, DateTime Date)? FindDate()
     {
         foreach (string dateStr in GetDateStrings())
         {
-            if (
-                DateTimeOffset.TryParseExact(
-                    TrimFraction(dateStr),
-                    s_exifDateFormats,
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal,
-                    out DateTimeOffset date
-                )
-            )
+            if (ParseDate(dateStr) is { } date)
             {
                 return (dateStr, date.DateTime);
             }
         }
+        foreach (string day in GetDateStrings())
+        {
+            string midnight = day + " 00:00:00";
+            if (ParseDate(midnight) is { } date)
+            {
+                return (midnight, date.DateTime);
+            }
+        }
         return null;
     }
+
+    // A date without an offset parses with a zero offset, so the result alone does not say whether one was recorded.
+    internal static DateTimeOffset? ParseDate(string dateStr) =>
+        DateTimeOffset.TryParseExact(
+            TrimFraction(dateStr),
+            s_exifDateFormats,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal,
+            out DateTimeOffset date
+        )
+            ? date
+            : null;
+
+    // True for a date that ends in Z or in an offset such as +02:00.
+    internal static bool HasOffset(string dateStr) =>
+        dateStr.EndsWith('Z') || (dateStr.Length > 6 && dateStr[^6] is '+' or '-');
 
     private static string TrimFraction(string dateStr)
     {
@@ -267,6 +310,22 @@ public sealed class ExifToolJson
         if (!string.IsNullOrEmpty(RIFFDateTimeOriginal))
         {
             yield return RIFFDateTimeOriginal;
+        }
+        if (!string.IsNullOrEmpty(XMPDateTimeOriginal))
+        {
+            yield return XMPDateTimeOriginal;
+        }
+        if (!string.IsNullOrEmpty(XMPDateCreated))
+        {
+            yield return XMPDateCreated;
+        }
+        if (!string.IsNullOrEmpty(CompositeDateTimeCreated))
+        {
+            yield return CompositeDateTimeCreated;
+        }
+        if (!string.IsNullOrEmpty(IPTCDateCreated))
+        {
+            yield return IPTCDateCreated;
         }
     }
 

@@ -350,14 +350,7 @@ internal sealed class ImportTask(
         {
             if (DateFromPath.InferCreatedDate(file, ref inferredDateStr))
             {
-                _ = DateTime.TryParseExact(
-                    inferredDateStr,
-                    "yyyy:MM:dd HH:mm:ss",
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.None,
-                    out DateTime parsedDate
-                );
-                inferredDate = parsedDate == default ? null : parsedDate;
+                inferredDate = ExifToolJson.ParseDate(inferredDateStr)?.DateTime;
                 Log.Information(
                     "Inferred created date from path '{CreatedDate}': '{FilePath}'",
                     inferredDateStr,

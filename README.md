@@ -272,10 +272,13 @@ Options:
   same remove-then-add pattern as `--tagpath`. Can be combined with `--tagpath`, and both sets of
   tags are merged. Only types in the same write list are tagged, as with `--tagpath`.
 - `--datepath`: optional (`import` only). When a file has no embedded creation date, infers
-  one from the filename or directory path structure (via `DateFromPath`) and writes it to the
-  destination file before restoring mtime. Opt-in because writing to files is destructive and
-  the source path context is only available during `import` (before files move to date-based
-  directories). A type outside that write list imports without the date, with a warning naming
+  one from the filename or directory path structure (via `DateFromPath`). It writes that date to
+  the destination file before restoring mtime. The time in an iPhone name such as
+  `20210502_200152957_iOS.jpg` is UTC, so it is written with a `+00:00` offset. Any other time is
+  written with no offset, since its zone is unknown. A year directory gives
+  January 1, and only when no directory in the path holds a full date. Opt-in because writing to
+  files is destructive and the source path context is only available during `import` (before files
+  move to date-based directories). A type outside that write list imports without the date, with a warning naming
   the skipped date.
 - `--failunwritable`: optional (`import` only). A type outside that write list counts as
   failed when given a `--tagpath`, `--tags`, or `--datepath` write it cannot take. It is not
@@ -568,9 +571,11 @@ directories to `outpath/date/filename`:
    - `--imagehash` (opt-in): when the whole-file checks find no match, the source's image data
      hash is read with exiftool. A match in the trash DB counts as trashed in Immich. A match in
      Import.db counts as skipped, and the log names the matched row.
-3. **Date resolution**: reads EXIF metadata via `exiftool`. Uses `EXIF:DateTimeOriginal` or
-   `QuickTime:CreateDate` (whichever is set). Falls back to `DateTime.MinValue` when no date
-   is found. Those files land in a `"0001/01/01"` bucket (with the default `yyyy/MM/dd` format),
+3. **Date resolution**: reads the embedded metadata via `exiftool`. Uses the first date tag that
+   parses, starting with `EXIF:DateTimeOriginal`, then the other EXIF, XMP, and video creation
+   date tags, and the IPTC date last. A modification date is not used. Falls back to
+   `DateTime.MinValue` when no date is found.
+   Those files land in a `"0001/01/01"` bucket (with the default `yyyy/MM/dd` format),
    making undated files easy to locate and handle manually.
 4. **Subdirectory naming**: the date is formatted using `--format` (default `"yyyy/MM/dd"`).
    The format is validated at startup, and time components are rejected.
