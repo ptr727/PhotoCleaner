@@ -116,10 +116,11 @@ internal static partial class DateFromPath
     private const string CompactTime =
         @"(?<hour>[0-9]{2})(?<minute>[0-9]{2})(?<second>[0-9]{2})(?:[0-9]{3})?(?!\d)(?<utc>_iOS(?![A-Za-z]))?";
 
-    // The hour, minute, and second share one mark, and a 12-hour time ends in AM, PM, a.m., or p.m.
+    // The hour, minute, and second share one mark.
+    // A 12-hour time ends in AM or PM, with or without dots and a space between the letters.
     private const string MarkedTime =
         @"(?<hour>[0-9]{1,2})(?<mark>[-._])(?<minute>[0-9]{2})\k<mark>(?<second>[0-9]{2})(?!\d)"
-        + @"(?:\s*(?<half>[AP])\.?M(?![A-Za-z]))?";
+        + @"(?:\s*(?<half>[AP])(?:\.\s*)?M(?![A-Za-z]))?";
 
     // The digits have to stand alone, so a longer number is not read as a date.
     // A 4-digit time counts only when joined to the date, since a separate 4-digit number is mostly a counter.

@@ -572,8 +572,9 @@ directories to `outpath/date/filename`:
      hash is read with exiftool. A match in the trash DB counts as trashed in Immich. A match in
      Import.db counts as skipped, and the log names the matched row.
 3. **Date resolution**: reads the embedded metadata via `exiftool`. Uses the first date tag that
-   parses, starting with `EXIF:DateTimeOriginal`, then the other EXIF, XMP, and video date tags,
-   and the IPTC date last. Falls back to `DateTime.MinValue` when no date is found.
+   parses, starting with `EXIF:DateTimeOriginal`, then the other EXIF, XMP, and video creation
+   date tags, and the IPTC date last. A modification date is not used. Falls back to
+   `DateTime.MinValue` when no date is found.
    Those files land in a `"0001/01/01"` bucket (with the default `yyyy/MM/dd` format),
    making undated files easy to locate and handle manually.
 4. **Subdirectory naming**: the date is formatted using `--format` (default `"yyyy/MM/dd"`).
