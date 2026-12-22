@@ -16,9 +16,11 @@ Utility to prepare photos and videos for import into photo managers.
 - `import --datepath` reads more names, and reads them more strictly:
   - The time in an `_iOS` file name is written as UTC, with its offset.
   - A time after a hyphen, after a space, or with no separator is kept, where the photo was dated midnight before.
+  - The first plausible date in the name wins, whichever form it takes.
   - A date has to stand alone in the name, so part of a longer number is not a date.
   - The directory nearest the file gives the date, where the outermost one did before.
 - A date held only in `XMP:DateTimeOriginal`, `XMP:DateCreated`, or the IPTC date counts as an embedded date.
+- An XMP date that holds a year alone no longer fails the import.
 - A converted video keeps the right moment when its source date has a time zone offset.
 - **Breaking**:
   - Commands now exit `2` when they complete with per-file failures, where `process` previously exited `0`. `0` still means success and `1` still means the command could not run.

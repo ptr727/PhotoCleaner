@@ -38,6 +38,7 @@ internal static partial class DateFromPath
             .. FilenameCompactRegex()
                 .Matches(fileName)
                 .Concat(FilenameSeparatedRegex().Matches(fileName))
+                .OrderBy(match => match.Index)
                 .Select(ReadFilenameDate)
                 .OfType<DateTime>(),
         ];
@@ -59,7 +60,9 @@ internal static partial class DateFromPath
 
         int hour = int.Parse(match.Groups["hour"].ValueSpan, CultureInfo.InvariantCulture);
         int minute = int.Parse(match.Groups["minute"].ValueSpan, CultureInfo.InvariantCulture);
-        int second = int.Parse(match.Groups["second"].ValueSpan, CultureInfo.InvariantCulture);
+        int second = match.Groups["second"].Success
+            ? int.Parse(match.Groups["second"].ValueSpan, CultureInfo.InvariantCulture)
+            : 0;
         if (match.Groups["half"].Success)
         {
             if (hour is < 1 or > 12)
@@ -110,11 +113,13 @@ internal static partial class DateFromPath
 
     // The digits have to stand alone, so a longer number is not read as a date.
     // A time holds 6 digits, or 9 with milliseconds, so a second 8-digit date is not read as a time.
+    // A 4-digit time counts only when joined to the date, since a separate 4-digit number is mostly a counter.
     // An iPhone file name ending in _iOS holds UTC.
     // Handles: 20210502_200152957_iOS-1747.jpg, Screenshot_20210502-200152.png, 20210502200152.jpg, EX_20030219_3378.jpg
     [GeneratedRegex(
         @"(?<!\d)(?<year>[0-9]{4})(?<month>[0-9]{2})(?<day>[0-9]{2})"
-            + @"(?:[_-]?(?<hour>[0-9]{2})(?<minute>[0-9]{2})(?<second>[0-9]{2})(?:[0-9]{3})?(?!\d)(?<utc>_iOS(?![A-Za-z]))?)?(?!\d)",
+            + @"(?:[-_\s]?(?<hour>[0-9]{2})(?<minute>[0-9]{2})(?<second>[0-9]{2})(?:[0-9]{3})?(?!\d)(?<utc>_iOS(?![A-Za-z]))?"
+            + @"|(?<hour>[0-9]{2})(?<minute>[0-9]{2}))?(?!\d)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
     )]
     private static partial Regex FilenameCompactRegex();
@@ -124,7 +129,7 @@ internal static partial class DateFromPath
     // WhatsApp Image 2018-09-22 at 7.48.17 PM.jpg, EV 2014 07 03_0003.tif
     [GeneratedRegex(
         @"(?<!\d)(?<year>[0-9]{4})(?<separator>[-_]|\s+)(?<month>[0-9]{2})\k<separator>(?<day>[0-9]{2})(?!\d)"
-            + @"(?:_(?<hour>[0-9]{2})(?<minute>[0-9]{2})(?<second>[0-9]{2})(?:[0-9]{3})?(?!\d)(?<utc>_iOS(?![A-Za-z]))?"
+            + @"(?:[-_\s](?<hour>[0-9]{2})(?<minute>[0-9]{2})(?<second>[0-9]{2})(?:[0-9]{3})?(?!\d)(?<utc>_iOS(?![A-Za-z]))?"
             + @"|[-_\s](?<hour>[0-9]{2})(?<mark>[-._])(?<minute>[0-9]{2})\k<mark>(?<second>[0-9]{2})(?!\d)"
             + @"|\s+at\s+(?<hour>[0-9]{1,2})\.(?<minute>[0-9]{2})\.(?<second>[0-9]{2})(?!\d)(?:\s*(?<half>AM|PM))?)?",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant

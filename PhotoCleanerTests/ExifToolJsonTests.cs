@@ -58,6 +58,20 @@ public sealed class ExifToolJsonTests
         result.XMPSubject.Should().BeNull();
     }
 
+    [Fact]
+    public void Deserialize_WhenXmpDatesAreYearsAlone_ReadsThemAsText()
+    {
+        ExifToolJson result = Deserialize(
+            """{"XMP:DateTimeOriginal": 1965, "XMP:CreateDate": 1966, "XMP:DateCreated": 1967, "XMP:ModifyDate": 1968}"""
+        );
+
+        result.XMPDateTimeOriginal.Should().Be("1965");
+        result.XMPCreateDate.Should().Be("1966");
+        result.XMPDateCreated.Should().Be("1967");
+        result.XMPModifyDate.Should().Be("1968");
+        result.IsDateSet().Should().BeFalse();
+    }
+
     public static TheoryData<ExifToolJson> IsDateSet_ValidDates =>
         [
             new ExifToolJson { EXIFDateTimeOriginal = "2024:01:15 12:30:45" },

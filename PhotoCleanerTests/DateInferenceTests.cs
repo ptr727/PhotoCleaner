@@ -38,6 +38,13 @@ public sealed class DateInferenceTests
     [InlineData("12345678_20150704.jpg", "2015:07:04 00:00:00")] // 1234-56-78 is no date
     [InlineData("17760704_20150704.jpg", "2015:07:04 00:00:00")] // The first date is implausible
     [InlineData("20151340_2015-07-04.jpg", "2015:07:04 00:00:00")]
+    [InlineData("Screenshot 2023-12-25 223015.png", "2023:12:25 22:30:15")]
+    [InlineData("signal-2021-05-02-200152.jpg", "2021:05:02 20:01:52")]
+    [InlineData("20210502 200152.jpg", "2021:05:02 20:01:52")]
+    [InlineData("201507041234.jpg", "2015:07:04 12:34:00")]
+    [InlineData("201507049999.jpg", "2015:07:04 00:00:00")]
+    [InlineData("2015-07-04_20160126.jpg", "2015:07:04 00:00:00")] // The first date wins in either form
+    [InlineData("20150704_2016-01-26.jpg", "2015:07:04 00:00:00")]
     [InlineData("20150704_20160805.jpg", "2015:07:04 00:00:00")] // A second date is not a time
     [InlineData("Backup_2021-03-20_evening.jpg", "2021:03:20 00:00:00")]
     [InlineData("20240229_120000.jpg", "2024:02:29 12:00:00")] // leap year
@@ -158,8 +165,9 @@ public sealed class DateInferenceTests
     {
         DateTime? result = PhotoCleaner.DateFromPath.ExtractDateFromPath(fullPath);
 
+        result.Should().NotBeNull();
         result
-            ?.ToString("yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture)
+            .Value.ToString("yyyy:MM:dd HH:mm:ss", CultureInfo.InvariantCulture)
             .Should()
             .Be(expectedDateString);
     }

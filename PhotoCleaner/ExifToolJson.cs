@@ -47,7 +47,7 @@ internal sealed class StringOrStringArrayConverter : JsonConverter<string[]?>
         throw new JsonException($"Unexpected token {reader.TokenType} for XMP:Subject");
     }
 
-    private static string ReadNumberAsString(ref Utf8JsonReader reader) =>
+    internal static string ReadNumberAsString(ref Utf8JsonReader reader) =>
         reader.TryGetInt64(out long l)
             ? l.ToString(CultureInfo.InvariantCulture)
             : reader.GetDouble().ToString(CultureInfo.InvariantCulture);
@@ -72,6 +72,25 @@ internal sealed class StringOrStringArrayConverter : JsonConverter<string[]?>
 
         writer.WriteEndArray();
     }
+}
+
+// An XMP date can hold a year alone, which exiftool outputs as a bare number
+internal sealed class StringOrNumberConverter : JsonConverter<string?>
+{
+    public override string? Read(
+        ref Utf8JsonReader reader,
+        Type typeToConvert,
+        JsonSerializerOptions options
+    ) =>
+        reader.TokenType == JsonTokenType.Number
+            ? StringOrStringArrayConverter.ReadNumberAsString(ref reader)
+            : reader.GetString();
+
+    public override void Write(
+        Utf8JsonWriter writer,
+        string? value,
+        JsonSerializerOptions options
+    ) => writer.WriteStringValue(value);
 }
 
 public sealed class ExifToolJson
@@ -115,9 +134,11 @@ public sealed class ExifToolJson
     [JsonPropertyName("EXIF:DNGVersion")]
     public string? EXIFDNGVersion { get; set; }
 
+    [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("XMP:ModifyDate")]
     public string? XMPModifyDate { get; set; }
 
+    [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("XMP:CreateDate")]
     public string? XMPCreateDate { get; set; }
 
@@ -130,9 +151,11 @@ public sealed class ExifToolJson
     [JsonPropertyName("XMP:Subject")]
     public string[]? XMPSubject { get; set; }
 
+    [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("XMP:DateTimeOriginal")]
     public string? XMPDateTimeOriginal { get; set; }
 
+    [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("XMP:DateCreated")]
     public string? XMPDateCreated { get; set; }
 

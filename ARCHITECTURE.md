@@ -1207,7 +1207,7 @@ BufferedCommandResult result = await Cli.Wrap("exiftool")
 - **Static Internal Methods**: All methods are `internal static` for testability with `InternalsVisibleTo`
 - **DateFromPath.InferCreatedDate()**: Main entry point, tries filename first, then path fallback
 - **DateFromPath.ExtractDateFromFilename()**: Supports multiple filename patterns. The first plausible date in the name wins. The digits have to stand alone, so part of a longer number is not a date:
-  - `YYYYMMDD_HHMMSS` format, with `_`, `-`, or no separator before the time (e.g., `20210502_200152957_iOS-1747.jpg`, `Screenshot_20210502-200152.png`)
+  - `YYYYMMDD_HHMMSS` format, with `_`, `-`, a space, or no separator before the time (e.g., `20210502_200152957_iOS-1747.jpg`, `Screenshot_20210502-200152.png`)
   - `YYYYMMDD` format (e.g., `EX_20030219_3378.jpg`)
   - `YYYY-MM-DD-HH-MM-SS` format (e.g., `PHOTO-2024-06-22-07-56-41.jpg`)
   - `YYYY MM DD` format with spaces (e.g., `EV 2014 07 03_0003.tif`)
