@@ -282,11 +282,15 @@ Options:
   organized path does not. A type outside that write list imports without the date, with a warning naming
   the skipped date.
   - For `process`, only a converted file is dated, and only when its source has no date. The date
-    comes from the source's name or its folders below `--path`, under the same rules. So an `.avi` that `import`
-    filed by date without writing one gets that day in the `.mp4`. This needs a full date in the
-    file name or in the folders `--format` makes, as the default format gives. With `yyyy/MM` the
-    year alone is found, which gives January 1. A video date is read as UTC, so
-    a time with no known zone is stored as it stands.
+    comes from the source's file name, or else from its folders below `--path`:
+    - A folder named `2009-01-02`, `2009_01_02`, or `20090102` gives that day, and so do nested
+      folders such as `2009/01/02`. The dated folder nearest the file wins.
+    - A year folder, as in `2009/01`, gives January 1, but only when no folder holds a full date.
+    - When neither the name nor any of these folders gives a date, the output stays undated, with
+      a warning.
+
+    So an `.avi` that `import --datepath` filed under its default folder format gets that day in
+    the `.mp4`. A video date is read as UTC, so a time with no known zone is stored as it stands.
 - `--failunwritable`: optional (`import` only). A type outside that write list counts as
   failed when given a `--tagpath`, `--tags`, or `--datepath` write it cannot take. It is not
   copied or moved, where by default it imports with a warning.
