@@ -1087,6 +1087,73 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
     }
 
     [Theory]
+    [InlineData("2009-01-02_clip.avi", "", true, "2009:01:02 00:00:00")]
+    [InlineData("20090102_030405123_iOS.avi", "", true, "2009:01:02 03:04:05")]
+    [InlineData("clip.avi", "2009-01-02", true, "2009:01:02 00:00:00")]
+    [InlineData("clip.avi", "2009/01/02", true, "2009:01:02 00:00:00")]
+    [InlineData("clip.avi", "", true, "0000:00:00 00:00:00")]
+    [InlineData("clip.avi", "0001/01/01", true, "0000:00:00 00:00:00")]
+    [InlineData("2009-01-02_clip.avi", "", false, "0000:00:00 00:00:00")]
+    public async Task ExecuteAsync_ConvertedUndatedSource_DatePathDatesTheOutput(
+        string fileName,
+        string folder,
+        bool datePath,
+        string expected
+    )
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string root = Path.Combine(workDir, "2015-06-07");
+            string dir = Directory.CreateDirectory(Path.Combine(root, folder)).FullName;
+            string filePath = Path.Combine(dir, fileName);
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.AviFile), filePath);
+
+            (await RunAsync(filePath, datePath, root))
+                .Should()
+                .NotBe(ProcessTask.ProcessResult.Failure);
+
+            (await ReadVideoDateAsync(Path.ChangeExtension(filePath, ".mp4")))
+                .Should()
+                .Be(expected);
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ConvertedDatedSource_DatePathKeepsTheEmbeddedDate()
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string filePath = Path.Combine(workDir, "2009-01-02_clip.mov");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.PcmMovFile), filePath);
+            _ = await Cli.Wrap("exiftool")
+                .WithArguments([
+                    "-overwrite_original",
+                    "-QuickTime:CreateDate=2021:05:02 01:02:03",
+                    filePath,
+                ])
+                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+
+            (await RunAsync(filePath, datePath: true, workDir))
+                .Should()
+                .NotBe(ProcessTask.ProcessResult.Failure);
+
+            (await ReadVideoDateAsync(Path.ChangeExtension(filePath, ".mp4")))
+                .Should()
+                .Be("2021:05:02 01:02:03");
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Theory]
     [InlineData("-TagsFromFile", false)]
     [InlineData("-TagsFromFile", true)]
     [InlineData("CreateDate=", false)]
@@ -2293,6 +2360,29 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
 
     // -- Helpers ---------------------------------------------------------------
 
+    private static Task<ProcessTask.ProcessResult> RunAsync(
+        string filePath,
+        bool datePath,
+        string path
+    ) =>
+        ProcessTask.ExecuteAsync(
+            CreateOptions(datePath: datePath, path: path),
+            new FileInfo(filePath),
+            null,
+            null,
+            [],
+            new SkippedExtensionTracker(),
+            TestContext.Current.CancellationToken
+        );
+
+    private static async Task<string?> ReadVideoDateAsync(string filePath) =>
+        (
+            await MediaUtilities.GetExifToolJsonAsync(
+                filePath,
+                cancellationToken: TestContext.Current.CancellationToken
+            )
+        )!.QuickTimeCreateDate;
+
     private static async Task SetContentIdentifierAsync(string filePath, string contentId) =>
         // ExifTool may exit with code 1 for warnings, so suppress validation.
         await Cli.Wrap("exiftool")
@@ -2311,14 +2401,15 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         bool imageHash = false,
         double shortVideoDuration = MediaUtilities.ShortVideoDuration,
         string? path = null,
-        FileInfo? dbFile = null
+        FileInfo? dbFile = null,
+        bool datePath = false
     ) =>
         new()
         {
             Path = new DirectoryInfo(path ?? Path.GetTempPath()),
             Threads = 1,
             DryRun = dryRun,
-            DatePath = false,
+            DatePath = datePath,
             SkipBackup = skipBackup,
             OutPath = null,
             Format = "yyyy/MM/dd",
