@@ -722,7 +722,7 @@ The folder date comes from the inferred path date, else the parsed metadata date
 
 ```mermaid
 flowchart TD
-  start["ExifToolJson.GetDate(): walk the date tags in priority order, Matroska and RIFF last"]
+  start["ExifToolJson.GetDate(): walk the date tags in priority order"]
   start --> dpQ{"--datepath?"}
   dpQ -->|"no"| getDate
   dpQ -->|"yes"| setQ{"ExifToolJson.IsDateSet(): metadata has a date that parses?"}
@@ -753,7 +753,7 @@ flowchart TD
 
 The destination name is one of the file's claims, so a parallel file with the same name and date takes the next `_N` name. The name is kept or freed with the file's other claims, so a dry run reports the names a live run would pick.
 
-`ExifToolJson.IsDateSet()` is true only when `GetDate()` parses the date, so `--datepath` is tried for a zero or malformed date too. A date with a time zone offset files under the clock time it records, the same reading a date without an offset gets. A `Z` date, as Matroska stores, is that UTC clock time. `GetDate()` takes the first date tag that parses, so a zero date in one tag does not hide a valid one in another. The Matroska date is read from `Matroska:DateTimeOriginal`, with `RIFF:DateTimeOriginal` after it for an AVI.
+`ExifToolJson.IsDateSet()` is true only when `GetDate()` parses the date, so `--datepath` is tried for a zero or malformed date too. A date with a time zone offset files under the clock time it records, the same reading a date without an offset gets. A `Z` date, as Matroska stores, is that UTC clock time. `GetDate()` takes the first date tag that parses, so a zero date in one tag does not hide a valid one in another. The Matroska date is read from `Matroska:DateTimeOriginal`, with `RIFF:DateTimeOriginal` after it for an AVI. `XMP:DateTimeOriginal`, `XMP:DateCreated`, and `Composite:DateTimeCreated`, which holds the IPTC date and time, and then `IPTC:DateCreated` come last. A day with no time in any of these tags reads as midnight, and only when no tag holds a date with a time.
 
 #### Import Copy and Writes
 
@@ -1206,13 +1206,16 @@ BufferedCommandResult result = await Cli.Wrap("exiftool")
 
 - **Static Internal Methods**: All methods are `internal static` for testability with `InternalsVisibleTo`
 - **DateFromPath.InferCreatedDate()**: Main entry point, tries filename first, then path fallback
-- **DateFromPath.ExtractDateFromFilename()**: Supports multiple filename patterns:
-  - `YYYYMMDD_HHMMSS` format (e.g., `20210502_200152957_iOS-1747.jpg`)
+- **DateFromPath.ExtractDateFromFilename()**: Supports multiple filename patterns. The first plausible date in the name wins. The digits have to stand alone, so part of a longer number is not a date:
+  - `YYYYMMDD_HHMMSS` format, with `_`, `-`, a space, or no separator before the time (e.g., `20210502_200152957_iOS-1747.jpg`, `Screenshot_20210502-200152.png`)
   - `YYYYMMDD` format (e.g., `EX_20030219_3378.jpg`)
   - `YYYY-MM-DD-HH-MM-SS` format (e.g., `PHOTO-2024-06-22-07-56-41.jpg`)
   - `YYYY MM DD` format with spaces (e.g., `EV 2014 07 03_0003.tif`)
-- **DateFromPath.ExtractDateFromPath()**: Extracts from directory structures and year-only fallback
-- **DateFromPath.IsDateValid()**: Validates dates within 1900-current year range
+  - `YYYY-MM-DD HH.MM.SS` format (e.g., `2021-05-02 20.01.52.jpg`)
+- **UTC times**: The time in an `_iOS` name is UTC, so `InferCreatedDate()` returns it with a `+00:00` offset. No other name says which zone its time is in, so those dates carry no offset. No zone is ever assumed
+- **DateFromPath.ExtractDateFromPath()**: Extracts from directory structures. The nearest directory that holds a full date wins. A year directory gives January 1 of that year, and only when no directory holds a full date
+- **DateFromPath.IsDateValid()**: Accepts dates from 1900 to one day ahead of now
+- **Offsets on write**: `MediaUtilities.CreateDateArguments()` writes a date's offset to `EXIF:OffsetTimeOriginal` and `EXIF:OffsetTimeDigitized`. QuickTime dates are UTC with no offset, so a date with an offset is converted to UTC for a video
 
 ### Command Line Interface (CommandLine.cs)
 

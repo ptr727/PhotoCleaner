@@ -58,6 +58,20 @@ public sealed class ExifToolJsonTests
         result.XMPSubject.Should().BeNull();
     }
 
+    [Fact]
+    public void Deserialize_WhenXmpDatesAreYearsAlone_ReadsThemAsText()
+    {
+        ExifToolJson result = Deserialize(
+            """{"XMP:DateTimeOriginal": 1965, "XMP:CreateDate": 1966, "XMP:DateCreated": 1967, "XMP:ModifyDate": 1968}"""
+        );
+
+        result.XMPDateTimeOriginal.Should().Be("1965");
+        result.XMPCreateDate.Should().Be("1966");
+        result.XMPDateCreated.Should().Be("1967");
+        result.XMPModifyDate.Should().Be("1968");
+        result.IsDateSet().Should().BeFalse();
+    }
+
     public static TheoryData<ExifToolJson> IsDateSet_ValidDates =>
         [
             new ExifToolJson { EXIFDateTimeOriginal = "2024:01:15 12:30:45" },
@@ -67,6 +81,9 @@ public sealed class ExifToolJsonTests
             new ExifToolJson { H264DateTimeOriginal = "2024:01:15 12:30:45" },
             new ExifToolJson { ASFCreationDate = "2024:01:15 12:30:45" },
             new ExifToolJson { MatroskaDateTimeOriginal = "2024:01:15 12:30:45" },
+            new ExifToolJson { XMPDateTimeOriginal = "2024:01:15 12:30:45" },
+            new ExifToolJson { XMPDateCreated = "2024:01:15 12:30:45" },
+            new ExifToolJson { CompositeDateTimeCreated = "2024:01:15 12:30:45-08:00" },
         ];
 
     public static TheoryData<ExifToolJson, string> GetDateString_SingleFieldData =>
@@ -439,6 +456,55 @@ public sealed class ExifToolJsonTests
         json.GetDateString().Should().Be("2024:01:21 18:00:00");
         json.GetDate().Should().Be(new DateTime(2024, 1, 21, 18, 0, 0));
     }
+
+    [Fact]
+    public void GetDateString_PrioritizesRiffOverXmpAndIptcOriginalDates()
+    {
+        ExifToolJson json = new()
+        {
+            RIFFDateTimeOriginal = "2024:01:21 18:00:00",
+            XMPDateTimeOriginal = "2024:01:22 18:00:00",
+            XMPDateCreated = "2024:01:23 18:00:00",
+            CompositeDateTimeCreated = "2024:01:24 18:00:00",
+        };
+
+        json.GetDateString().Should().Be("2024:01:21 18:00:00");
+    }
+
+    [Fact]
+    public void GetDateString_WhenOnlyADayIsRecorded_ReturnsMidnight()
+    {
+        ExifToolJson xmp = new() { XMPDateCreated = "1965:07:04" };
+        ExifToolJson iptc = new() { IPTCDateCreated = "1965:07:04" };
+
+        xmp.GetDateString().Should().Be("1965:07:04 00:00:00");
+        xmp.GetDate().Should().Be(new DateTime(1965, 7, 4));
+        iptc.GetDateString().Should().Be("1965:07:04 00:00:00");
+        iptc.IsDateSet().Should().BeTrue();
+    }
+
+    [Fact]
+    public void GetDateString_WhenALaterTagRecordsATime_PrefersItOverADay()
+    {
+        ExifToolJson json = new()
+        {
+            XMPCreateDate = "2020:01:02",
+            QuickTimeCreateDate = "2020:01:02 03:04:05",
+        };
+
+        json.GetDateString().Should().Be("2020:01:02 03:04:05");
+    }
+
+    [Theory]
+    [InlineData("2020:01:02 03:04:05+02:00", true)]
+    [InlineData("2020:01:02 03:04-11:30", true)]
+    [InlineData("2020:01:02 03:04:05.25Z", true)]
+    [InlineData("2020:01:02 03:04:05", false)]
+    [InlineData("2020:01:02 03:04", false)]
+    [InlineData("2020:01:02 03:04:05.123456", false)]
+    [InlineData("", false)]
+    public void HasOffset_ReturnsWhetherTheDateRecordsOne(string value, bool expected) =>
+        ExifToolJson.HasOffset(value).Should().Be(expected);
 
     [Fact]
     public void GetDateString_WhenFirstDateIsZero_ReturnsNextDateThatParses()
