@@ -912,7 +912,7 @@ internal sealed class ProcessTask(
                 cancellationToken
             )
             .ConfigureAwait(false);
-        string? createdDate = _exifToolJson!.GetDateString();
+        string? createdDate = _exifToolJson!.GetDateString() ?? InferCreatedDate();
         if (failure is null && !string.IsNullOrEmpty(createdDate))
         {
             failure = await MediaUtilities
@@ -920,6 +920,29 @@ internal sealed class ProcessTask(
                 .ConfigureAwait(false);
         }
         return failure;
+    }
+
+    // Uses the source's own name and folder, since its backup has an added extension.
+    private string? InferCreatedDate()
+    {
+        if (!options.DatePath)
+        {
+            return null;
+        }
+
+        string createdDate = string.Empty;
+        if (!DateFromPath.InferCreatedDate(fileInfo.FullName, ref createdDate))
+        {
+            Log.Warning("Failed to infer date from path: '{FilePath}'", fileInfo.FullName);
+            return null;
+        }
+
+        Log.Information(
+            "Inferred created date from path '{CreatedDate}': '{FilePath}'",
+            createdDate,
+            fileInfo.FullName
+        );
+        return createdDate;
     }
 
     // A file converted again was this run's own output, so its original's marker takes the new output.

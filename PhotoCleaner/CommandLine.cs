@@ -11,7 +11,12 @@ internal sealed class CommandLine
     private readonly Option<DirectoryInfo> _pathOption = CreatePathOption();
     private readonly Option<bool> _dryRunOption = CreateDryRunOption();
     private readonly Option<int> _threadsOption = CreateThreadsOption();
-    private readonly Option<bool> _datePathOption = CreateDatePathOption();
+    private readonly Option<bool> _datePathOption = CreateDatePathOption(
+        "Set missing creation date from file path"
+    );
+    private readonly Option<bool> _processDatePathOption = CreateDatePathOption(
+        "Set missing creation date of a converted file from its file path"
+    );
     private readonly Option<bool> _skipBackupOption = CreateSkipBackupOption();
     private readonly Option<DirectoryInfo> _outPathOption = CreateOutPathOption();
     private readonly Option<string> _formatOption = CreateFormatOption();
@@ -98,6 +103,7 @@ internal sealed class CommandLine
             _reprocessOption,
             _trashDbFileOption,
             _imageHashOption,
+            _processDatePathOption,
         };
         command.Validators.Add(result =>
         {
@@ -312,7 +318,9 @@ internal sealed class CommandLine
                 ? t
                 : Math.Min(Environment.ProcessorCount, 4),
             DryRun = parseResult.GetValue(_dryRunOption),
-            DatePath = parseResult.GetValue(_datePathOption),
+            DatePath =
+                parseResult.GetValue(_datePathOption)
+                || parseResult.GetValue(_processDatePathOption),
             SkipBackup = parseResult.GetValue(_skipBackupOption),
             OutPath = outPathOverride ?? parseResult.GetValue(_outPathOption),
             Format = parseResult.GetValue(_formatOption) ?? "yyyy/MM/dd",
@@ -351,8 +359,8 @@ internal sealed class CommandLine
     private static Option<bool> CreateDryRunOption() =>
         new("--dryrun") { Description = "Perform a dry run without making changes" };
 
-    private static Option<bool> CreateDatePathOption() =>
-        new("--datepath") { Description = "Set missing creation date from file path" };
+    private static Option<bool> CreateDatePathOption(string description) =>
+        new("--datepath") { Description = description };
 
     private static Option<bool> CreateSkipBackupOption() =>
         new("--skipbackup") { Description = "Skip creating backup files (disables undo)" };

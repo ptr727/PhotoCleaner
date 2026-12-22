@@ -769,6 +769,25 @@ public sealed class CommandLineTests
         cli.Result.Errors.Should().NotBeEmpty();
     }
 
+    // -- --datepath ------------------------------------------------------------
+
+    [Theory]
+    [InlineData("import", true)]
+    [InlineData("import", false)]
+    [InlineData("process", true)]
+    [InlineData("process", false)]
+    public void DatePathOption_EachCommand_IsOptIn(string command, bool given)
+    {
+        string[] args = [command, "--path", ExistingDir];
+        args = command == "import" ? [.. args, "--outpath", ExistingDir] : args;
+        CommandLine cli = new(given ? [.. args, "--datepath"] : args);
+
+        CommandLine.Options options = cli.CreateOptions(cli.Result);
+
+        cli.Result.Errors.Should().BeEmpty();
+        options.DatePath.Should().Be(given);
+    }
+
     // -- --imagehash and trash --processdb -------------------------------------
 
     [Fact]
