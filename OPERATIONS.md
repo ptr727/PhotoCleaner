@@ -26,11 +26,13 @@ python3 hub_fetch_run.py scripts/docker_lint.py --linter markdownlint
 python3 hub_fetch_run.py scripts/docker_lint.py --linter cspell
 python3 hub_fetch_run.py scripts/docker_lint.py --linter actionlint
 python3 hub_fetch_run.py scripts/docker_lint.py --linter editorconfig-checker
+python3 hub_fetch_run.py scripts/docker_lint.py --linter shellcheck
+python3 hub_fetch_run.py scripts/docker_lint.py --linter shfmt
 python3 hub_fetch_run.py .github/actions/prose-gate/prose_lint.py .
 python3 hub_fetch_run.py .github/actions/repo-gate/repo_gate.py --check eol
 ```
 
-The first four run in containers over a read-only snapshot of the tracked and unignored files, with no network. So build output and a worktree's `.git` file never reach them. The last two are the prose and EOL gates the pre-commit hook also runs. For the four container linters, CI checks the same rules from the same committed configuration, but not through the same tools. It reaches markdownlint, cspell and actionlint through SHA-pinned action wrappers, and only editorconfig-checker runs as a container there. The local commands pull `:latest` deliberately, so a local result can legitimately differ from CI once an upstream release lands ahead of the pinned wrapper. Treat CI as authoritative when the two disagree, and read the difference as a version gap rather than a rule change.
+The first six run in containers over a read-only snapshot of the tracked and unignored files, with no network. So build output and a worktree's `.git` file never reach them. The last two are the prose and EOL gates the pre-commit hook also runs. For the six container linters, CI checks the same rules from the same committed configuration, but not through the same tool pins. It reaches markdownlint, cspell, and actionlint through SHA-pinned action wrappers, and runs editorconfig-checker, ShellCheck, and shfmt as containers. The local wrapper runs images pinned by digest on the hub's `main` branch, while CI runs the versions the pinned hub workflow uses. So a local result can differ from CI. Treat CI as authoritative when the two disagree, and read the difference as a gap between those pins rather than a rule change.
 
 The prose gate's diff-scoped form reads only the lines a branch changes since it forked from `develop`:
 
@@ -57,7 +59,9 @@ gh pr checks [N] --repo ptr727/PhotoCleaner
 gh api repos/ptr727/PhotoCleaner/actions/jobs/[job-id]/logs
 ```
 
-Push the fix as a commit directly onto the Dependabot branch rather than waiting on a rebase. The merge bot's "Disable auto-merge on maintainer push" job exists for exactly this, so a maintainer push onto a Dependabot branch is expected and safe.
+A `csharpier` bump that reformats existing code is not fixed on the Dependabot branch. A push there turns auto-merge off until someone turns it back on. Bump `csharpier` in [`.config/dotnet-tools.json`](./.config/dotnet-tools.json), run `dotnet tool restore`, then run `dotnet csharpier format .`. Commit the bump and the reformat together in an ordinary pull request into `develop`. Dependabot's next run then drops `csharpier` from the `develop` group. The `main` group reads the manifest on `main`, so it clears only after the next promotion.
+
+For any other failure, push the fix as a commit directly onto the Dependabot branch rather than waiting on a rebase. The push is expected, and the merge bot's "Disable auto-merge on maintainer push" job then turns auto-merge off. Turn it back on, or merge by hand, when the fix is ready.
 
 ## Backup and Recovery
 
@@ -77,7 +81,7 @@ Never use `--depth 1` on a clone that will amend or force-push, because a shallo
 
 ## Logs and Debugging
 
-Workflow runs are the CI log. `gh run list --branch [branch]` and `gh run view [id] --log-failed` reach them, and a local gate above reproduces a CI failure exactly, so reproduce locally before reading workflow logs.
+Workflow runs are the CI log. `gh run list --branch "<branch>"` and `gh run view "<id>" --log-failed` reach them. Reproduce a failure with a local gate above before reading workflow logs. A local run that passes does not clear a CI failure. The lint pins can differ, as "Local Verification" says, so read the CI log then.
 
 The application logs to the console and to the file named by `--logfile`. Raise the level with `--loglevel debug` when a file is rejected and the reason is not obvious.
 
