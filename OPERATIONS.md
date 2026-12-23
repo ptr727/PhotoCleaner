@@ -79,7 +79,7 @@ Never use `--depth 1` on a clone that will amend or force-push, because a shallo
 
 ## Logs and Debugging
 
-Workflow runs are the CI log. `gh run list --branch [branch]` and `gh run view [id] --log-failed` reach them, and a local gate above reproduces a CI failure exactly, so reproduce locally before reading workflow logs.
+Workflow runs are the CI log. `gh run list --branch "<branch>"` and `gh run view "<id>" --log-failed` reach them. Reproduce a failure with a local gate above before reading workflow logs. A local run that passes does not clear a CI failure. The lint pins can differ, as "Local Verification" says, so read the CI log then.
 
 The application logs to the console and to the file named by `--logfile`. Raise the level with `--loglevel debug` when a file is rejected and the reason is not obvious.
 

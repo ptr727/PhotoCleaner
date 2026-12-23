@@ -1127,7 +1127,7 @@ Licensed under the [MIT License][license]\
 [qodo-link]: https://www.qodo.ai/
 [rclone-link]: https://rclone.org
 [serilog-link]: https://serilog.net/
-[shellcheck-link]: https://github.com/koalaman/shellcheck
+[shellcheck-link]: https://www.shellcheck.net/
 [shfmt-link]: https://github.com/mvdan/sh
 [sqlite-link]: https://www.sqlite.org/
 [system-commandline-link]: https://github.com/dotnet/command-line-api
