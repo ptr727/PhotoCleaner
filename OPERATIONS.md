@@ -26,11 +26,13 @@ python3 hub_fetch_run.py scripts/docker_lint.py --linter markdownlint
 python3 hub_fetch_run.py scripts/docker_lint.py --linter cspell
 python3 hub_fetch_run.py scripts/docker_lint.py --linter actionlint
 python3 hub_fetch_run.py scripts/docker_lint.py --linter editorconfig-checker
+python3 hub_fetch_run.py scripts/docker_lint.py --linter shellcheck
+python3 hub_fetch_run.py scripts/docker_lint.py --linter shfmt
 python3 hub_fetch_run.py .github/actions/prose-gate/prose_lint.py .
 python3 hub_fetch_run.py .github/actions/repo-gate/repo_gate.py --check eol
 ```
 
-The first four run in containers over a read-only snapshot of the tracked and unignored files, with no network. So build output and a worktree's `.git` file never reach them. The last two are the prose and EOL gates the pre-commit hook also runs. For the four container linters, CI checks the same rules from the same committed configuration, but not through the same tools. It reaches markdownlint, cspell and actionlint through SHA-pinned action wrappers, and only editorconfig-checker runs as a container there. The local commands pull `:latest` deliberately, so a local result can legitimately differ from CI once an upstream release lands ahead of the pinned wrapper. Treat CI as authoritative when the two disagree, and read the difference as a version gap rather than a rule change.
+The first six run in containers over a read-only snapshot of the tracked and unignored files, with no network. So build output and a worktree's `.git` file never reach them. The last two are the prose and EOL gates the pre-commit hook also runs. For the six container linters, CI checks the same rules from the same committed configuration, but not through the same tool pins. It reaches markdownlint, cspell, and actionlint through SHA-pinned action wrappers, and runs editorconfig-checker, ShellCheck, and shfmt as containers. The local wrapper runs images pinned by digest on the hub's `main` branch, while CI runs the versions the pinned hub workflow uses. So a local result can differ from CI. Treat CI as authoritative when the two disagree, and read the difference as a gap between those pins rather than a rule change.
 
 The prose gate's diff-scoped form reads only the lines a branch changes since it forked from `develop`:
 
