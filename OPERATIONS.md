@@ -59,7 +59,9 @@ gh pr checks [N] --repo ptr727/PhotoCleaner
 gh api repos/ptr727/PhotoCleaner/actions/jobs/[job-id]/logs
 ```
 
-Push the fix as a commit directly onto the Dependabot branch rather than waiting on a rebase. The merge bot's "Disable auto-merge on maintainer push" job exists for exactly this, so a maintainer push onto a Dependabot branch is expected and safe.
+A `csharpier` bump that reformats existing code is never fixed on the Dependabot branch, because a push there disables auto-merge for good. Bump `csharpier` in [`.config/dotnet-tools.json`](./.config/dotnet-tools.json) and run `dotnet csharpier format .`, both in one commit of an ordinary pull request into `develop`. Dependabot's next run then drops `csharpier` from the group.
+
+For any other failure, push the fix as a commit directly onto the Dependabot branch rather than waiting on a rebase. The merge bot's "Disable auto-merge on maintainer push" job exists for exactly this, so a maintainer push onto a Dependabot branch is expected and safe.
 
 ## Backup and Recovery
 
