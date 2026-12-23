@@ -1037,6 +1037,7 @@ dotnet outdated --upgrade:prompt
 
 The third-party tools, libraries, and actions this project depends on.
 
+- [actionlint][actionlint-link]: GitHub Actions workflow linter.
 - [AwesomeAssertions][awesomeassertions-link]: Assertion library for .NET tests.
 - [BenchmarkDotNet][benchmarkdotnet-link]: Benchmarking library for .NET.
 - [CliWrap][cliwrap-link]: Process execution library for .NET.
@@ -1059,6 +1060,8 @@ The third-party tools, libraries, and actions this project depends on.
 - [Paths Filter][paths-filter-link]: GitHub action that filters jobs by changed paths.
 - [Qodo][qodo-link]: AI code review service.
 - [Serilog][serilog-link]: Structured logging library for .NET.
+- [ShellCheck][shellcheck-link]: Shell script linter.
+- [shfmt][shfmt-link]: Shell script formatter.
 - [SQLite][sqlite-link]: Embedded relational database engine.
 - [System.CommandLine][system-commandline-link]: Command-line parsing library for .NET.
 - [xUnit.Net][xunit-link]: Test framework for .NET.
@@ -1097,6 +1100,7 @@ Licensed under the [MIT License][license]\
 
 <!-- External -->
 
+[actionlint-link]: https://github.com/rhysd/actionlint
 [awesomeassertions-link]: https://awesomeassertions.org/
 [benchmarkdotnet-link]: https://benchmarkdotnet.org/
 [cliwrap-link]: https://github.com/Tyrrrz/CliWrap
@@ -1123,6 +1127,8 @@ Licensed under the [MIT License][license]\
 [qodo-link]: https://www.qodo.ai/
 [rclone-link]: https://rclone.org
 [serilog-link]: https://serilog.net/
+[shellcheck-link]: https://www.shellcheck.net/
+[shfmt-link]: https://github.com/mvdan/sh
 [sqlite-link]: https://www.sqlite.org/
 [system-commandline-link]: https://github.com/dotnet/command-line-api
 [xunit-link]: https://xunit.net/
