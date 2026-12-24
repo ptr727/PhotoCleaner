@@ -316,7 +316,7 @@ internal static class MediaUtilities
         if (File.Exists(leftover))
         {
             Log.Warning(
-                "exiftool left '{LeftoverPath}', and every later write to '{FilePath}' fails while it is there. "
+                "The leftover exiftool file '{LeftoverPath}' blocks every write to '{FilePath}' while it is there. "
                     + "Move it out of the folder, and delete it only once the same photo opens from another file",
                 leftover,
                 filePath
