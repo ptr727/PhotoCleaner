@@ -180,6 +180,46 @@ public sealed class ExifToolJson
     [JsonPropertyName("Matroska:DateTimeOriginal")]
     public string? MatroskaDateTimeOriginal { get; set; }
 
+    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonPropertyName("QuickTime:CreationDate")]
+    public string? QuickTimeCreationDate { get; set; }
+
+    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonPropertyName("QuickTime:ContentCreateDate")]
+    public string? QuickTimeContentCreateDate { get; set; }
+
+    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonPropertyName("QuickTime:DateTimeOriginal")]
+    public string? QuickTimeDateTimeOriginal { get; set; }
+
+    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonPropertyName("QuickTime:TrackCreateDate")]
+    public string? QuickTimeTrackCreateDate { get; set; }
+
+    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonPropertyName("QuickTime:MediaCreateDate")]
+    public string? QuickTimeMediaCreateDate { get; set; }
+
+    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonPropertyName("XMP:DateTimeDigitized")]
+    public string? XMPDateTimeDigitized { get; set; }
+
+    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonPropertyName("PNG:CreationTime")]
+    public string? PNGCreationTime { get; set; }
+
+    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonPropertyName("QuickTime:CreationTime")]
+    public string? QuickTimeCreationTime { get; set; }
+
+    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonPropertyName("XMP:CreationDate")]
+    public string? XMPCreationDate { get; set; }
+
+    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonPropertyName("PNG:CreateDate")]
+    public string? PNGCreateDate { get; set; }
+
     [JsonPropertyName("ExifTool:Validate")]
     public string? Validate { get; set; }
 
@@ -271,6 +311,27 @@ public sealed class ExifToolJson
     }
 
     public string? GetDateString() => FindDate()?.Raw;
+
+    // Falls back to a date that does not parse, then to the tags that date a file only for other readers.
+    public string? GetRecordedDateString() =>
+        GetDateString()
+        ?? GetDateStrings()
+            .Concat([
+                QuickTimeCreationDate,
+                QuickTimeCreationTime,
+                QuickTimeContentCreateDate,
+                QuickTimeDateTimeOriginal,
+                QuickTimeMediaCreateDate,
+                QuickTimeTrackCreateDate,
+                XMPDateTimeDigitized,
+                XMPCreationDate,
+                PNGCreateDate,
+                PNGCreationTime,
+                IPTCDigitalCreationDate,
+            ])
+            .FirstOrDefault(date =>
+                !string.IsNullOrEmpty(date) && !date.StartsWith("0000:", StringComparison.Ordinal)
+            );
 
     private IEnumerable<string> GetDateStrings()
     {
