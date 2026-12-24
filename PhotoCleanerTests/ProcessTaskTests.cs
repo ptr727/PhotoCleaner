@@ -2262,7 +2262,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             .WithValidation(CommandResultValidation.None)
             .ExecuteAsync();
 
-    internal static CommandLine.Options CreateOptions(
+    private static CommandLine.Options CreateOptions(
         bool dryRun = false,
         bool skipBackup = false,
         bool rehash = false,
