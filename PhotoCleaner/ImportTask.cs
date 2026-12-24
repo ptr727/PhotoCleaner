@@ -345,16 +345,23 @@ internal sealed class ImportTask(
             return ImportResult.Invalid;
         }
 
-        string inferredDateStr = string.Empty;
-        DateTime? inferredDate = null;
-        if (options.DatePath && !(meta?.IsDateSet() ?? false))
+        string newDateStr = string.Empty;
+        DateTime? newDate = options.Date;
+        if (newDate is not null)
         {
-            if (DateFromPath.InferCreatedDateBelow(sourceDir.FullName, file, ref inferredDateStr))
+            newDateStr = newDate.Value.ToString(
+                DateFromPath.DateFormat,
+                CultureInfo.InvariantCulture
+            );
+        }
+        else if (options.DatePath && !(meta?.IsDateSet() ?? false))
+        {
+            if (DateFromPath.InferCreatedDateBelow(sourceDir.FullName, file, ref newDateStr))
             {
-                inferredDate = ExifToolJson.ParseDate(inferredDateStr)?.DateTime;
+                newDate = ExifToolJson.ParseDate(newDateStr)?.DateTime;
                 Log.Information(
                     "Inferred created date from path '{CreatedDate}': '{FilePath}'",
-                    inferredDateStr,
+                    newDateStr,
                     file
                 );
             }
@@ -364,10 +371,30 @@ internal sealed class ImportTask(
             }
         }
 
-        string requestedDest = BuildDestinationPath(file, meta, inferredDate);
-        bool canWriteTags = s_exiftoolWriteExtensions.Contains(
-            "." + (meta?.FileTypeExtension ?? string.Empty)
-        );
+        string requestedDest = BuildDestinationPath(file, meta, newDate);
+        string detectedExtension = "." + (meta?.FileTypeExtension ?? string.Empty);
+        bool canWriteTags = s_exiftoolWriteExtensions.Contains(detectedExtension);
+        if (options.Date is not null && canWriteTags)
+        {
+            if (meta?.GetRecordedDateString() is { } replaced)
+            {
+                Log.Information(
+                    "Replacing created date '{ReplacedDate}' with '{CreatedDate}': '{FilePath}'",
+                    replaced,
+                    newDateStr,
+                    file
+                );
+            }
+            else
+            {
+                Log.Information(
+                    "Setting created date '{CreatedDate}': '{FilePath}'",
+                    newDateStr,
+                    file
+                );
+            }
+        }
+
         string[] pathTags = options.TagPath ? ComputePathTags(file, sourceDir) : [];
         string[] explicitTags = !string.IsNullOrEmpty(options.Tags)
             ? options.Tags.Split(
@@ -382,7 +409,7 @@ internal sealed class ImportTask(
                 file,
                 meta,
                 [.. pathTags, .. explicitTags],
-                inferredDateStr,
+                newDateStr,
                 options.FailUnwritable
             )
             && options.FailUnwritable
@@ -392,7 +419,7 @@ internal sealed class ImportTask(
         }
 
         // A library file equal to a source that still needs a date or tags lacks them, so it does not count.
-        bool writesMetadata = canWriteTags && (inferredDateStr.Length > 0 || allTags.Length > 0);
+        bool writesMetadata = canWriteTags && (newDateStr.Length > 0 || allTags.Length > 0);
         if (
             database is not null
             && sha256 is not null
@@ -494,7 +521,7 @@ internal sealed class ImportTask(
 
         try
         {
-            string dateToWrite = canWriteTags ? inferredDateStr : string.Empty;
+            string dateToWrite = canWriteTags ? newDateStr : string.Empty;
             if (!options.Move && (dateToWrite.Length > 0 || allTags.Length > 0))
             {
                 // ExifTool tells RAW types apart by extension, so the whole copy takes its own back for the writes.
@@ -511,6 +538,7 @@ internal sealed class ImportTask(
             string? failedWrite = await WriteMetadataAsync(
                     file,
                     current,
+                    detectedExtension,
                     dateToWrite,
                     allTags,
                     cancellationToken
@@ -682,26 +710,30 @@ internal sealed class ImportTask(
     }
 
     // Returns the name of the write that failed, or null when every write landed.
+    // The detected type picks the date tags, since a video named .heic takes image tags without an error.
     private async Task<string?> WriteMetadataAsync(
         string sourceFile,
         string destFile,
-        string inferredDate,
+        string detectedExtension,
+        string createdDate,
         string[] tags,
         CancellationToken cancellationToken
     )
     {
-        // Write inferred date to destination before restoring mtime
+        // Write the date to destination before restoring mtime
         if (
-            !string.IsNullOrEmpty(inferredDate)
+            !string.IsNullOrEmpty(createdDate)
             && !ReportWrite(
                 await MediaUtilities
                     .TrySetCreateDateAsync(
-                        inferredDate,
+                        createdDate,
                         destFile,
                         ExifToolCommand,
                         true,
                         killToken,
-                        cancellationToken
+                        cancellationToken,
+                        detectedExtension,
+                        replace: options.Date is not null
                     )
                     .ConfigureAwait(false),
                 "created date",
@@ -1061,7 +1093,7 @@ internal sealed class ImportTask(
         string file,
         ExifToolJson? meta,
         string[] tags,
-        string inferredDate,
+        string createdDate,
         bool fail
     )
     {
@@ -1071,9 +1103,9 @@ internal sealed class ImportTask(
             skipped.Add($"tags [{string.Join(", ", tags)}]");
         }
 
-        if (!string.IsNullOrEmpty(inferredDate))
+        if (!string.IsNullOrEmpty(createdDate))
         {
-            skipped.Add($"created date '{inferredDate}'");
+            skipped.Add($"created date '{createdDate}'");
         }
 
         if (skipped.Count == 0)

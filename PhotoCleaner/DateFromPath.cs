@@ -4,7 +4,7 @@ namespace PhotoCleaner;
 
 internal static partial class DateFromPath
 {
-    private const string DateFormat = "yyyy:MM:dd HH:mm:ss";
+    internal const string DateFormat = "yyyy:MM:dd HH:mm:ss";
 
     // Reads the path below rootPath alone, since a date in a folder above it says nothing about the file.
     internal static bool InferCreatedDateBelow(
@@ -38,9 +38,11 @@ internal static partial class DateFromPath
         return true;
     }
 
-    // The extra day allows for a zone ahead of UTC.
     internal static bool IsDateValid(DateTime? date) =>
-        date is { Year: >= 1900 } && date.Value <= DateTime.UtcNow.AddDays(1);
+        date is { Year: >= 1900 } && !IsInFuture(date.Value);
+
+    // The extra day allows for a zone ahead of UTC.
+    internal static bool IsInFuture(DateTime date) => date > DateTime.UtcNow.AddDays(1);
 
     // The first plausible date wins, else the first date of any year.
     internal static DateTime? ExtractDateFromFilename(string fileName)
