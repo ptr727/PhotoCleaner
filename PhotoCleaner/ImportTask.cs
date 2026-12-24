@@ -425,62 +425,22 @@ internal sealed class ImportTask(
         // FileInfo reads lazily, and a move leaves nothing at the source path to read.
         FileInfo sourceInfo = new(file);
 
-        // A copy that cannot be removed is in the library, so its row and claims keep a second copy out, as for a kept move.
-        // The row is written even after a cancel, since the copy stays either way.
-        [System.Diagnostics.CodeAnalysis.SuppressMessage(
-            "Design",
-            "CA1031:Do not catch general exception types",
-            Justification = "A failed row write is logged naming the copy, which stays either way"
-        )]
-        async Task KeepCopyAsync(bool rowFailed)
-        {
-            _ = RestoreSourceTime(file, finalDest, sourceInfo.LastWriteTimeUtc);
-            Exception? rowFailure = null;
-            if (!rowFailed)
-            {
-                try
-                {
-                    await WriteRowAsync(
-                            file,
-                            sha256,
-                            sha1,
-                            cached,
-                            sourceInfo,
-                            meta,
-                            CancellationToken.None
-                        )
-                        .ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    rowFailure = ex;
-                }
-            }
-
-            if (rowFailed || rowFailure is not null)
-            {
-                Log.Error(
-                    rowFailure,
-                    "Kept '{DestinationPath}' copied from '{SourcePath}' with no database row",
-                    finalDest,
-                    file
-                );
-            }
-
-            KeepClaims(claimed);
-        }
-
+        // A copy gets its library name last, so a kill at any point before leaves no unfinished file under it.
+        string current = finalDest;
+        bool sourceLeft = false;
         try
         {
             sourceInfo.Refresh();
             _ = Directory.CreateDirectory(Path.GetDirectoryName(finalDest)!);
             if (options.Move)
             {
-                File.Move(file, finalDest);
+                sourceLeft = !await MoveIntoPlaceAsync(file, finalDest, killToken)
+                    .ConfigureAwait(false);
             }
             else
             {
-                CopyIntoPlace(file, finalDest);
+                current = await CopyToTemporaryAsync(file, finalDest, killToken)
+                    .ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -496,13 +456,26 @@ internal sealed class ImportTask(
             return ImportResult.Failed;
         }
 
-        bool rowAttempted = false;
         try
         {
+            string dateToWrite = canWriteTags ? inferredDateStr : string.Empty;
+            if (!options.Move && (dateToWrite.Length > 0 || allTags.Length > 0))
+            {
+                // ExifTool tells RAW types apart by extension, so the whole copy takes its own back for the writes.
+                // The name is reserved, since a leftover copy can push two files onto the same next free one.
+                string staged = ReserveDestination(
+                    MediaUtilities.StagedFileName(finalDest),
+                    file,
+                    claimed
+                );
+                File.Move(current, staged);
+                current = staged;
+            }
+
             string? failedWrite = await WriteMetadataAsync(
                     file,
-                    finalDest,
-                    canWriteTags ? inferredDateStr : string.Empty,
+                    current,
+                    dateToWrite,
                     allTags,
                     cancellationToken
                 )
@@ -511,48 +484,49 @@ internal sealed class ImportTask(
             // A moved file has no source left to return to, so it stays and keeps the source time.
             if (failedWrite is null || options.Move)
             {
-                string? timeFailure = RestoreSourceTime(
-                    file,
-                    finalDest,
-                    sourceInfo.LastWriteTimeUtc
-                );
+                string? timeFailure = RestoreSourceTime(file, current, sourceInfo.LastWriteTimeUtc);
                 failedWrite ??= timeFailure;
             }
 
-            if (failedWrite is not null && !options.Move)
+            if (!options.Move)
             {
-                if (!RemoveCopy(file, finalDest))
+                if (failedWrite is not null)
                 {
-                    await KeepCopyAsync(false).ConfigureAwait(false);
+                    _ = RemoveCopy(file, current);
+                    return ImportResult.Failed;
                 }
 
-                return ImportResult.Failed;
+                await FlushAndRenameAsync(current, finalDest, killToken).ConfigureAwait(false);
+                current = finalDest;
             }
 
-            rowAttempted = true;
-            await WriteRowAsync(file, sha256, sha1, cached, sourceInfo, meta, cancellationToken)
+            // The file is whole and in the library, so a first stop request still lets its row land.
+            await WriteRowAsync(file, sha256, sha1, cached, sourceInfo, meta, killToken)
                 .ConfigureAwait(false);
-            if (failedWrite is null)
+            if (failedWrite is null && !sourceLeft)
             {
                 return ImportResult.Imported;
             }
 
             // The row keeps a later copy of this content out of the library, as for an import.
-            Log.Warning(
-                "Kept '{DestinationPath}' moved from '{SourcePath}' after the failed {What} write",
-                finalDest,
-                file,
-                failedWrite
-            );
+            if (failedWrite is not null)
+            {
+                Log.Warning(
+                    "Kept '{DestinationPath}' moved from '{SourcePath}' after the failed {What} write",
+                    finalDest,
+                    file,
+                    failedWrite
+                );
+            }
             KeepClaims(claimed);
             return ImportResult.Failed;
         }
         catch (OperationCanceledException)
         {
             // A cancel after the copy removes it, and a moved file stays where it landed.
-            if (!options.Move && !RemoveCopy(file, finalDest))
+            if (!options.Move)
             {
-                await KeepCopyAsync(false).ConfigureAwait(false);
+                _ = RemoveCopy(file, current);
             }
 
             throw;
@@ -573,30 +547,100 @@ internal sealed class ImportTask(
                 return ImportResult.Failed;
             }
 
-            if (!RemoveCopy(file, finalDest))
+            // A copy left under its library name is in the library, so its claims keep a second one out.
+            if (!RemoveCopy(file, current) && current == finalDest)
             {
-                await KeepCopyAsync(rowAttempted).ConfigureAwait(false);
+                Log.Error(
+                    "Kept '{DestinationPath}' copied from '{SourcePath}' with no database row",
+                    finalDest,
+                    file
+                );
+                KeepClaims(claimed);
             }
 
             throw;
         }
     }
 
-    // A kill mid-copy then leaves no truncated file under a library name.
-    internal static void CopyIntoPlace(string sourceFile, string destFile)
+    // Returns the temporary name, whose extension keeps other tools away from a part of a file.
+    internal static async Task<string> CopyToTemporaryAsync(
+        string sourceFile,
+        string destFile,
+        CancellationToken killToken
+    )
     {
         string tempFile = MediaUtilities.GetUniqueFileName(destFile + ".temp");
         try
         {
-            File.Copy(sourceFile, tempFile);
-            MediaUtilities.FlushToDisk(tempFile);
-            File.Move(tempFile, destFile);
+            // File.Copy clones the file where the volume can, which a copy through streams never does.
+            await MediaUtilities
+                .RunBlockingAsync(() => File.Copy(sourceFile, tempFile), killToken)
+                .ConfigureAwait(false);
+            return tempFile;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch
         {
-            _ = MediaUtilities.TryDeleteFile(tempFile);
+            MediaUtilities.RemoveTemporaryFile(tempFile);
             throw;
         }
+    }
+
+    // Returns false when the file is in the library and its source could not be deleted.
+    // A move on one volume stays a single rename, since a temporary name could strand the only copy there.
+    // Between volumes the source goes last, so a kill at any point leaves it or a whole library file.
+    internal static async Task<bool> MoveIntoPlaceAsync(
+        string sourceFile,
+        string destFile,
+        CancellationToken killToken
+    )
+    {
+        if (MediaUtilities.TryRename(sourceFile, destFile))
+        {
+            return true;
+        }
+
+        string tempFile = await CopyToTemporaryAsync(sourceFile, destFile, killToken)
+            .ConfigureAwait(false);
+        try
+        {
+            await FlushAndRenameAsync(tempFile, destFile, killToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            MediaUtilities.RemoveTemporaryFile(tempFile);
+            throw;
+        }
+
+        if (MediaUtilities.TryDeleteFile(sourceFile) is not { } failure)
+        {
+            return true;
+        }
+
+        // The copy goes only while the source is seen to exist, since it may otherwise be the only one left.
+        if (File.Exists(sourceFile) && RemoveCopy(sourceFile, destFile))
+        {
+            throw new IOException($"Failed to delete '{sourceFile}' after its copy", failure);
+        }
+
+        Log.Error(
+            failure,
+            "Kept '{DestinationPath}', and failed to delete its source '{SourcePath}'",
+            destFile,
+            sourceFile
+        );
+        return false;
+    }
+
+    private static async Task FlushAndRenameAsync(
+        string tempFile,
+        string destFile,
+        CancellationToken killToken
+    )
+    {
+        await MediaUtilities
+            .RunBlockingAsync(() => MediaUtilities.FlushToDisk(tempFile), killToken)
+            .ConfigureAwait(false);
+        File.Move(tempFile, destFile);
     }
 
     // The outer release then frees nothing.

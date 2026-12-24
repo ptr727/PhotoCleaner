@@ -91,6 +91,13 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
         return stub;
     }
 
+    // Runs the real exiftool after listing the folder of the file it writes, one line for each file.
+    internal static string WriteListingExifToolStub(string dir, string listing) =>
+        WriteExifToolStub(
+            dir,
+            $"for last in \"$@\"; do :; done\nls -A \"$(dirname \"$last\")\" >> '{listing}'\nexec exiftool \"$@\"\n"
+        );
+
     internal static string CreateWorkDir()
     {
         string workDir = Path.Combine(

@@ -3294,7 +3294,79 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
     }
 
     [Fact]
-    public async Task ExecuteAsync_TagWriteFailsAndCopyStays_RecordsCopySoAMatchSkips()
+    public async Task ExecuteAsync_MetadataWrites_RunBeforeTheCopyGetsItsLibraryName()
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            (string jpg, string dest) = await CreateTaggedSourceAsync(fixture, srcDir);
+            string listing = Path.Combine(srcDir, "listing");
+            ImportTask task = new(
+                CreateOptions(outDir, tags: "extra"),
+                database: null,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            )
+            {
+                ExifToolCommand = TempDirectoryFixture.WriteListingExifToolStub(srcDir, listing),
+            };
+
+            (int organized, _, _, _, _, _, _, _) = await task.ExecuteAsync(
+                [jpg],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            organized.Should().Be(1);
+            // The name keeps the extension, which exiftool needs to write a RAW file as its own type.
+            (await File.ReadAllLinesAsync(listing, TestContext.Current.CancellationToken))
+                .Should()
+                .Equal(".temp-photo.jpg");
+            Directory
+                .GetFiles(outDir, "*", SearchOption.AllDirectories)
+                .Should()
+                .Equal(Path.Combine(outDir, dest));
+
+            // The name was reserved, so a file staged at the same moment could not have taken it.
+            string staged = MediaUtilities.StagedFileName(Path.Combine(outDir, dest));
+            task.ReserveDestination(staged, "/src/b/photo.jpg", []).Should().NotBe(staged);
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Enumerate_UnfinishedImportCopy_IsSkipped()
+    {
+        string dir = TempDir();
+        try
+        {
+            string photo = Path.Combine(dir, "photo.jpg");
+            File.WriteAllText(photo, string.Empty);
+            File.WriteAllText(MediaUtilities.StagedFileName(photo), string.Empty);
+
+            (IReadOnlyList<string> files, int total) = FileEnumerator.Enumerate(
+                new DirectoryInfo(dir),
+                1,
+                TestContext.Current.CancellationToken
+            );
+
+            files.Should().Equal(photo);
+            total.Should().Be(1);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_TagWriteFailsAndCopyStays_LeavesNoRowAndNoLibraryFile()
     {
         if (OperatingSystem.IsWindows())
         {
@@ -3314,14 +3386,8 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
                 "touch \"$last\"\necho 'Error: stub write failure' >&2\nexit 1\n"
             );
             (string jpg, string dest) = await CreateTaggedSourceAsync(fixture, srcDir);
-            DateTime sourceTime = new(2020, 3, 4, 5, 6, 7, DateTimeKind.Utc);
-            File.SetLastWriteTimeUtc(jpg, sourceTime);
             string copy = Path.Combine(otherDir, "photo.jpg");
             File.Copy(jpg, copy);
-            (string sha256, _) = await Database.ComputeHashesAsync(
-                jpg,
-                TestContext.Current.CancellationToken
-            );
 
             await using Database db = new(dbPath);
             await db.InitializeAsync(TestContext.Current.CancellationToken);
@@ -3341,13 +3407,12 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
                 TestContext.Current.CancellationToken
             );
 
+            // The match gets its own try, which the folder then refuses.
             organized.Should().Be(0);
-            skipped.Should().Be(1);
-            failed.Should().Be(1);
-            File.GetLastWriteTimeUtc(Path.Combine(outDir, dest)).Should().Be(sourceTime);
-            FileRecord? row = await db.GetByPathAsync(jpg, TestContext.Current.CancellationToken);
-            row.Should().NotBeNull();
-            row!.Sha256.Should().Be(sha256);
+            skipped.Should().Be(0);
+            failed.Should().Be(2);
+            File.Exists(Path.Combine(outDir, dest)).Should().BeFalse();
+            (await db.GetByPathAsync(jpg, TestContext.Current.CancellationToken)).Should().BeNull();
         }
         finally
         {
@@ -3360,7 +3425,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
     }
 
     [Fact]
-    public async Task ExecuteAsync_CancelAndCopyStays_RecordsCopyAndRethrows()
+    public async Task ExecuteAsync_CancelAndCopyStays_LeavesNoRowAndNoLibraryFile()
     {
         if (OperatingSystem.IsWindows())
         {
@@ -3406,10 +3471,8 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             Func<Task> act = () => run;
             _ = await act.Should().ThrowAsync<OperationCanceledException>();
 
-            File.Exists(Path.Combine(outDir, dest)).Should().BeTrue();
-            (await db.GetByPathAsync(jpg, TestContext.Current.CancellationToken))
-                .Should()
-                .NotBeNull();
+            File.Exists(Path.Combine(outDir, dest)).Should().BeFalse();
+            (await db.GetByPathAsync(jpg, TestContext.Current.CancellationToken)).Should().BeNull();
         }
         finally
         {
@@ -3462,7 +3525,7 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
                 media,
                 srcDir
             );
-            string destPath = Path.Combine(outDir, dest);
+            string staged = MediaUtilities.StagedFileName(Path.Combine(outDir, dest));
 
             ImportTask task = new(
                 ImportTaskTests.CreateOptions(outDir, tags: "extra"),
@@ -3487,13 +3550,13 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
                 .Contain(e =>
                     e.Level == LogEventLevel.Error
                     && e.RenderMessage().Contains("modified time", StringComparison.Ordinal)
-                    && e.RenderMessage().Contains(destPath, StringComparison.Ordinal)
+                    && e.RenderMessage().Contains(staged, StringComparison.Ordinal)
                 );
             sink.Events.Should()
                 .Contain(e =>
                     e.Level == LogEventLevel.Warning
                     && e.RenderMessage().Contains("Removed", StringComparison.Ordinal)
-                    && e.RenderMessage().Contains(destPath, StringComparison.Ordinal)
+                    && e.RenderMessage().Contains(staged, StringComparison.Ordinal)
                 );
         }
         finally
@@ -3501,6 +3564,100 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
             Log.Logger = savedLogger;
             Directory.Delete(srcDir, recursive: true);
             Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_MoveBetweenVolumesLosesTheSourceFolder_CountsFailedAndKeepsRowAndClaims()
+    {
+        string outDir = ImportTaskTests.TempDir();
+        string dbPath = ImportTaskTests.TempDb();
+        string? srcDir = null;
+        ILogger savedLogger = Log.Logger;
+        try
+        {
+            srcDir = ImportCopyAndMoveTests.CreateOtherVolumeDir(outDir);
+            (string jpg, string dest) = await ImportTaskTests.CreateTaggedSourceAsync(
+                media,
+                srcDir
+            );
+            string destPath = Path.Combine(outDir, dest);
+            await using Database db = new(dbPath);
+            await db.InitializeAsync(TestContext.Current.CancellationToken);
+
+            // The import logs the move once its checks are done, so the pipe then holds the copy open.
+            using ManualResetEventSlim reached = new();
+            using ManualResetEventSlim piped = new();
+            Log.Logger = new LoggerConfiguration()
+                .WriteTo.Sink(
+                    new CallbackSink(logEvent =>
+                    {
+                        if (
+                            logEvent.MessageTemplate.Text.StartsWith(
+                                "Moving ",
+                                StringComparison.Ordinal
+                            )
+                        )
+                        {
+                            reached.Set();
+                            _ = piped.Wait(TimeSpan.FromSeconds(60));
+                        }
+                    })
+                )
+                .CreateLogger();
+            ImportTask task = new(
+                ImportTaskTests.CreateOptions(outDir, move: true),
+                database: db,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            Task<(int, int, int, int, int, int, int, int)> run = Task.Run(() =>
+                task.ExecuteAsync(
+                    [jpg],
+                    new DirectoryInfo(srcDir),
+                    TestContext.Current.CancellationToken
+                )
+            );
+            using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(60));
+            while (!reached.IsSet)
+            {
+                await Task.Delay(20, timeout.Token);
+            }
+            File.Delete(jpg);
+            await ImportCopyAndMoveTests.MakePipeAsync(jpg);
+            piped.Set();
+            await using (await ImportCopyAndMoveTests.WriteToPipeAsync(jpg))
+            {
+                while (!File.Exists(destPath + ".temp"))
+                {
+                    await Task.Delay(20, timeout.Token);
+                }
+                Directory.Delete(srcDir, recursive: true);
+            }
+
+            (int organized, _, _, _, _, _, int failed, _) = await run.WaitAsync(timeout.Token);
+
+            organized.Should().Be(0);
+            failed.Should().Be(1);
+            Directory.GetFiles(outDir, "*", SearchOption.AllDirectories).Should().Equal([destPath]);
+            (await db.GetByPathAsync(jpg, TestContext.Current.CancellationToken))
+                .Should()
+                .NotBeNull();
+
+            // A claim still held gives the next file another name even once the library file is gone.
+            File.Delete(destPath);
+            task.ReserveDestination(destPath, "/src/b/photo.jpg", []).Should().NotBe(destPath);
+        }
+        finally
+        {
+            Log.Logger = savedLogger;
+            Directory.Delete(outDir, recursive: true);
+            File.Delete(dbPath);
+            if (srcDir is not null && Directory.Exists(srcDir))
+            {
+                Directory.Delete(srcDir, recursive: true);
+            }
         }
     }
 
@@ -3641,7 +3798,6 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
                 .MinimumLevel.Warning()
                 .WriteTo.Sink(sink)
                 .CreateLogger();
-            string stub = ImportTaskTests.ReadOnlyFolderStub(srcDir, "exit 0\n");
             (string jpg, string dest) = await ImportTaskTests.CreateTaggedSourceAsync(
                 media,
                 srcDir
@@ -3649,28 +3805,47 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
             string destPath = Path.Combine(outDir, dest);
             string copy = Path.Combine(otherDir, "photo.jpg");
             File.Copy(jpg, copy);
-            await using (Database writable = new(dbPath))
-            {
-                await writable.InitializeAsync(TestContext.Current.CancellationToken);
-            }
 
-            await using Database db = new(dbPath, readOnly: true);
+            await using Database db = new(dbPath);
             await db.InitializeAsync(TestContext.Current.CancellationToken);
             ImportTask task = new(
-                ImportTaskTests.CreateOptions(outDir, tags: "extra"),
+                ImportTaskTests.CreateOptions(outDir),
                 database: db,
                 skipDatabase: null,
                 trashDatabase: null,
                 new()
-            )
-            {
-                ExifToolCommand = stub,
-            };
-            (int organized, _, int skipped, _, _, _, int failed, _) = await task.ExecuteAsync(
-                [jpg, copy],
-                new DirectoryInfo(srcDir),
+            );
+
+            // The lock holds the row write until the folder is read-only, and the trigger then fails it.
+            await using SqliteConnection writer = new($"Data Source={dbPath};Pooling=False");
+            await writer.OpenAsync(TestContext.Current.CancellationToken);
+            await using SqliteCommand command = writer.CreateCommand();
+            command.CommandText = "BEGIN IMMEDIATE";
+            _ = await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            Task<(int, int, int, int, int, int, int, int)> run = Task.Run(
+                () =>
+                    task.ExecuteAsync(
+                        [jpg, copy],
+                        new DirectoryInfo(srcDir),
+                        TestContext.Current.CancellationToken
+                    ),
                 TestContext.Current.CancellationToken
             );
+            using (CancellationTokenSource bound = new(TimeSpan.FromSeconds(20)))
+            {
+                while (!File.Exists(destPath))
+                {
+                    await Task.Delay(20, bound.Token);
+                }
+            }
+            File.SetUnixFileMode(
+                Path.GetDirectoryName(destPath)!,
+                UnixFileMode.UserRead | UnixFileMode.UserExecute
+            );
+            command.CommandText =
+                "CREATE TRIGGER fail_rows BEFORE INSERT ON files BEGIN SELECT RAISE(ABORT, 'stub'); END; COMMIT";
+            _ = await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            (int organized, _, int skipped, _, _, _, int failed, _) = await run;
 
             organized.Should().Be(0);
             skipped.Should().Be(1);
@@ -3860,7 +4035,7 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
     }
 }
 
-public sealed class CopyIntoPlaceTests : IDisposable
+public sealed class ImportCopyAndMoveTests : IDisposable
 {
     private readonly string _workDir = TempDirectoryFixture.CreateWorkDir();
 
@@ -3868,20 +4043,34 @@ public sealed class CopyIntoPlaceTests : IDisposable
 
     private string Dest => Path.Combine(_workDir, "library.mp4");
 
-    public void Dispose() => TempDirectoryFixture.DeleteWorkDir(_workDir);
+    private string? _otherDir;
+
+    public void Dispose()
+    {
+        TempDirectoryFixture.DeleteWorkDir(_workDir);
+        if (_otherDir is null)
+        {
+            return;
+        }
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(
+                _otherDir,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+            );
+        }
+        Directory.Delete(_otherDir, recursive: true);
+    }
 
     [Fact]
-    public async Task CopyIntoPlace_InProgress_HoldsOnlyTheTemporaryName()
+    public async Task CopyToTemporaryAsync_InProgress_HoldsOnlyTheTemporaryName()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Requires mkfifo");
-        await MakePipeAsync();
+        await MakePipeAsync(Source);
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(60));
 
-        Task copy = Task.Run(
-            () => ImportTask.CopyIntoPlace(Source, Dest),
-            TestContext.Current.CancellationToken
-        );
-        await using (await WriteToPipeAsync())
+        Task<string> copy = ImportTask.CopyToTemporaryAsync(Source, Dest, CancellationToken.None);
+        await using (await WriteToPipeAsync(Source))
         {
             while (!File.Exists(Dest + ".temp"))
             {
@@ -3889,53 +4078,205 @@ public sealed class CopyIntoPlaceTests : IDisposable
             }
             File.Exists(Dest).Should().BeFalse();
         }
-        await copy.WaitAsync(timeout.Token);
+        string tempFile = await copy.WaitAsync(timeout.Token);
 
-        (await File.ReadAllTextAsync(Dest, TestContext.Current.CancellationToken))
+        tempFile.Should().Be(Dest + ".temp");
+        (await File.ReadAllTextAsync(tempFile, TestContext.Current.CancellationToken))
             .Should()
             .Be("media");
-        File.Exists(Dest + ".temp").Should().BeFalse();
     }
 
     [Fact]
-    public void CopyIntoPlace_ReadFailsMidCopy_RemovesTheTemporaryFile()
+    public async Task CopyToTemporaryAsync_KilledMidCopy_StopsAndRemovesTheTemporaryFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Requires mkfifo");
+        await MakePipeAsync(Source);
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(60));
+        using CancellationTokenSource kill = new();
+
+        Task<string> copy = ImportTask.CopyToTemporaryAsync(Source, Dest, kill.Token);
+        await using (await WriteToPipeAsync(Source))
+        {
+            while (!File.Exists(Dest + ".temp"))
+            {
+                await Task.Delay(20, timeout.Token);
+            }
+
+            // The pipe stays open, so the copy itself can never finish here.
+            await kill.CancelAsync();
+            Func<Task> act = () => copy.WaitAsync(timeout.Token);
+            _ = await act.Should().ThrowAsync<OperationCanceledException>();
+            timeout.IsCancellationRequested.Should().BeFalse();
+            Directory.GetFiles(_workDir).Should().Equal([Source]);
+        }
+    }
+
+    [Fact]
+    public async Task CopyToTemporaryAsync_ReadFailsMidCopy_RemovesTheTemporaryFile()
     {
         // This file opens, and then fails its first read.
         const string unreadable = "/proc/self/mem";
         Assert.SkipUnless(OperatingSystem.IsLinux(), $"Requires {unreadable}");
 
-        Action copy = () => ImportTask.CopyIntoPlace(unreadable, Dest);
+        Func<Task> copy = () =>
+            ImportTask.CopyToTemporaryAsync(unreadable, Dest, CancellationToken.None);
 
-        copy.Should().Throw<IOException>();
+        _ = await copy.Should().ThrowAsync<IOException>();
         Directory.GetFiles(_workDir).Should().BeEmpty();
     }
 
     [Fact]
-    public void CopyIntoPlace_NameTaken_KeepsBothFiles()
+    public async Task MoveIntoPlaceAsync_SameVolume_RenamesTheFile()
     {
-        File.WriteAllText(Source, "new");
-        File.WriteAllText(Dest, "old");
+        await WriteAsync(Source, "media");
 
-        Action copy = () => ImportTask.CopyIntoPlace(Source, Dest);
+        (await ImportTask.MoveIntoPlaceAsync(Source, Dest, new CancellationToken(canceled: true)))
+            .Should()
+            .BeTrue();
 
-        copy.Should().Throw<IOException>();
-        File.ReadAllText(Dest).Should().Be("old");
-        File.ReadAllText(Source).Should().Be("new");
-        Directory.GetFiles(_workDir).Should().HaveCount(2);
+        // A cancelled kill token ends any copy at once, so only a rename gets here.
+        Directory.GetFiles(_workDir).Should().Equal([Dest]);
+        (await ReadAsync(Dest)).Should().Be("media");
     }
 
-    private async Task MakePipeAsync()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MoveIntoPlaceAsync_NameTaken_KeepsBothFiles(bool otherVolume)
     {
-        using System.Diagnostics.Process pipe = System.Diagnostics.Process.Start("mkfifo", Source);
+        string source = otherVolume ? OtherVolumeSource() : Source;
+        await WriteAsync(source, "new");
+        await WriteAsync(Dest, "old");
+
+        Func<Task> move = () => ImportTask.MoveIntoPlaceAsync(source, Dest, CancellationToken.None);
+
+        _ = await move.Should().ThrowAsync<IOException>();
+        (await ReadAsync(Dest)).Should().Be("old");
+        (await ReadAsync(source)).Should().Be("new");
+        Directory
+            .GetFiles(_workDir)
+            .Should()
+            .BeEquivalentTo((string[])(otherVolume ? [Dest] : [Source, Dest]));
+    }
+
+    [Fact]
+    public async Task MoveIntoPlaceAsync_OtherVolume_MovesTheFile()
+    {
+        string source = OtherVolumeSource();
+        await WriteAsync(source, "media");
+
+        (await ImportTask.MoveIntoPlaceAsync(source, Dest, CancellationToken.None))
+            .Should()
+            .BeTrue();
+
+        File.Exists(source).Should().BeFalse();
+        Directory.GetFiles(_workDir).Should().Equal([Dest]);
+        (await ReadAsync(Dest)).Should().Be("media");
+    }
+
+    [Fact]
+    public async Task MoveIntoPlaceAsync_OtherVolumeKilled_KeepsOnlyTheSource()
+    {
+        string source = OtherVolumeSource();
+        await WriteAsync(source, "media");
+
+        Func<Task> move = () =>
+            ImportTask.MoveIntoPlaceAsync(source, Dest, new CancellationToken(canceled: true));
+
+        _ = await move.Should().ThrowAsync<OperationCanceledException>();
+        (await ReadAsync(source)).Should().Be("media");
+        Directory.GetFiles(_workDir).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task MoveIntoPlaceAsync_OtherVolumeSourceCannotBeDeleted_KeepsOnlyTheSource()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Windows has no Unix file modes");
+            return;
+        }
+
+        Assert.SkipWhen(Environment.IsPrivilegedProcess, "Root ignores the folder mode");
+        string source = OtherVolumeSource();
+        await WriteAsync(source, "media");
+        File.SetUnixFileMode(_otherDir!, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+
+        Func<Task> move = () => ImportTask.MoveIntoPlaceAsync(source, Dest, CancellationToken.None);
+
+        _ = await move.Should().ThrowAsync<IOException>();
+        (await ReadAsync(source)).Should().Be("media");
+        Directory.GetFiles(_workDir).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task MoveIntoPlaceAsync_OtherVolumeSourceFolderGone_KeepsTheLibraryFile()
+    {
+        string source = OtherVolumeSource();
+        await MakePipeAsync(source);
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(60));
+
+        Task<bool> move = ImportTask.MoveIntoPlaceAsync(source, Dest, CancellationToken.None);
+        await using (await WriteToPipeAsync(source))
+        {
+            while (!File.Exists(Dest + ".temp"))
+            {
+                await Task.Delay(20, timeout.Token);
+            }
+
+            // A share that drops mid-copy looks the same: the delete fails, and the source is not seen.
+            Directory.Delete(_otherDir!, recursive: true);
+            _otherDir = null;
+        }
+
+        (await move.WaitAsync(timeout.Token)).Should().BeFalse();
+        Directory.GetFiles(_workDir).Should().Equal([Dest]);
+        (await ReadAsync(Dest)).Should().Be("media");
+    }
+
+    private string OtherVolumeSource()
+    {
+        _otherDir = CreateOtherVolumeDir(_workDir);
+        return Path.Combine(_otherDir, "source.mp4");
+    }
+
+    // Skips where the shared memory folder is missing or on the volume of the given folder.
+    internal static string CreateOtherVolumeDir(string workDir)
+    {
+        const string root = "/dev/shm";
+        Assert.SkipUnless(Directory.Exists(root), $"Requires {root}");
+        string otherDir = Path.Combine(root, Path.GetFileName(workDir));
+        _ = Directory.CreateDirectory(otherDir);
+        string probe = Path.Combine(otherDir, "probe");
+        File.WriteAllText(probe, string.Empty);
+        if (MediaUtilities.TryRename(probe, Path.Combine(workDir, "probe")))
+        {
+            Directory.Delete(otherDir);
+            File.Delete(Path.Combine(workDir, "probe"));
+            Assert.Skip($"{root} is on the volume of the temporary folder");
+        }
+        File.Delete(probe);
+        return otherDir;
+    }
+
+    private static Task WriteAsync(string path, string text) =>
+        File.WriteAllTextAsync(path, text, TestContext.Current.CancellationToken);
+
+    private static Task<string> ReadAsync(string path) =>
+        File.ReadAllTextAsync(path, TestContext.Current.CancellationToken);
+
+    internal static async Task MakePipeAsync(string path)
+    {
+        using System.Diagnostics.Process pipe = System.Diagnostics.Process.Start("mkfifo", path);
         await pipe.WaitForExitAsync(TestContext.Current.CancellationToken);
         pipe.ExitCode.Should().Be(0);
     }
 
     // The copy stays open until the caller disposes the writer.
-    private async Task<FileStream> WriteToPipeAsync()
+    internal static async Task<FileStream> WriteToPipeAsync(string path)
     {
         // Opening a pipe only to write waits for a reader, with no time limit.
-        FileStream writer = new(Source, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+        FileStream writer = new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
         await writer.WriteAsync("media"u8.ToArray(), TestContext.Current.CancellationToken);
         await writer.FlushAsync(TestContext.Current.CancellationToken);
         return writer;
@@ -3954,4 +4295,10 @@ internal sealed class CapturingSink : ILogEventSink
     internal ConcurrentQueue<LogEvent> Events { get; } = new();
 
     public void Emit(LogEvent logEvent) => Events.Enqueue(logEvent);
+}
+
+// Runs on the thread that logs, so it can hold a run at a known point.
+internal sealed class CallbackSink(Action<LogEvent> callback) : ILogEventSink
+{
+    public void Emit(LogEvent logEvent) => callback(logEvent);
 }

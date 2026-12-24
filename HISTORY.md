@@ -31,7 +31,10 @@ Utility to prepare photos and videos for import into photo managers.
   - Each running tool is asked to stop once, and is killed if it has not ended after five seconds. Before, a tool could get the signal twice, or keep running after PhotoCleaner ended.
   - A stopped `verify` removes its Immich container.
   - When something else kills a tool that is working on a file, the run goes on, and logs a warning or fails that file.
-  - `import` gives a copied file its library name only once it is whole. Before, a kill during a copy left a truncated file under that name.
+  - `import` gives a copied file its library name only once it is whole and has its date and tags. Before, a kill could leave a truncated file, or one without them, under that name.
+  - `import --move` between two volumes does the same for a whole file, and then deletes the source. The date and the tags still follow the move.
+  - `process` gives a converted file its name only once its metadata is written. Before, a kill could leave one without a date, which the next run accepted.
+  - A long copy in `import` no longer holds up a stop. It ends after five seconds, or at the second Ctrl+C, and the source stays.
   - An error before the log is set up is printed. Before, the run exited `1` with no message.
 - `process` handles the files that share a name one after another, stills before `.mov` and `.mp4`:
   - Without `--db`, a Live Photo video is deleted in the first run even when its still has the wrong extension. Before, that depended on the order the files were found in.
