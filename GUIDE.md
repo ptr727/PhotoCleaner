@@ -94,7 +94,7 @@ Use this to tell an import database that a whole source is known, and then un-ma
 1. Run that `import` for real.
 1. Run `import` again and confirm that it imports nothing.
 
-The database matches by SHA-256, so this seeding works only while the archive copy is byte-identical to the source. An option that rewrites the file on import breaks that identity for the stage that uses it. Those options are `--tags`, `--tagpath`, and `--datepath`. Keep them off the Originals copy, so that Originals stays identical to the source.
+The database matches by SHA-256, so this seeding works only while the archive copy is byte-identical to the source. An option that rewrites the file on import breaks that identity for the stage that uses it. Those options are `--tags`, `--tagpath`, `--datepath`, and `--date`. Keep them off the Originals copy, so that Originals stays identical to the source.
 
 Add `--tags` with a tag of its own, for example `--tags newsource`, to the import that reads Originals. The owner can then review that batch in the photo server afterwards.
 
@@ -121,7 +121,7 @@ A cloud export may deliver the motion parts as short videos with no sidecar of t
 ## What to Check in a Cloud Export Before Importing
 
 - **JSON sidecars are not read.** The tool uses embedded metadata only.
-- **A file with no embedded date lands in the no-date folder** unless `--datepath` infers a date from its path. With the format `yyyy/MM/yyyy-MM-dd` that folder is `0001/01/0001-01-01`. File times are not used as a fallback. Review that folder by hand.
+- **A file with no embedded date lands in the no-date folder** unless `--datepath` infers a date from its path or `--date` gives one. With the format `yyyy/MM/yyyy-MM-dd` that folder is `0001/01/0001-01-01`. File times are not used as a fallback. Review that folder by hand.
 - **`-edited` renditions are separate files.** So are copies with a `(1)`-style counter. The tool keeps each one. Import with a database skips a file identical to one already recorded, including an identical file earlier in the same run.
 - **`process` renames a file whose extension disagrees with its content.** When another file already holds the corrected name, the renamed file takes the next free name, such as `photo_1.jpg`, and the run logs a warning. It also converts a GIF to an MP4 video. A GIF with one frame, no duration, or one no longer than `--duration` becomes a PNG of its first frame instead. The short-video rule then never deletes it. Raising `--duration` therefore also turns longer animated GIFs into stills.
 - **Short videos are deleted.** A video in any supported format except GIF and camera MTS or M2TS at or under the `--duration` threshold is removed, one second by default. A clip in another format, such as `.avi`, `.wmv`, `.3gp`, `.asf`, `.mkv`, or `.m2t`, is converted to MP4 first. The next pass then removes it. Under `--skipbackup` nothing of it is kept.

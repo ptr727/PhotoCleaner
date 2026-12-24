@@ -302,7 +302,8 @@ Options:
     1995-01-01. Any other value, or a date in the future, is refused before a file is touched.
   - It wins over the date in the file name and over any date the file holds. The log names the date
     it replaces. A creation date held in another tag, such as an XMP or IPTC one, is cleared, and the
-    track dates of a video change too. Modified dates and GPS times stay.
+    track dates of a video change too. The modified dates of an image and all
+    GPS times stay.
   - The output directory uses the given date.
   - It cannot be combined with `--datepath`.
   - A type outside that write list imports without the date, as with `--datepath`. Its output

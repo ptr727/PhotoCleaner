@@ -2358,6 +2358,35 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    [Theory]
+    [InlineData("""{"XMP:DateTimeOriginal":1987}""", "1987")]
+    [InlineData("""{"PNG:CreationTime":"2026:03:04 10:11:12"}""", "2026:03:04 10:11:12")]
+    [InlineData("""{"XMP:DateTimeDigitized":1987}""", "1987")]
+    [InlineData("""{"IPTC:DigitalCreationDate":"2026:03:04"}""", "2026:03:04")]
+    [InlineData("""{"QuickTime:CreationDate":"2026:03:04 10:11:12Z"}""", "2026:03:04 10:11:12Z")]
+    [InlineData("""{"QuickTime:ContentCreateDate":2026}""", "2026")]
+    [InlineData("""{"QuickTime:DateTimeOriginal":"2026:03:04"}""", "2026:03:04")]
+    [InlineData("""{"QuickTime:TrackCreateDate":"2026:03:04 10:11:12"}""", "2026:03:04 10:11:12")]
+    [InlineData(
+        """{"QuickTime:CreateDate":"0000:00:00 00:00:00","QuickTime:MediaCreateDate":"2026:03:04 10:11:12"}""",
+        "2026:03:04 10:11:12"
+    )]
+    [InlineData(
+        """{"EXIF:DateTimeOriginal":"0000:00:00 00:00:00","QuickTime:MediaCreateDate":"0000:00:00 00:00:00"}""",
+        null
+    )]
+    [InlineData("{}", null)]
+    public void GetRecordedDateString_FindsADateImportDoesNotUse(string json, string? expected)
+    {
+        ExifToolJson meta = JsonSerializer.Deserialize(
+            json,
+            ExifToolJsonContext.Default.ExifToolJson
+        )!;
+
+        meta.GetDateString().Should().BeNull();
+        meta.GetRecordedDateString().Should().Be(expected);
+    }
+
     // -- date: one creation date for every file -------------------------------
 
     // Every tag a reader could take a creation date from, in each group that can hold it.
