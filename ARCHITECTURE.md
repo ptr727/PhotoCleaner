@@ -773,9 +773,9 @@ flowchart TD
   failQ -->|"no"| dropped["Warn naming the file and the tags or date it skips"]
   writeQ -->|"yes"| tags["ImportTask.ComputePathTags(): directory names under --path, with --tagpath"]
   tags --> addTags["Add the --tags values"]
-  dropped --> libQ{"--db given, no date or tags to write, and ImportTask.FindLibraryCopyAsync(): a library file under the name or its _N names has the SHA-256?"}
+  dropped --> libQ{"--db given, no date or tags to write, and ImportTask.FindLibraryCopyAsync(): a library file under the name, or its _N names up to the first free one, has the SHA-256?"}
   addTags --> libQ
-  libQ -->|"yes"| libRow["ImportTask.WriteRowAsync(): write the missing row, not under --dryrun, claims kept"]
+  libQ -->|"yes"| libRow["ImportTask.WriteRowAsync(): keep the claims, then write the missing row, not under --dryrun"]
   libRow --> libSkipped(["Counted Skipped"])
   libQ -->|"no"| unique["ImportTask.ReserveDestination(): add _1, _2 when the name exists or a file in this run holds it"]
   unique --> dryQ{"--dryrun?"}
@@ -784,7 +784,7 @@ flowchart TD
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
-A kill between the rename to the library name and the database row leaves a whole library file with no row. `ImportTask.FindLibraryCopyAsync()` finds that file on the next run, which writes the row and skips the source. It compares sizes first and hashes only a file of the same size. A copy that got a date or tags no longer equals its source, so such a kill still makes the next run import a duplicate. The check does not run when the source has a date or tags to write. A library file equal to that source lacks them, as after a kill of `--move` before its writes.
+A kill between the rename to the library name and the database row leaves a whole library file with no row. `ImportTask.FindLibraryCopyAsync()` finds that file on the next run, which writes the row and skips the source. It looks at the wanted name and each `_N` name up to the first free one. A copy past a free name is missed. It compares sizes first and hashes only a file of the same size. A copy that got a date or tags no longer equals its source, so such a kill still makes the next run import a duplicate. The check does not run when the source has a date or tags to write. A library file equal to that source lacks them, as after a kill of `--move` before its writes.
 
 The destination name is one of the file's claims, so a parallel file with the same name and date takes the next `_N` name. The name is kept or freed with the file's other claims, so a dry run reports the names a live run would pick.
 

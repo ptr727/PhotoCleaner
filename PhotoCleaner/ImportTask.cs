@@ -407,6 +407,9 @@ internal sealed class ImportTask(
                 file,
                 libraryCopy
             );
+
+            // A match waiting in this run has passed the database check, so only the claims keep it out.
+            KeepClaims(claimed);
             if (!options.DryRun)
             {
                 await WriteRowAsync(
@@ -421,8 +424,6 @@ internal sealed class ImportTask(
                     .ConfigureAwait(false);
             }
 
-            // A match waiting in this run has passed the database check, so only the claims keep it out.
-            KeepClaims(claimed);
             return ImportResult.Skipped;
         }
 

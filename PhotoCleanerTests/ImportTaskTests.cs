@@ -3038,6 +3038,54 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
     }
 
     [Fact]
+    public async Task ExecuteAsync_LibraryFileWithoutRowAndRowWriteFails_SkipsAMatchInTheRun()
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        string dbPath = TempDb();
+        try
+        {
+            string jpg = Path.Combine(srcDir, "photo.jpg");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), jpg);
+            await SetExifDateAsync(jpg, "2024:06:15 10:00:00");
+            string renamedCopy = Path.Combine(srcDir, "other.jpg");
+            File.Copy(jpg, renamedCopy);
+            string libraryDir = Path.Combine(outDir, "2024-06");
+            _ = Directory.CreateDirectory(libraryDir);
+            File.Copy(jpg, Path.Combine(libraryDir, "photo.jpg"));
+            await using (Database writable = new(dbPath))
+            {
+                await writable.InitializeAsync(TestContext.Current.CancellationToken);
+            }
+
+            await using Database db = new(dbPath, readOnly: true);
+            await db.InitializeAsync(TestContext.Current.CancellationToken);
+            ImportTask task = new(
+                CreateOptions(outDir),
+                database: db,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            (int imported, _, int skipped, _, _, _, int failed, _) = await task.ExecuteAsync(
+                [jpg, renamedCopy],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            imported.Should().Be(0);
+            failed.Should().Be(1);
+            skipped.Should().Be(1);
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+            File.Delete(dbPath);
+        }
+    }
+
+    [Fact]
     public async Task ExecuteAsync_LibraryFileWithoutRowAndTagsToWrite_ImportsTheTaggedCopy()
     {
         string srcDir = TempDir();
