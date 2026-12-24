@@ -48,23 +48,43 @@ internal static class ImmichVerifyScript
             return "transcode";
         }
 
+        const EMBEDDED_PREVIEWS = ["JpgFromRaw2", "JpgFromRaw", "PreviewJXL", "PreviewImage"];
+
+        async function hasEmbeddedPreview(file) {
+            if (repo.extract) {
+                return Boolean(await repo.extract(file));
+            }
+            const images = await repo.getEmbeddedImages(file, EMBEDDED_PREVIEWS);
+            return images.length > 0;
+        }
+
         async function verifyImage(file, ext) {
             let via = "decode";
             if (RAW.has(ext)) {
                 try {
-                    if (await repo.extract(file)) {
+                    if (await hasEmbeddedPreview(file)) {
                         via = "decode+extract";
                     }
                 } catch {
                     // Immich treats extraction as best effort too; only the decode must succeed
                 }
             }
-            const options = { colorspace: "srgb", processInvalidImages: false };
+            const options = {
+                colorspace: "srgb",
+                processInvalidImages: false,
+                profile: "srgb",
+                strict: true,
+                decodingTier: 0,
+            };
             const decoded = await repo.decodeImage(file, {
                 ...options,
                 size: defaults.image.preview.size,
             });
-            await repo.generateThumbnail(decoded, { ...defaults.image.preview, ...options }, OUT);
+            try {
+                await repo.generateThumbnail(decoded, { ...defaults.image.preview, ...options }, OUT);
+            } finally {
+                decoded.close?.();
+            }
             return via;
         }
         """;

@@ -1,9 +1,10 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using System.Text.RegularExpressions;
 
 namespace PhotoCleaner;
 
-internal sealed class CommandLine
+internal sealed partial class CommandLine
 {
     private readonly Option<LogEventLevel> _logLevelOption = CreateLogLevelOption();
     private readonly Option<FileInfo?> _logFileOption = CreateLogFileOption();
@@ -34,6 +35,7 @@ internal sealed class CommandLine
     private readonly Option<FileInfo?> _skipDbFileOption = CreateSkipDbFileOption();
     private readonly Option<bool> _imageHashOption = CreateImageHashOption();
     private readonly Option<FileInfo?> _processDbFileOption = CreateProcessDbFileOption();
+    private readonly Option<string> _immichTagOption = CreateImmichTagOption();
 
     private static readonly FrozenSet<string> s_cliBypassList = FrozenSet.Create(
         StringComparer.OrdinalIgnoreCase,
@@ -79,6 +81,7 @@ internal sealed class CommandLine
             _dbFileOption,
             _rehashOption,
             _reprocessOption,
+            _immichTagOption,
         };
         command.SetAction(
             (parseResult, cancellationToken) =>
@@ -341,6 +344,7 @@ internal sealed class CommandLine
             SkipDbFile = parseResult.GetValue(_skipDbFileOption),
             ImageHash = parseResult.GetValue(_imageHashOption),
             FailUnwritable = parseResult.GetValue(_failUnwritableOption),
+            ImmichTag = parseResult.GetValue(_immichTagOption) ?? VerifyTask.DefaultImmichTag,
             LogOptions = new LoggerFactory.Options
             {
                 Level = parseResult.GetValue(_logLevelOption),
@@ -470,6 +474,28 @@ internal sealed class CommandLine
     private static Option<bool> CreateReprocessOption() =>
         new("--reprocess") { Description = "Re-run every file even if the database marks it done" };
 
+    private static Option<string> CreateImmichTagOption()
+    {
+        Option<string> option = new("--immichtag")
+        {
+            Description = "Immich server image tag to verify with (e.g. v3 or v4.0.1)",
+            DefaultValueFactory = _ => VerifyTask.DefaultImmichTag,
+        };
+        option.Validators.Add(result =>
+        {
+            if (!ImageTagRegex().IsMatch(result.GetValue(option) ?? string.Empty))
+            {
+                result.AddError(
+                    "--immichtag must be a valid image tag, such as release or v4.0.1."
+                );
+            }
+        });
+        return option;
+    }
+
+    [GeneratedRegex(@"\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\z")]
+    private static partial Regex ImageTagRegex();
+
     private static Option<bool> CreateMarkProcessedOption() =>
         new("--processed")
         {
@@ -586,6 +612,7 @@ internal sealed class CommandLine
 
         // Not required, so an Options built without it keeps an unwritable type a warning.
         public bool FailUnwritable { get; init; }
+        public string ImmichTag { get; init; } = VerifyTask.DefaultImmichTag;
         internal required LoggerFactory.Options LogOptions { get; init; }
     }
 }

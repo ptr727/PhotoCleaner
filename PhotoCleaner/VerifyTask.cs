@@ -11,11 +11,15 @@ internal sealed class VerifyTask(
     SkippedExtensionTracker skippedExtensions
 )
 {
+    private const string ImmichRepository = "ghcr.io/immich-app/immich-server";
+
     // Immich publishes no :latest tag, so :release is the rolling equivalent.
-    internal const string ImmichImage = "ghcr.io/immich-app/immich-server:release";
+    internal const string DefaultImmichTag = "release";
 
     // Namespaced to this application and purpose so it cannot collide with any other container.
     internal const string ContainerLabel = "photocleaner-verify";
+
+    private readonly string _immichImage = ImmichImage(options.ImmichTag);
 
     // Stateless and shared across the parallel loop, rather than rebuilt for every file.
     private readonly IndexTask? _indexTask = database is null
@@ -55,6 +59,8 @@ internal sealed class VerifyTask(
 
         internal Counts ToCounts() => new(_verified, _invalid, _skipped, _ignored, _failed);
     }
+
+    internal static string ImmichImage(string tag) => $"{ImmichRepository}:{tag}";
 
     internal async Task<Counts> ExecuteAsync(
         IReadOnlyCollection<string> files,
@@ -327,9 +333,9 @@ internal sealed class VerifyTask(
     }
 
     // Throws rather than returning, so an unreachable Docker exits Error instead of condemning every file.
-    private static async Task PreflightAsync(CancellationToken cancellationToken)
+    private async Task PreflightAsync(CancellationToken cancellationToken)
     {
-        Log.Information("Verifying Immich image '{Image}' is usable", ImmichImage);
+        Log.Information("Verifying Immich image '{Image}' is usable", _immichImage);
 
         BufferedCommandResult result;
         try
@@ -362,13 +368,13 @@ internal sealed class VerifyTask(
         )
         {
             throw new InvalidOperationException(
-                $"Immich image '{ImmichImage}' could not be prepared for verification "
+                $"Immich image '{_immichImage}' could not be prepared for verification "
                     + $"(exit {result.ExitCode}): {result.StandardError.Trim()}"
             );
         }
     }
 
-    private static async Task<BufferedCommandResult> RunImmichAsync(
+    private async Task<BufferedCommandResult> RunImmichAsync(
         string script,
         string? mount,
         string? standardInput,
@@ -403,7 +409,7 @@ internal sealed class VerifyTask(
             arguments.Add("--mount");
             arguments.Add($"type=bind,\"source={source}\",target={ContainerMount},readonly");
         }
-        arguments.Add(ImmichImage);
+        arguments.Add(_immichImage);
         arguments.Add("-e");
         arguments.Add(script);
 

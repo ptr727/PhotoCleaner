@@ -1,3 +1,4 @@
+using CliWrap;
 using PhotoCleaner;
 using Serilog.Events;
 
@@ -362,6 +363,58 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    [Theory]
+    [InlineData("v3")]
+    [InlineData("v4")]
+    [InlineData(VerifyTask.DefaultImmichTag)]
+    public async Task ExecuteAsync_EachImmichMajor_JudgesGoodAndDamagedFiles(string tag)
+    {
+        if (!ImmichImageAvailable(tag))
+        {
+            Assert.Skip(ImageSkipReason);
+            return;
+        }
+
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string image = Path.Combine(workDir, "good.jpg");
+            string video = Path.Combine(workDir, "good.mp4");
+            string damaged = Path.Combine(workDir, "damaged.jpg");
+            await CreateMediaAsync("testsrc=s=640x480", ["-frames:v", "1"], image);
+            await CreateMediaAsync("testsrc=s=64x64:r=5:d=1", ["-pix_fmt", "yuv420p"], video);
+            byte[] bytes = await File.ReadAllBytesAsync(
+                image,
+                TestContext.Current.CancellationToken
+            );
+            await File.WriteAllBytesAsync(
+                damaged,
+                bytes[..(bytes.Length / 2)],
+                TestContext.Current.CancellationToken
+            );
+
+            VerifyTask task = new(CreateOptions(workDir, tag), null, new SkippedExtensionTracker());
+
+            VerifyTask.Counts counts = await task.ExecuteAsync(
+                [image, video, damaged],
+                TestContext.Current.CancellationToken
+            );
+
+            counts.Verified.Should().Be(2);
+            counts.Invalid.Should().Be(1);
+            counts.Failed.Should().Be(0);
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    private static async Task CreateMediaAsync(string source, string[] arguments, string output) =>
+        _ = await Cli.Wrap("ffmpeg")
+            .WithArguments(["-v", "error", "-f", "lavfi", "-i", source, .. arguments, output])
+            .ExecuteAsync(TestContext.Current.CancellationToken);
+
     // Verify only reads, so a file that vanished mid-run means the tree changed underneath it.
     [Fact]
     public async Task ExecuteAsync_FileMissingSinceIndexing_CountsFailed()
@@ -474,7 +527,7 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
         "Docker or the Immich image is unavailable, and verify has no offline mode";
 
     // Verify runs Immich's decoder for every file, so these cases cannot run without the image.
-    private static bool ImmichImageAvailable()
+    private static bool ImmichImageAvailable(string tag = VerifyTask.DefaultImmichTag)
     {
         try
         {
@@ -482,7 +535,14 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
                 new System.Diagnostics.ProcessStartInfo("docker")
                 {
                     // Only the exit code is wanted, so render nothing rather than the manifest.
-                    ArgumentList = { "image", "inspect", "--format", "", VerifyTask.ImmichImage },
+                    ArgumentList =
+                    {
+                        "image",
+                        "inspect",
+                        "--format",
+                        "",
+                        VerifyTask.ImmichImage(tag),
+                    },
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                 }
@@ -534,7 +594,10 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
         }
     }
 
-    private static CommandLine.Options CreateOptions(string path) =>
+    private static CommandLine.Options CreateOptions(
+        string path,
+        string tag = VerifyTask.DefaultImmichTag
+    ) =>
         new()
         {
             Path = new DirectoryInfo(path),
@@ -557,6 +620,7 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
             ImmichApiKey = null,
             TrashDbFile = null,
             SkipDbFile = null,
+            ImmichTag = tag,
             LogOptions = new LoggerFactory.Options
             {
                 Level = LogEventLevel.Information,
@@ -568,7 +632,10 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
     [Fact]
     public void ImmichImage_UsesReleaseTag() =>
         // Immich publishes no :latest tag, so a wrong tag here fails preflight on every run.
-        VerifyTask.ImmichImage.Should().Be("ghcr.io/immich-app/immich-server:release");
+        VerifyTask
+            .ImmichImage(VerifyTask.DefaultImmichTag)
+            .Should()
+            .Be("ghcr.io/immich-app/immich-server:release");
 
     [Fact]
     public void VerifyScript_ReferencesImmichOwnModules()
@@ -583,6 +650,7 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
         ImmichVerifyScript.Verify.Should().NotContain("/config.js\"");
         ImmichVerifyScript.Verify.Should().Contain("repo.decodeImage(file");
         ImmichVerifyScript.Verify.Should().Contain("repo.generateThumbnail(decoded");
+        ImmichVerifyScript.Verify.Should().Contain("decoded.close?.()");
         ImmichVerifyScript.Preflight.Should().Contain(ImmichVerifyScript.PreflightSentinel);
 
         // A preflight that only loads modules passes a changed call, and every file is then judged invalid.
