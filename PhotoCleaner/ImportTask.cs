@@ -845,8 +845,7 @@ internal sealed class ImportTask(
         List<(string Key, Claim Claim)> claimed
     ) =>
         MediaUtilities.GetUniqueFileName(requestedDest, candidate =>
-            MediaUtilities.FindFilesIgnoringCase(candidate).Count > 0
-            || !TryReserve(candidate, file, claimed)
+            MediaUtilities.ExistsIgnoringCase(candidate) || !TryReserve(candidate, file, claimed)
         );
 
     // A kill between the rename and the row leaves a whole library file that no row names.

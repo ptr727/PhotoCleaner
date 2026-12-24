@@ -900,8 +900,12 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         }
     }
 
-    [Fact]
-    public async Task ExecuteAsync_GifFileWhenMp4AlreadyExists_WritesCompanionWithUniquifiedOutputPath()
+    [Theory]
+    [InlineData(".mp4")]
+    [InlineData(".MP4")]
+    public async Task ExecuteAsync_GifFileWhenMp4AlreadyExists_WritesCompanionWithUniquifiedOutputPath(
+        string existingExtension
+    )
     {
         // Arrange
         string workDir = TempDirectoryFixture.CreateWorkDir();
@@ -911,7 +915,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.GifFile), gifPath);
 
             // Pre-create a same-stem .mp4 so GetUniqueFileName appends _1
-            string canonicalMp4 = Path.ChangeExtension(gifPath, ".mp4");
+            string canonicalMp4 = Path.ChangeExtension(gifPath, existingExtension);
             File.WriteAllBytes(canonicalMp4, []);
 
             // Act
@@ -1841,6 +1845,28 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
     }
 
     // -- GetUniqueFileName -----------------------------------------------------
+
+    [Fact]
+    public void GetUniqueFileName_CaseVariantHoldsTheNumber_TakesALaterNumber()
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            File.WriteAllBytes(Path.Combine(workDir, "photo_1.jpg"), []);
+            int counter = 1;
+
+            string result = ProcessCommand.GetUniqueFileName(
+                Path.Combine(workDir, "photo.JPG"),
+                ref counter
+            );
+
+            result.Should().Be(Path.Combine(workDir, "photo_3.JPG"));
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
 
     [Fact]
     public void GetUniqueFileName_FileDoesNotExist_ReturnsSamePath()

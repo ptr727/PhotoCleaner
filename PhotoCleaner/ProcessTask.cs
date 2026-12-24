@@ -185,13 +185,13 @@ internal sealed class ProcessTask(
             return outcome;
         }
 
+        WarnDngVersion(metadata);
+
         // The preview went on past the rename, so a deletion or a conversion counts first.
         if (options.DryRun && HasCapitalInExtension())
         {
             return new(ProcessResult.Modified);
         }
-
-        WarnDngVersion(metadata);
 
         // Record terminal results in DB so re-runs skip already processed files
         if (catalogEntry is not null)
@@ -865,7 +865,7 @@ internal sealed class ProcessTask(
             {
                 string target = runState.ReserveFreeName(
                     Path.ChangeExtension(fileInfo.FullName, outputExtension),
-                    File.Exists
+                    MediaUtilities.ExistsIgnoringCase
                 );
                 reservedName = target;
                 if (!options.SkipBackup)
@@ -1141,7 +1141,7 @@ internal sealed class ProcessTask(
     {
         if (!string.Equals(sourceFileName, targetFileName, StringComparison.OrdinalIgnoreCase))
         {
-            return MediaUtilities.FindFilesIgnoringCase(targetFileName).Count > 0;
+            return MediaUtilities.ExistsIgnoringCase(targetFileName);
         }
 
         // The source is itself a variant of the target, so only another variant holds the name.

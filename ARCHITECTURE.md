@@ -381,9 +381,7 @@ flowchart TD
   s1 -->|"yes"| s2
   s2 -->|"yes"| s3
   s3 -->|"yes"| s4
-  s4 -->|"yes"| dcap
-  dcap -->|"yes"| dryMod
-  dcap -->|"no"| s5
+  s4 -->|"yes"| s5
   s1 -->|"no"| flag
   s2 -->|"no"| flag
   s3 -->|"no"| flag
@@ -392,7 +390,9 @@ flowchart TD
   flag -->|"Deleted"| delStep
   flag -->|"Modified, only under --dryrun"| dryMod
   flag -->|"Failure"| failStep
-  s5 --> setdb
+  s5 --> dcap
+  dcap -->|"yes"| dryMod
+  dcap -->|"no"| setdb
   setdb -->|"yes"| mark --> okEnd
   setdb -->|"no"| okEnd
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3

@@ -178,7 +178,7 @@ internal sealed class ProcessCommand(
 
         string uniqueFileName = Path.Combine(directory, $"{name}_{counter}{extension}");
         counter++;
-        while (File.Exists(uniqueFileName))
+        while (MediaUtilities.ExistsIgnoringCase(uniqueFileName))
         {
             counter++;
             uniqueFileName = Path.Combine(directory, $"{name}_{counter}{extension}");

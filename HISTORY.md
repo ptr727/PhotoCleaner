@@ -27,7 +27,7 @@ Utility to prepare photos and videos for import into photo managers.
   - `process` renames the file, so `IMG_0001.JPG` becomes `IMG_0001.jpg`. Before, only a mixed-case extension was lowercased.
   - An unchanged file that `--db` records as processed keeps its name until `--reprocess`.
   - `import` lowercases the extension of the library name. It never renames the source, and it does not rename existing library files.
-  - An extension rename in `process`, and a copy or move in `import`, treat a name as taken in any case.
+  - Both treat a name as taken when a file holds it in any case. So a converted `clip.mts` becomes `clip_1.mp4` beside a `clip.MP4`.
 - `import --date` sets one creation date on every file, for photos of old prints. It replaces any date a file has.
 - `process` chooses the container of a remuxed video from its codecs:
   - Camera MTS and M2TS videos are converted, where they were kept before.
