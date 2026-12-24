@@ -93,8 +93,8 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   A failed `--tagpath`, `--tags`, or `--datepath` write, including one exiftool reports as
   unchanged, counts the file as failed, so `import` exits non-zero. So does a failed mtime
   restore or database write. A copy is removed after any
-  such failure, so the next run imports it again. A copy that cannot be removed stays, and gets
-  its `--db` row unless the database write failed, so the next run skips the source.
+  such failure, so the next run imports it again. A copy that cannot be removed stays with no
+  `--db` row, and the log names it.
   A moved file stays at its destination without
   the failed write. After a failed date, tag, or mtime write it still gets its `--db` row, so a
   later copy of the same file is skipped. A `--db` that cannot be written stops the run before
