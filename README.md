@@ -273,9 +273,9 @@ Options:
   same remove-then-add pattern as `--tagpath`. Can be combined with `--tagpath`, and both sets of
   tags are merged. Only types in the same write list are tagged, as with `--tagpath`.
 - `--datepath`: optional (`import`, `process`). When a file has no embedded creation date, infers
-  one from the filename or the directories below `--path` (via `DateFromPath`). A date in `--path`
-  itself or in a directory above it is ignored. It writes that date to the destination file
-  before restoring mtime. The time in an iPhone name such as
+  one from the filename or the directories below `--path` (via `DateFromPath`). It writes the
+  inferred date to the destination file before restoring mtime. A date in `--path` itself or in a
+  directory above it is ignored. The time in an iPhone name such as
   `20210502_200152957_iOS.jpg` is UTC, so it is written with a `+00:00` offset. Any other time is
   written with no offset, since its zone is unknown. A year directory gives
   January 1, and only when no directory in the path holds a full date. Opt-in because writing to
