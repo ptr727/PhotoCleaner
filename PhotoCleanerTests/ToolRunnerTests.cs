@@ -38,6 +38,7 @@ public sealed class ToolRunnerTests : IDisposable
     public async Task RunAsync_ToolExitsCleanlyOnStop_StillThrowsCancelled()
     {
         using CancellationTokenSource stop = new();
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(60));
         string stub = TempDirectoryFixture.WriteExifToolStub(
             _workDir,
             "trap 'exit 0' INT; : > \"$0.ready\"; while :; do sleep 0.05; done"
@@ -46,7 +47,7 @@ public sealed class ToolRunnerTests : IDisposable
         Task run = ToolRunner.RunAsync(Cli.Wrap(stub), CancellationToken.None, stop.Token);
         while (!File.Exists(stub + ".ready"))
         {
-            await Task.Delay(20, TestContext.Current.CancellationToken);
+            await Task.Delay(20, timeout.Token);
         }
         await stop.CancelAsync();
 

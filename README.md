@@ -406,8 +406,10 @@ written. The next run imports the file again. With `--move` the file stays in th
 and what was still to be written stays missing.
 
 A killed `exiftool` can leave a file ending in `_exiftool_tmp` beside the photo. Every later write to
-that photo name then fails until you delete that file. If the photo itself is missing, that file can
-be its only copy, so rename it back instead.
+that photo name then fails while that file is there. If the photo or its original still exists, delete
+that file, since it can be incomplete. After a stopped `import`, look for the original in the import
+folder. Where neither exists, as can happen with `import --move`, that file can be the only copy, so
+rename it back instead.
 
 The distinction between `1` and `2` matters most for `verify`. A `1` means the check itself could
 not run at all, because Docker was unreachable or the Immich image could not be prepared, and it
