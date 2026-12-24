@@ -247,6 +247,35 @@ public sealed class ImportMkvTests(TempDirectoryFixture fixture)
         (imported, failed).Should().Be((expected, 1 - expected));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_ReadOnlySource_TakesTheTagsAndStaysReadOnly(bool move)
+    {
+        Assert.SkipWhen(
+            move && OperatingSystem.IsWindows(),
+            "Windows renames no file over a read-only one"
+        );
+        string source = await MakeMkvAsync("clip.mkv", segmentDate: true);
+        File.SetAttributes(source, File.GetAttributes(source) | FileAttributes.ReadOnly);
+
+        (int imported, int failed) = await ImportAsync(
+            source,
+            ImportTaskTests.CreateOptions(_outDir, tags: "trip", move: move)
+        );
+
+        (imported, failed).Should().Be((1, 0));
+        string copy = Path.Combine(_outDir, "2003-04", "clip.mkv");
+        (await ReadTagAsync(copy, "Matroska:Keywords")).Should().Be("trip");
+        File.GetAttributes(copy).Should().HaveFlag(FileAttributes.ReadOnly);
+
+        // Windows deletes no read-only file, so the cleanup needs them writable.
+        foreach (string file in new[] { source, copy }.Where(File.Exists))
+        {
+            File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+        }
+    }
+
     [Fact]
     public async Task ExecuteAsync_DryRun_WritesNothing()
     {

@@ -964,9 +964,10 @@ internal sealed class ProcessTask(
         string outputExtension
     )
     {
-        // ExifTool cannot write MKV, so mkvpropedit writes what an MKV output gets.
         string? make = metadata.CameraMake;
         string? model = metadata.CameraModel;
+
+        // ExifTool cannot write MKV, so mkvpropedit writes what an MKV output gets.
         if (outputExtension == MediaUtilities.MkvExtension)
         {
             string? recordedDate = metadata.GetDateString() ?? InferCreatedDate();

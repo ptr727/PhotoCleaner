@@ -29,8 +29,18 @@ internal static class MkvMetadata
             Path.GetTempPath(),
             $"PhotoCleaner_{Path.GetRandomFileName()}.xml"
         );
+        // The edit is made in place, and a copy of a read-only source is read-only too.
+        bool isReadOnly = File.GetAttributes(filePath).HasFlag(FileAttributes.ReadOnly);
         try
         {
+            if (isReadOnly)
+            {
+                File.SetAttributes(
+                    filePath,
+                    File.GetAttributes(filePath) & ~FileAttributes.ReadOnly
+                );
+            }
+
             XDocument document = await ReadTagsAsync(
                     filePath,
                     tagsFile,
@@ -69,6 +79,13 @@ internal static class MkvMetadata
         finally
         {
             MediaUtilities.RemoveTemporaryFile(tagsFile);
+            if (isReadOnly)
+            {
+                File.SetAttributes(
+                    filePath,
+                    File.GetAttributes(filePath) | FileAttributes.ReadOnly
+                );
+            }
         }
     }
 
