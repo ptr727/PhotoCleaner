@@ -1,11 +1,12 @@
 name: Publish project release action
 
 # Publishing model: scheduled.
-# Scheduled + on-demand publisher, one run = one branch (the trigger ref). The weekly schedule rebuilds
-# `main` only (native binaries + multi-arch Docker image + GitHub release; refreshes the `latest` image and
-# its `dotnet/runtime:10.0-alpine` base for CVEs). A manual dispatch publishes the branch it is started from (main =>
-# stable/`latest`, develop => prerelease/`develop`). Building only the trigger branch keeps github.ref aligned
-# with the branch being versioned, so NBGV classifies it correctly with no matrix and no cross-branch ref leak.
+# Scheduled + on-demand publisher, one run = one branch (the trigger ref).
+# The weekly schedule rebuilds `main` only (native binaries + multi-arch Docker image + GitHub release).
+# It refreshes the `latest` image and its .NET runtime base for CVEs.
+# A manual dispatch publishes the branch it is started from (main => stable/`latest`, develop => prerelease/`develop`).
+# Building only the trigger branch keeps github.ref aligned with the branch being versioned.
+# So NBGV classifies it correctly with no matrix and no cross-branch ref leak.
 #
 # Merges do NOT publish: accumulated changes (mostly Dependabot bumps) ship in the next scheduled run.
 # To release develop, dispatch this workflow from the develop branch.

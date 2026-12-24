@@ -65,7 +65,7 @@ internal sealed class TrashCommand(
         HttpClient client = httpClient ?? ownedClient!;
         int page = 1;
         string? cursor = null;
-        HashSet<string> seenCursors = new(StringComparer.Ordinal);
+        HashSet<string> seenCursors = [with(StringComparer.Ordinal)];
         bool hasMore = true;
 
         while (hasMore)

@@ -53,14 +53,15 @@ internal sealed class CommandLine
 
     internal RootCommand CreateRootCommand()
     {
-        RootCommand command = new(
-            "PhotoCleaner - Utility to prepare photos and videos for import into photo managers."
-        )
-        {
+        RootCommand command =
+        [
+            with(
+                "PhotoCleaner - Utility to prepare photos and videos for import into photo managers."
+            ),
             _logLevelOption,
             _logFileOption,
             _logFileClearOption,
-        };
+        ];
         command.Subcommands.Add(CreateProcessCommand());
         command.Subcommands.Add(CreateUndoCommand());
         command.Subcommands.Add(CreateImportCommand());

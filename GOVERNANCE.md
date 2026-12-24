@@ -305,7 +305,7 @@ An overlap with `WORKFLOW.md` resolves **by subject**, never by blanket preceden
 
 ## Devcontainer
 
-This repository ships no devcontainer. Development runs against a local .NET 10 SDK, with the repo's tools restored from [`.config/dotnet-tools.json`](./.config/dotnet-tools.json) by `dotnet tool restore`, and [`CODESTYLE.md`](./CODESTYLE.md) ".NET" names the clean-compile chain whose task definitions live in [`.vscode/tasks.json`](./.vscode/tasks.json). Contributors commit with signed commits, and the signing key and identity are host configuration rather than repo configuration, so a missing key is fixed on the host and never patched per repo.
+This repository ships no devcontainer. Development runs against a local .NET 11 SDK, with the repo's tools restored from [`.config/dotnet-tools.json`](./.config/dotnet-tools.json) by `dotnet tool restore`. [`CODESTYLE.md`](./CODESTYLE.md) ".NET" names the clean-compile chain, and its task definitions live in [`.vscode/tasks.json`](./.vscode/tasks.json). Contributors commit with signed commits, and the signing key and identity are host configuration rather than repo configuration. So a missing key is fixed on the host and never patched per repo.
 
 ## Editor and Tasks
 

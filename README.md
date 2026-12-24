@@ -73,11 +73,12 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   whatever its name or folder. Without `--db` it is the same-folder file with the same basename,
   or the basename with the `_hevc` suffix stripped.
   Longer videos with a matching image trigger a warning but are kept.
-- **Converts video formats**: Remuxes MTS, M2TS, and MKV to MP4, and re-encodes WMV, ASF, AVI, 3GP,
-  and GIF to MP4 (H.264/AAC). It re-encodes PCM audio to AAC in MOV and MP4 files while
-  preserving the video stream. A GIF with one frame, no duration, or one no longer than
-  `--duration` becomes a PNG instead. All source metadata (including `ContentIdentifier` and other
-  QuickTime tags) is copied to the converted file using `exiftool -TagsFromFile`.
+- **Converts video formats**: Remuxes M2T and MKV to MP4, and re-encodes WMV, ASF, AVI, 3GP,
+  and GIF to MP4 (H.264/AAC). Camera MTS and M2TS videos are not converted. It re-encodes PCM audio
+  to AAC in MOV and MP4 files while preserving the video stream. A GIF with one frame, no duration,
+  or one no longer than `--duration` becomes a PNG instead. All source metadata (including
+  `ContentIdentifier` and other QuickTime tags) is copied to the converted file using
+  `exiftool -TagsFromFile`.
 - **Imports into date folders** (via `import` command): Copies (default) or moves supported
   media files from source directories into `outpath/date/filename` using EXIF date metadata.
   Falls back to a deterministic `0001/01` bucket when no date is found. Supports a custom
@@ -514,12 +515,14 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
       the image is found in the database by that tag. Without it, a direct name match or
       `_hevc`-suffix match in the same folder is used.
    4. Convert legacy or incompatible video formats to MP4:
-      - Remux: MTS, M2TS, MKV (stream copy, no quality loss)
+      - Remux: M2T, MKV (stream copy, no quality loss)
+      - Not converted: camera MTS and M2TS, which have 192-byte packets and are named `.mts`. A
+        file with 188-byte packets is renamed to `.m2t` first, whatever its name, then remuxed
       - Re-encode: WMV, ASF, AVI, 3GP, GIF (H.264 CRF 21 / AAC 128k, padded to even dimensions)
       - Still image: a GIF with one frame, no duration, or no longer than `--duration` takes its
         first frame to PNG. As an MP4 the short clip rule would delete it
       - Re-encode PCM audio: MOV, MP4 with PCM audio (AAC 128k, video stream copied)
-      - A short clip converted from MTS, M2TS, MKV, WMV, ASF, AVI, or 3GP is deleted by the next
+      - A short clip converted from M2T, MKV, WMV, ASF, AVI, or 3GP is deleted by the next
         round. Under `--skipbackup` nothing of it is kept
       - After every conversion: all source metadata copied to output via `exiftool -TagsFromFile`.
         With `--datepath`, a source with no date takes one from its name or folder
@@ -696,7 +699,7 @@ that does not pass then loses its verified state, so later runs check it again.
 ## Supported File Types
 
 - **Images**: ARW, CR2, DNG, HEIC, HEIF, JPEG, JPG, NEF, ORF, PNG, PSD, RW2, TIF, TIFF
-- **Videos**: 3GP, AVI, GIF, M2TS, MKV, MOV, MP4, MTS, WMV
+- **Videos**: 3GP, ASF, AVI, GIF, M2T, M2TS, MKV, MOV, MP4, MTS, WMV
 
 ## Docker
 
@@ -994,7 +997,7 @@ Ask questions and report bugs in [GitHub Issues][issues-link].
 #### Windows
 
 ```shell
-winget install Microsoft.DotNet.SDK.10
+winget install Microsoft.DotNet.SDK.11
 winget install Microsoft.VisualStudioCode
 winget install Gyan.FFmpeg
 winget install OliverBetz.ExifTool
@@ -1005,7 +1008,7 @@ winget install astral-sh.uv
 #### Linux
 
 ```shell
-apt install dotnet-sdk-10.0
+apt install dotnet-sdk-11.0
 apt install ffmpeg
 apt install exiftool
 apt install python3

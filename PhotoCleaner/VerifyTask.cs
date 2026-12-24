@@ -106,7 +106,7 @@ internal sealed class VerifyTask(
         await Parallel
             .ForEachAsync(batches, CreateParallelOptions(cancellationToken), async (batch, token) =>
             {
-                List<string> candidates = new(batch.Length);
+                List<string> candidates = [with(batch.Length)];
                 foreach (string file in batch)
                 {
                     try
@@ -199,7 +199,7 @@ internal sealed class VerifyTask(
         CancellationToken cancellationToken
     )
     {
-        List<(string Host, string Container)> mapped = new(batch.Count);
+        List<(string Host, string Container)> mapped = [with(batch.Count)];
         foreach (string file in batch)
         {
             // Paths reach the container one per line, so a line break cannot be expressed here.
@@ -268,7 +268,7 @@ internal sealed class VerifyTask(
             );
         }
 
-        Dictionary<string, ImmichVerifyLine> results = new(StringComparer.Ordinal);
+        Dictionary<string, ImmichVerifyLine> results = [with(StringComparer.Ordinal)];
         foreach (string line in result.StandardOutput.Split('\n'))
         {
             ImmichVerifyLine? parsed = ParseLine(line);
