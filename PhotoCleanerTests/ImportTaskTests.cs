@@ -2584,6 +2584,47 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    // ExifTool refuses most misnamed files, but it writes image tags to a video named .heic and exits 0.
+    [Fact]
+    public async Task ExecuteAsync_DateForAVideoNamedHeic_WritesTheVideoDates()
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            string file = Path.Combine(srcDir, "clip.heic");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.ShortVideoFile), file);
+
+            ImportTask task = new(
+                CreateOptions(outDir, date: new DateTime(1995, 7, 14)),
+                database: null,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            (int organized, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
+                [file],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            organized.Should().Be(1);
+            failed.Should().Be(0);
+            ExifToolJson? copy = await MediaUtilities.GetExifToolJsonAsync(
+                Path.Combine(outDir, "1995-07", "clip.heic"),
+                killToken: CancellationToken.None,
+                cancellationToken: TestContext.Current.CancellationToken
+            );
+            copy!.QuickTimeCreateDate.Should().Be("1995:07:14 00:00:00");
+            copy.QuickTimeMediaCreateDate.Should().Be("1995:07:14 00:00:00");
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
     // -- UnknownExtension: non-media extensions tracked in returned dictionary --
 
     [Fact]

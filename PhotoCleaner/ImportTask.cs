@@ -372,9 +372,8 @@ internal sealed class ImportTask(
         }
 
         string requestedDest = BuildDestinationPath(file, meta, newDate);
-        bool canWriteTags = s_exiftoolWriteExtensions.Contains(
-            "." + (meta?.FileTypeExtension ?? string.Empty)
-        );
+        string detectedExtension = "." + (meta?.FileTypeExtension ?? string.Empty);
+        bool canWriteTags = s_exiftoolWriteExtensions.Contains(detectedExtension);
         if (options.Date is not null && canWriteTags)
         {
             if (meta?.GetRecordedDateString() is { } replaced)
@@ -539,6 +538,7 @@ internal sealed class ImportTask(
             string? failedWrite = await WriteMetadataAsync(
                     file,
                     current,
+                    detectedExtension,
                     dateToWrite,
                     allTags,
                     cancellationToken
@@ -710,9 +710,11 @@ internal sealed class ImportTask(
     }
 
     // Returns the name of the write that failed, or null when every write landed.
+    // The detected type picks the date tags, since a video named .heic takes image tags without an error.
     private async Task<string?> WriteMetadataAsync(
         string sourceFile,
         string destFile,
+        string detectedExtension,
         string createdDate,
         string[] tags,
         CancellationToken cancellationToken
@@ -730,6 +732,7 @@ internal sealed class ImportTask(
                         true,
                         killToken,
                         cancellationToken,
+                        detectedExtension,
                         replace: options.Date is not null
                     )
                     .ConfigureAwait(false),

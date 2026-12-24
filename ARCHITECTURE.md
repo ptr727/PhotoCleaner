@@ -796,7 +796,7 @@ The destination name is one of the file's claims, so a parallel file with the sa
 
 #### Import Copy and Writes
 
-A `--date` write replaces the date the file holds. `MediaUtilities.CreateDateArguments()` first clears the tags in `s_clearDateArguments`, with their offsets and sub-seconds, in every group exiftool can write. Otherwise an XMP, IPTC, or Apple `CreationDate` tag could keep the old date, and a reader may prefer that tag. The track and media dates of a video are set to the new date. The modified dates of an image and the GPS times stay. A `--datepath` write clears nothing, since it runs only where no date parses.
+A `--date` write replaces the date the file holds. `MediaUtilities.CreateDateArguments()` first clears the tags in `s_clearDateArguments`, with their offsets and sub-seconds, in every group exiftool can write. Otherwise an XMP, IPTC, or Apple `CreationDate` tag could keep the old date, and a reader may prefer that tag. In a video, `ModifyDate`, `TrackCreateDate`, and `MediaCreateDate` are set to the new date. The modified dates of an image, the `TrackModifyDate` and `MediaModifyDate` of a video, and the GPS times stay. Import picks the tags by the detected type, since exiftool writes image tags to a video named `.heic` without an error. A `--datepath` write clears nothing, since it runs only where no date parses.
 
 The created-date write runs before the tag write, and the mtime restore runs after both. The database row describes the source path and its hashes, not the destination.
 
