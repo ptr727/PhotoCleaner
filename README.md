@@ -407,6 +407,10 @@ that has reached the library stays there, and what was still to be written stays
 
 When PhotoCleaner itself is killed, no cleanup runs. A copied or converted file gets its final name
 only once it is whole and has its date and tags. So the next run starts again from the original.
+A kill of `import --db` right after a copy got its name can leave the copy out of the database. When
+the source needs no date or tags written, the next run compares it with the library files that hold
+its name. It skips the source when one is an exact copy. A source that needs them is added again
+with a `_1` suffix.
 Only a kill between the two renames that end a conversion leaves that original as a `.bak` file.
 `import` can leave a copy whose name ends in `.temp` or starts with `.photocleaner-`, and every
 command skips both. With `--move` the date and the tags are written after the move, so a kill can
@@ -634,7 +638,9 @@ directories to `outpath/date/filename`:
    copy/move, before mtime restore. Files at the root of `--path` receive no path tags.
 7. **Collision handling**: a taken name gets a `_1`, `_2`, ... suffix (e.g. `photo_1.jpg`),
    and a warning is logged. A name is taken when a file in the destination already has it,
-   or when another file in the same run took it first.
+   or when another file in the same run took it first. With `--db`, a source that needs
+   no date or tags written is skipped when the taken name holds an exact copy of it. The run
+   then adds the missing row for that source.
 8. **Unsupported files**: non-media files are counted as ignored and left in place.
 9. **Empty directory cleanup** (opt-in via `--deleteempty`): after all files are imported,
    iterates `--outpath` and deletes empty child subdirectories deepest-first. The target
