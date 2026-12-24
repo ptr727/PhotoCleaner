@@ -154,6 +154,7 @@ public sealed class IndexTaskTests
             );
             await db.SetProcessedAsync(
                 filePath,
+                true,
                 cancellationToken: TestContext.Current.CancellationToken
             );
 
@@ -214,6 +215,7 @@ public sealed class IndexTaskTests
             );
             await db.SetProcessedAsync(
                 filePath,
+                true,
                 cancellationToken: TestContext.Current.CancellationToken
             );
 
