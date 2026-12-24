@@ -256,7 +256,17 @@ internal static class MediaUtilities
         finally
         {
             // A killed exiftool leaves this file, and then refuses every later write to the same name.
-            _ = TryDeleteFile(arguments[^1] + "_exiftool_tmp");
+            // With the target gone, this file is the only copy left.
+            string target = arguments[^1];
+            string leftover = target + "_exiftool_tmp";
+            if (File.Exists(target))
+            {
+                _ = TryDeleteFile(leftover);
+            }
+            else if (File.Exists(leftover))
+            {
+                Log.Error("exiftool left '{FilePath}' as '{TempPath}'", target, leftover);
+            }
         }
         return
             IsWriteFailure(result.ExitCode, result.StandardOutput, result.StandardError)

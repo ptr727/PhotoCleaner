@@ -40,6 +40,7 @@ public sealed class ToolRunnerTests : IDisposable
         using CancellationTokenSource kill = new();
         string file = Path.Combine(_workDir, "a.jpg");
         string leftover = file + "_exiftool_tmp";
+        await File.WriteAllTextAsync(file, "photo", TestContext.Current.CancellationToken);
         string stub = TempDirectoryFixture.WriteExifToolStub(
             _workDir,
             $"echo partial > '{leftover}'; while :; do sleep 0.05; done"
@@ -60,6 +61,32 @@ public sealed class ToolRunnerTests : IDisposable
 
         await run.Invoking(task => task).Should().ThrowAsync<OperationCanceledException>();
         File.Exists(leftover).Should().BeFalse();
+        File.Exists(file).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task WriteExifToolAsync_ToolLosesTheTarget_KeepsItsTemporaryFile()
+    {
+        string file = Path.Combine(_workDir, "a.jpg");
+        string leftover = file + "_exiftool_tmp";
+        await File.WriteAllTextAsync(file, "photo", TestContext.Current.CancellationToken);
+        string stub = TempDirectoryFixture.WriteExifToolStub(
+            _workDir,
+            $"mv '{file}' '{leftover}'; exit 1"
+        );
+
+        string? failure = await MediaUtilities.WriteExifToolAsync(
+            stub,
+            [file],
+            false,
+            CancellationToken.None,
+            CancellationToken.None
+        );
+
+        failure.Should().NotBeNull();
+        (await File.ReadAllTextAsync(leftover, TestContext.Current.CancellationToken))
+            .Should()
+            .Be("photo");
     }
 
     [Fact]
