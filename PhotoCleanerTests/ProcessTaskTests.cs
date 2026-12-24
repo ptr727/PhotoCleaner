@@ -1847,7 +1847,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
     // -- GetUniqueFileName -----------------------------------------------------
 
     [Fact]
-    public void GetUniqueFileName_CaseVariantHoldsTheNumber_TakesALaterNumber()
+    public void GetUniqueFileName_CaseVariantHoldsTheNumber_TakesTheNextFreeNumber()
     {
         string workDir = TempDirectoryFixture.CreateWorkDir();
         try
@@ -1860,7 +1860,8 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 ref counter
             );
 
-            result.Should().Be(Path.Combine(workDir, "photo_3.JPG"));
+            result.Should().Be(Path.Combine(workDir, "photo_2.JPG"));
+            counter.Should().Be(3);
         }
         finally
         {
@@ -2302,14 +2303,19 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         }
     }
 
-    [Fact]
-    public async Task ExecuteAsync_DryRunLivePhotoVideo_CountsDeletedAndKeepsVideo()
+    [Theory]
+    [InlineData("livephoto.mp4", "livephoto.heic")]
+    [InlineData("livephoto.MP4", "livephoto.Heic")]
+    public async Task ExecuteAsync_DryRunLivePhotoVideo_CountsDeletedAndKeepsVideo(
+        string videoName,
+        string imageName
+    )
     {
         string workDir = TempDirectoryFixture.CreateWorkDir();
         try
         {
-            string videoPath = Path.Combine(workDir, "livephoto.mp4");
-            string imagePath = Path.Combine(workDir, "livephoto.heic");
+            string videoPath = Path.Combine(workDir, videoName);
+            string imagePath = Path.Combine(workDir, imageName);
             File.Copy(fixture.SourceFile(TempDirectoryFixture.LiveVideoFile), videoPath);
             File.Copy(fixture.SourceFile(TempDirectoryFixture.LiveVideoFile), imagePath);
             await SetContentIdentifierAsync(videoPath, "test-uuid-dryrun");

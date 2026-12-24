@@ -1166,47 +1166,21 @@ internal sealed class ProcessTask(
     private string? FindCompanionImagePath()
     {
         // For example, IMG_1234.mov -> IMG_1234.heic / IMG_1234.HEIC
-        foreach (string extension in s_liveVideoImageExtensions)
-        {
-            string candidate = Path.ChangeExtension(fileInfo.FullName, extension);
-            if (File.Exists(candidate))
-            {
-                return candidate;
-            }
-
-            string candidateUpper = Path.ChangeExtension(
-                fileInfo.FullName,
-                extension.ToUpperInvariant()
-            );
-            if (File.Exists(candidateUpper))
-            {
-                return candidateUpper;
-            }
-        }
+        string stem = Path.GetFileNameWithoutExtension(fileInfo.FullName);
+        List<string> stems = [stem];
 
         // For example, IMG_1234_HEVC.mov -> IMG_1234.heic / IMG_1234.HEIC
-        string nameNoExt = Path.GetFileNameWithoutExtension(fileInfo.FullName);
-        if (nameNoExt.EndsWith(HevcSuffix, StringComparison.OrdinalIgnoreCase))
+        if (stem.EndsWith(HevcSuffix, StringComparison.OrdinalIgnoreCase))
         {
-            string dir = fileInfo.DirectoryName!;
-            string stripped = nameNoExt[..^HevcSuffix.Length];
-            foreach (string extension in s_liveVideoImageExtensions)
-            {
-                string candidate = Path.Combine(dir, stripped + extension);
-                if (File.Exists(candidate))
-                {
-                    return candidate;
-                }
-
-                string candidateUpper = Path.Combine(dir, stripped + extension.ToUpperInvariant());
-                if (File.Exists(candidateUpper))
-                {
-                    return candidateUpper;
-                }
-            }
+            stems.Add(stem[..^HevcSuffix.Length]);
         }
 
-        return null;
+        return stems
+            .SelectMany(_ => s_liveVideoImageExtensions, (name, extension) => name + extension)
+            .SelectMany(name =>
+                MediaUtilities.FindFilesIgnoringCase(Path.Combine(fileInfo.DirectoryName!, name))
+            )
+            .FirstOrDefault();
     }
 
     internal static void GetFileMediaExtension(

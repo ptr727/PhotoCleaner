@@ -321,7 +321,7 @@ flowchart TD
 
 A file that a step changes on every pass would never settle, so the tenth pass that still changes it is reported as a failure. The pass count travels with the file across new names and rounds. A misnamed transport stream with LATM AAC sound takes four passes: a rename, an MKV remux, an MP4 remux, and the final check.
 
-Modified counts each step that queued a new name, not each file. A file renamed and then converted counts twice. Only a dry run returns Modified, since outside one a changed file returns Reprocess. A dry run queues nothing, so it counts each file it would change once, by the first step that would change it.
+Modified counts each step that queued a new name, not each file. A file renamed and then converted counts twice. Only a dry run returns Modified, since outside one a changed file returns Reprocess. A dry run queues nothing, so it counts each file it would change once. That is by the first step that would change it, where a lowercase rename counts only when no later step would.
 
 #### Process Per-File Pipeline
 
