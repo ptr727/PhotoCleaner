@@ -1387,7 +1387,7 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 
 ### Undo Architecture (UndoTask.cs)
 
-- **Backup naming**: `X.bak` (first), `X.bak1`, `X.bak2`, ... (subsequent runs of `process`)
+- **Backup naming**: `X.bak` (first), `X.bak1`, `X.bak2`, ... (subsequent runs of `process`). A name is taken when a file holds it in any case.
 - **`FileEnumerator.Enumerate()`** enumerates all files but unfinished import copies, `.bak*` files included, before calling `Execute()`
 - **Records only** in `UndoTask.Execute()`:
   - *Read*: every `.bak` or `.bakN` whose base is supported media, in base then number order, and the `.out` marker named after each one. A marker's output is its file name resolved beside the backup, so a moved or copied tree still matches. An empty, vanished, or unreadable backup, or an unreadable marker, fails only itself. An empty marker records no output.

@@ -1083,7 +1083,7 @@ internal sealed class ProcessTask(
         // Append .bak or .bakN to make unique backup file name
         string backupFileName = fileName + ".bak";
         int counter = 1;
-        while (File.Exists(backupFileName))
+        while (MediaUtilities.ExistsIgnoringCase(backupFileName))
         {
             backupFileName = fileName + $".bak{counter}";
             counter++;

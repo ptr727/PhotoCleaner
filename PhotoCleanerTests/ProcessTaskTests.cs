@@ -1992,6 +1992,61 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    [Fact]
+    public async Task ProcessCommand_BackupNameTakenInAnotherCase_UndoRestoresBothFiles()
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            Assert.SkipUnless(
+                TempDirectoryFixture.IsFileSystemCaseSensitive(workDir),
+                "Two names that differ only in case need a case-sensitive file system"
+            );
+            byte[] earlier = [1, 2, 3];
+            string source = Path.Combine(workDir, "IMG.MOV");
+            await MakeClipAsync(source, "-c:a", "aac", "-t", "0.5", "-f", "mov");
+            byte[] video = await File.ReadAllBytesAsync(
+                source,
+                TestContext.Current.CancellationToken
+            );
+            await File.WriteAllBytesAsync(
+                source + ".bak",
+                earlier,
+                TestContext.Current.CancellationToken
+            );
+
+            (await RunCommandAsync(workDir)).Should().Be(ExitCode.Success);
+            (await RunCommandAsync(workDir)).Should().Be(ExitCode.Success);
+            GetNames(workDir).Should().Equal("IMG.MOV.bak", "IMG.mov.bak1");
+            _ = new UndoTask(CreateOptions(), MediaUtilities.PathComparer).Execute(
+                Directory.GetFiles(workDir),
+                cancellationToken: TestContext.Current.CancellationToken
+            );
+
+            GetNames(workDir).Should().Equal("IMG.MOV", "IMG.mov");
+            (
+                await File.ReadAllBytesAsync(
+                    Path.Combine(workDir, "IMG.MOV"),
+                    TestContext.Current.CancellationToken
+                )
+            )
+                .Should()
+                .Equal(earlier);
+            (
+                await File.ReadAllBytesAsync(
+                    Path.Combine(workDir, "IMG.mov"),
+                    TestContext.Current.CancellationToken
+                )
+            )
+                .Should()
+                .Equal(video);
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
     private static string[] GetNames(string workDir) =>
         [
             .. Directory
