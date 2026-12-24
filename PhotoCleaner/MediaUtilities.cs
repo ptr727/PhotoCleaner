@@ -439,7 +439,11 @@ internal static class MediaUtilities
         bool isGif = string.Equals(extension, ".gif", StringComparison.OrdinalIgnoreCase);
         string group = isGif ? "XMP" : "EXIF";
         string? offset = isGif ? null : zoned?.ToString("zzz", CultureInfo.InvariantCulture);
-        string? zonedDate = zoned?.ToString("yyyy:MM:dd HH:mm:sszzz", CultureInfo.InvariantCulture);
+        // An offset of zero says no more than the UTC dates, and could replace a real local time.
+        string? localDate =
+            zoned is { } local && local.Offset != TimeSpan.Zero
+                ? local.ToString("yyyy:MM:dd HH:mm:sszzz", CultureInfo.InvariantCulture)
+                : null;
 
         return options =>
         {
@@ -455,9 +459,9 @@ internal static class MediaUtilities
                     .SetTag("QuickTime:CreateDate", createdDate)
                     .SetTag("QuickTime:ModifyDate", createdDate);
                 // The two dates above are UTC, so this one keeps the local time a reader shows.
-                if (zonedDate is not null)
+                if (localDate is not null)
                 {
-                    _ = options.SetTag("Keys:CreationDate", zonedDate);
+                    _ = options.SetTag("Keys:CreationDate", localDate);
                 }
                 if (replace)
                 {
