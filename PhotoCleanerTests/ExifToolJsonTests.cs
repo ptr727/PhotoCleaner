@@ -81,6 +81,7 @@ public sealed class ExifToolJsonTests
             new ExifToolJson { H264DateTimeOriginal = "2024:01:15 12:30:45" },
             new ExifToolJson { ASFCreationDate = "2024:01:15 12:30:45" },
             new ExifToolJson { MatroskaDateTimeOriginal = "2024:01:15 12:30:45" },
+            new ExifToolJson { MatroskaCreateDate = "2024:01:15 12:30:45" },
             new ExifToolJson { XMPDateTimeOriginal = "2024:01:15 12:30:45" },
             new ExifToolJson { XMPDateCreated = "2024:01:15 12:30:45" },
             new ExifToolJson { CompositeDateTimeCreated = "2024:01:15 12:30:45-08:00" },
@@ -651,4 +652,12 @@ public sealed class ExifToolJsonTests
 
         metadata.GetDateString().Should().Be("2024:08:07 10:11:12+02:00");
     }
+
+    [Theory]
+    [InlineData("Canon", "Canon")]
+    [InlineData("Unknown (0x313)", null)]
+    public void CameraMake_ForEachH264Make_LeavesOutAnUnknownCode(string make, string? expected) =>
+        new ExifToolJson { H264Make = make }
+            .CameraMake.Should()
+            .Be(expected);
 }

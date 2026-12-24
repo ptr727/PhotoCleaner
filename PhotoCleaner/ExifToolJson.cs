@@ -114,6 +114,32 @@ public sealed class ExifToolJson
         set => field = value?.Replace(" DST", string.Empty, StringComparison.Ordinal);
     }
 
+    [JsonPropertyName("H264:Make")]
+    public string? H264Make
+    {
+        get;
+        // ExifTool shows a maker code it does not know as a number, which is no camera make.
+        set =>
+            field = value?.StartsWith("Unknown", StringComparison.Ordinal) == true ? null : value;
+    }
+
+    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonPropertyName("H264:Model")]
+    public string? H264Model { get; set; }
+
+    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonPropertyName("Matroska:Make")]
+    public string? MatroskaMake { get; set; }
+
+    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonPropertyName("Matroska:Model")]
+    public string? MatroskaModel { get; set; }
+
+    // An MKV that process made holds these, and its own conversion to MP4 carries them on.
+    public string? CameraMake => H264Make ?? MatroskaMake;
+
+    public string? CameraModel => H264Model ?? MatroskaModel;
+
     [JsonPropertyName("QuickTime:CreateDate")]
     public string? QuickTimeCreateDate { get; set; }
 
@@ -183,6 +209,10 @@ public sealed class ExifToolJson
 
     [JsonPropertyName("Matroska:DateTimeOriginal")]
     public string? MatroskaDateTimeOriginal { get; set; }
+
+    // Matroska calls this DATE_DIGITIZED.
+    [JsonPropertyName("Matroska:CreateDate")]
+    public string? MatroskaCreateDate { get; set; }
 
     [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("QuickTime:CreationDate")]
@@ -372,6 +402,10 @@ public sealed class ExifToolJson
         if (!string.IsNullOrEmpty(MatroskaDateTimeOriginal))
         {
             yield return MatroskaDateTimeOriginal;
+        }
+        if (!string.IsNullOrEmpty(MatroskaCreateDate))
+        {
+            yield return MatroskaCreateDate;
         }
         if (!string.IsNullOrEmpty(RIFFDateTimeOriginal))
         {

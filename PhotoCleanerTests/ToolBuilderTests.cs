@@ -97,13 +97,45 @@ public sealed class ToolBuilderTests
     [Theory]
     [InlineData(SpacedPath)]
     [InlineData(QuotedPath)]
-    public void MkvPropEdit_GlobalTags_MatchesTheRawArguments(string path)
+    public void MkvPropEdit_AllTags_MatchesTheRawArguments(string path)
     {
-        string expected = Raw(path, "--tags", "global:" + TempPath);
+        string expected = Raw(path, "--tags", "all:" + TempPath);
 
         string actual = MkvPropEdit
             .Builder.Create("mkvpropedit")
-            .InputOptions(input => input.InputFile(path).GlobalTags(TempPath))
+            .InputOptions(input => input.InputFile(path).AllTags(TempPath))
+            .Build()
+            .Arguments;
+
+        actual.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(SpacedPath)]
+    [InlineData(QuotedPath)]
+    public void MkvPropEdit_DeleteSegmentDate_MatchesTheRawArguments(string path)
+    {
+        string expected = Raw(path, "--edit", "info", "--delete", "date");
+
+        string actual = MkvPropEdit
+            .Builder.Create("mkvpropedit")
+            .InputOptions(input => input.InputFile(path).DeleteSegmentDate())
+            .Build()
+            .Arguments;
+
+        actual.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(SpacedPath)]
+    [InlineData(QuotedPath)]
+    public void MkvExtract_Tags_MatchesTheRawArguments(string path)
+    {
+        string expected = Raw(path, "tags", TempPath);
+
+        string actual = MkvExtract
+            .Builder.Create("mkvextract")
+            .InputOptions(input => input.InputFile(path).Tags(TempPath))
             .Build()
             .Arguments;
 

@@ -136,6 +136,7 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
     private static async Task ProbeMkvToolNixAsync()
     {
         await Cli.Wrap("mkvmerge").WithArguments(["--version"]).ExecuteAsync();
+        await Cli.Wrap("mkvextract").WithArguments(["--version"]).ExecuteAsync();
         await Cli.Wrap("mkvpropedit").WithArguments(["--version"]).ExecuteAsync();
     }
 

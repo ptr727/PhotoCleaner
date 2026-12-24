@@ -393,13 +393,10 @@ internal sealed class ProcessTask(
             .ConfigureAwait(false);
         ReadOnlySpan<char> duration = result.StandardOutput.AsSpan().Trim();
         // A live recorded MKV states no duration, so it never counts as short.
-        return IsMkv() && duration is "N/A"
+        return MediaUtilities.IsMkv(fileInfo.Extension) && duration is "N/A"
             ? double.PositiveInfinity
             : double.Parse(duration, CultureInfo.InvariantCulture);
     }
-
-    private bool IsMkv() =>
-        fileInfo.Extension.Equals(MediaUtilities.MkvExtension, StringComparison.OrdinalIgnoreCase);
 
     private async Task<IReadOnlyList<MediaStream>> ProbeStreamsAsync(string filePath)
     {
@@ -477,7 +474,10 @@ internal sealed class ProcessTask(
     {
         // Live photos are MOV or MP4 about ~3s long with a matching HEIC, HEIF, or JPEG file
         // An MKV is checked for the short clip rule alone.
-        if (!s_liveVideoExtensions.Contains(fileInfo.Extension) && !IsMkv())
+        if (
+            !s_liveVideoExtensions.Contains(fileInfo.Extension)
+            && !MediaUtilities.IsMkv(fileInfo.Extension)
+        )
         {
             return null;
         }
@@ -494,7 +494,7 @@ internal sealed class ProcessTask(
             return DeleteVideo();
         }
 
-        if (IsMkv())
+        if (MediaUtilities.IsMkv(fileInfo.Extension))
         {
             return null;
         }
@@ -686,7 +686,7 @@ internal sealed class ProcessTask(
                 ffmpegOutputOptions = output =>
                     output.Map("0:v?").Map("0:a?").Map("0:s?").CodecCopy().FastStart().FormatMp4();
             }
-            else if (IsMkv())
+            else if (MediaUtilities.IsMkv(fileInfo.Extension))
             {
                 Log.Debug(
                     "MP4 cannot hold every stream, so the MKV stays: '{FilePath}'",
@@ -957,21 +957,37 @@ internal sealed class ProcessTask(
         }
     }
 
-    // Returns why a write failed, or null once the metadata copy and the created date have landed.
+    // Returns why a write failed, or null once the metadata of the output has landed.
     private async Task<string?> WriteConvertedMetadataAsync(
         ExifToolJson metadata,
         string outputFile,
         string outputExtension
     )
     {
-        // ExifTool cannot write MKV, so an MKV output gets its date alone.
+        string? make = metadata.CameraMake;
+        string? model = metadata.CameraModel;
+
+        // ExifTool cannot write MKV, so mkvpropedit writes what an MKV output gets.
         if (outputExtension == MediaUtilities.MkvExtension)
         {
             string? recordedDate = metadata.GetDateString() ?? InferCreatedDate();
-            if (!string.IsNullOrEmpty(recordedDate))
+            if (
+                !string.IsNullOrEmpty(recordedDate)
+                || !string.IsNullOrEmpty(make)
+                || !string.IsNullOrEmpty(model)
+            )
             {
                 await MkvMetadata
-                    .WriteDateRecordedAsync(outputFile, recordedDate, killToken, cancellationToken)
+                    .WriteAsync(
+                        outputFile,
+                        recordedDate,
+                        [],
+                        make,
+                        model,
+                        false,
+                        killToken,
+                        cancellationToken
+                    )
                     .ConfigureAwait(false);
             }
             return null;
@@ -993,22 +1009,58 @@ internal sealed class ProcessTask(
                 cancellationToken
             )
             .ConfigureAwait(false);
-        string? createdDate = metadata.GetDateString() ?? InferCreatedDate();
-        if (failure is null && !string.IsNullOrEmpty(createdDate))
+        if (failure is not null)
         {
-            failure = await MediaUtilities
-                .TrySetCreateDateAsync(
-                    createdDate,
-                    outputFile,
-                    ExifToolCommand,
-                    false,
-                    killToken,
-                    cancellationToken,
-                    outputExtension
-                )
-                .ConfigureAwait(false);
+            return failure;
         }
-        return failure;
+
+        string? createdDate = metadata.GetDateString() ?? InferCreatedDate();
+        Action<ExifTool.Options>? setDate = string.IsNullOrEmpty(createdDate)
+            ? null
+            : MediaUtilities.CreateDateOptions(createdDate, outputFile, outputExtension);
+        // The copy above leaves out what a camera wrote in the video stream.
+        bool isVideo = outputExtension == MediaUtilities.VideoOutputExtension;
+        bool setCamera = isVideo && (!string.IsNullOrEmpty(make) || !string.IsNullOrEmpty(model));
+        if (setDate is null && !setCamera)
+        {
+            return null;
+        }
+
+        Log.Debug(
+            "exiftool: Setting created date '{CreatedDate}' and camera '{Make}' '{Model}' on '{DestinationPath}'",
+            createdDate,
+            make,
+            model,
+            outputFile
+        );
+        return await MediaUtilities
+            .WriteExifToolAsync(
+                ExifToolCommand,
+                outputFile,
+                exifTool =>
+                {
+                    if (setDate is null)
+                    {
+                        _ = exifTool.OverwriteOriginal();
+                    }
+                    else
+                    {
+                        setDate(exifTool);
+                    }
+                    if (setCamera && !string.IsNullOrEmpty(make))
+                    {
+                        _ = exifTool.SetTag("Keys:Make", make);
+                    }
+                    if (setCamera && !string.IsNullOrEmpty(model))
+                    {
+                        _ = exifTool.SetTag("Keys:Model", model);
+                    }
+                },
+                false,
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
     }
 
     private string? InferCreatedDate()
@@ -1083,7 +1135,7 @@ internal sealed class ProcessTask(
         // Append .bak or .bakN to make unique backup file name
         string backupFileName = fileName + ".bak";
         int counter = 1;
-        while (File.Exists(backupFileName))
+        while (MediaUtilities.ExistsIgnoringCase(backupFileName))
         {
             backupFileName = fileName + $".bak{counter}";
             counter++;

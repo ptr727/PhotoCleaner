@@ -11,8 +11,12 @@ internal static class MkvPropEdit
     {
         public InputOptions InputFile(string option) => Add(option);
 
-        // Replaces the global tags of the file with those in the XML file.
-        public InputOptions GlobalTags(string option) => Add("--tags").Add($"global:{option}");
+        // Replaces every tag of the file with those in the XML file.
+        public InputOptions AllTags(string option) => Add("--tags").Add($"all:{option}");
+
+        // Deleting a date that the file does not hold succeeds as well.
+        public InputOptions DeleteSegmentDate() =>
+            Add("--edit").Add("info").Add("--delete").Add("date");
 
         // Always escaped and never skipped, since a split or dropped value shifts the arguments after it.
         private InputOptions Add(string option)

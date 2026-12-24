@@ -373,7 +373,9 @@ internal sealed class ImportTask(
 
         string requestedDest = BuildDestinationPath(file, meta, newDate);
         string detectedExtension = "." + (meta?.FileTypeExtension ?? string.Empty);
-        bool canWriteTags = s_exiftoolWriteExtensions.Contains(detectedExtension);
+        bool canWriteTags =
+            MediaUtilities.IsMkv(detectedExtension)
+            || s_exiftoolWriteExtensions.Contains(detectedExtension);
         if (options.Date is not null && canWriteTags)
         {
             if (meta?.GetRecordedDateString() is { } replaced)
@@ -693,13 +695,14 @@ internal sealed class ImportTask(
     private static async Task FlushAndRenameAsync(
         string tempFile,
         string destFile,
-        CancellationToken killToken
+        CancellationToken killToken,
+        bool overwrite = false
     )
     {
         await MediaUtilities
             .RunBlockingAsync(() => MediaUtilities.FlushToDisk(tempFile), killToken)
             .ConfigureAwait(false);
-        File.Move(tempFile, destFile);
+        File.Move(tempFile, destFile, overwrite);
     }
 
     // The outer release then frees nothing.
@@ -720,6 +723,18 @@ internal sealed class ImportTask(
         CancellationToken cancellationToken
     )
     {
+        if (MediaUtilities.IsMkv(detectedExtension))
+        {
+            return await WriteMkvMetadataAsync(
+                    sourceFile,
+                    destFile,
+                    createdDate,
+                    tags,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
         // Write the date to destination before restoring mtime
         if (
             !string.IsNullOrEmpty(createdDate)
@@ -756,6 +771,97 @@ internal sealed class ImportTask(
             )
             ? "tags"
             : null;
+    }
+
+    // The date and the tags go in one write, and the failure returns as for an exiftool write.
+    private async Task<string?> WriteMkvMetadataAsync(
+        string sourceFile,
+        string destFile,
+        string createdDate,
+        string[] tags,
+        CancellationToken cancellationToken
+    )
+    {
+        if (createdDate.Length == 0 && tags.Length == 0)
+        {
+            return null;
+        }
+
+        string what =
+            tags.Length == 0 ? "created date"
+            : createdDate.Length == 0 ? "tags"
+            : "created date and tags";
+        string? failure = null;
+        string? tempFile = null;
+        try
+        {
+            // The write is made in place, and a moved file can be the only copy.
+            if (options.Move)
+            {
+                tempFile = await CopyToTemporaryAsync(destFile, destFile, killToken)
+                    .ConfigureAwait(false);
+            }
+
+            // The edit is made in place, and a copy of a read-only source is read-only too.
+            // A moved file is left alone, since another user can own it.
+            string edited = tempFile ?? destFile;
+            FileAttributes attributes = File.GetAttributes(edited);
+            bool isReadOnly = attributes.HasFlag(FileAttributes.ReadOnly);
+            if (isReadOnly)
+            {
+                File.SetAttributes(edited, attributes & ~FileAttributes.ReadOnly);
+            }
+
+            await MkvMetadata
+                .WriteAsync(
+                    edited,
+                    createdDate,
+                    tags,
+                    null,
+                    null,
+                    options.Date is not null,
+                    killToken,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+
+            if (tempFile is not null)
+            {
+                // Windows replaces no read-only file.
+                if (isReadOnly && OperatingSystem.IsWindows())
+                {
+                    File.SetAttributes(destFile, attributes & ~FileAttributes.ReadOnly);
+                }
+                await FlushAndRenameAsync(tempFile, destFile, killToken, true)
+                    .ConfigureAwait(false);
+            }
+
+            if (isReadOnly)
+            {
+                File.SetAttributes(destFile, attributes);
+            }
+        }
+        // A missing tool fails to start with a Win32Exception.
+        catch (Exception ex)
+            when (ex
+                    is InvalidOperationException
+                        or IOException
+                        or UnauthorizedAccessException
+                        or System.ComponentModel.Win32Exception
+                        or System.Xml.XmlException
+            )
+        {
+            failure = ex.Message;
+        }
+        finally
+        {
+            if (tempFile is not null)
+            {
+                MediaUtilities.RemoveTemporaryFile(tempFile);
+            }
+        }
+
+        return ReportWrite(failure, what, sourceFile, destFile) ? null : what;
     }
 
     // The row identifies the source file, not the destination.

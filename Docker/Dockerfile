@@ -40,7 +40,7 @@ LABEL name="PhotoCleaner" \
 
 # exiftool: EXIF metadata reader/writer (pulls in Perl)
 # ffmpeg:   video conversion; ffprobe ships inside this same package on Alpine
-# MKVToolNix: mkvmerge and mkvpropedit, for the videos MP4 cannot hold
+# MKVToolNix: writes the videos MP4 cannot hold, and the dates and tags of any MKV
 RUN apk add --no-cache \
         exiftool \
         ffmpeg \

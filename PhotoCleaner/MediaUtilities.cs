@@ -69,6 +69,12 @@ internal static class MediaUtilities
         "DigitalCreationTime",
     ];
 
+    internal static bool IsMkv(string extension) =>
+        string.Equals(extension, MkvExtension, StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsClearedDateTag(string name) =>
+        s_clearDateTags.Contains(name, StringComparer.OrdinalIgnoreCase);
+
     // Follows each platform's default file system, where Windows and macOS ignore case.
     internal static StringComparer PathComparer { get; } =
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()

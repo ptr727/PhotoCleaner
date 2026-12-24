@@ -29,12 +29,17 @@ Utility to prepare photos and videos for import into photo managers.
   - `import` lowercases the extension of the library name. It never renames the source, and it does not rename existing library files.
   - Both treat a name as taken when a file holds it in any case. So a converted `clip.mts` becomes `clip_1.mp4` beside a `clip.MP4`.
 - `import --date` sets one creation date on every file, for photos of old prints. It replaces any date a file has.
+- `import` writes dates and tags into MKV files, where it imported them without either before:
+  - It now needs MKVToolNix for such a write, and `--failunwritable` accepts an MKV.
+  - A `DATE_DIGITIZED` tag now dates an MKV that has no other date.
+  - Reading them back needs a newer ExifTool than 12.76. 13.25 is the oldest version checked that does.
 - `process` chooses the container of a remuxed video from its codecs:
   - Camera MTS and M2TS videos are converted, where they were kept before.
   - MP4 is used when it can hold every stream. Otherwise a transport stream becomes MKV, and an MKV stays as it is.
   - The MP4 remux keeps every video, audio, and subtitle stream. Before, it kept one of each type, so an MKV lost its other audio tracks and its SRT subtitles.
   - A remux whose output has fewer streams fails, and the source stays.
-  - A converted MKV gets the creation date and no other tag. ExifTool 12.76 shows that date only with `-ee`.
+  - A converted MKV gets the creation date and the camera make and model, and no other tag.
+  - A converted MP4 from a transport stream now gets the camera make and model too.
   - An MTS or M2TS clip at or under `--duration` is now deleted too, once it is converted. A `.bak` file keeps it unless `--skipbackup` is set.
 - A camera date with a daylight saving flag is now read.
 - `process --datepath` gives a converted video the date in its name or folder when the source holds none, where the output was left undated before.
