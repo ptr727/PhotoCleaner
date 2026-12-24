@@ -416,10 +416,12 @@ the log names the source. Delete that source by hand before the next run. Otherw
 skips it without an error, and a run without `--db` adds it to the library again.
 
 A killed `exiftool` can leave a file ending in `_exiftool_tmp` beside the photo. Every later write to
-that photo name then fails while that file is there. Move that file out of the library, and do not
-delete it yet. It is usually cut off, but after `import --move` it can be the only copy of its photo.
-To open it, rename it to the name its photo or video should have. Delete it only once you have opened
-the same photo somewhere else. The same name is not enough, since another photo can have it.
+that photo name then fails while that file is there. The log names the file at each write it blocks.
+It also names it when it is left, unless PhotoCleaner was killed as well. Move that file out of the
+library, and do not delete it yet. It is usually cut off, but after `import --move` it can be the
+only copy of its photo. To open it, rename it to the name its photo or video should have. Delete it
+only once you have opened the same photo somewhere else. The same name is not enough, since another
+photo can have it.
 
 The distinction between `1` and `2` matters most for `verify`. A `1` means the check itself could
 not run at all, because Docker was unreachable or the Immich image could not be prepared, and it
