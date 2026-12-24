@@ -1209,8 +1209,8 @@ A verdict the container never printed is a tooling gap and counts Failed, never 
 
 Each entry describes a branch the diagrams mark, as the code behaves today, and links the issue that tracks its fix. Update the diagram and remove the entry when the fix lands.
 
-- **S12.** A copy that cannot be removed after its row write fails mid-run, such as on a full disk, stays with no row. When it got a date or tags, the next run imports it again as `_1`, #340.
-- **S16.** A moved file whose row write fails mid-run, such as on a full disk, stays in `--outpath` with no row. The next run imports a copy of it again, unless that copy has the same name and nothing to write, #340.
+- **S12.** A copy that cannot be removed after its row write fails mid-run, such as on a full disk, stays with no row. When the source needs a date or tags written, the next run imports it again as `_1`, #340.
+- **S16.** A moved file whose row write fails mid-run, such as on a full disk, stays in `--outpath` with no row. The next run imports a copy of it again. It does not when the two files are identical, have the same name, and the copy needs no date or tags written, #340.
 
 ## State Management Pattern
 
