@@ -315,7 +315,7 @@ flowchart TD
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
-A file that a step changes on every pass would never settle, so the tenth pass that still changes it is reported as a failure. The pass count travels with the file across new names and rounds. The longest real chain is about five passes.
+A file that a step changes on every pass would never settle, so the tenth pass that still changes it is reported as a failure. The pass count travels with the file across new names and rounds. A misnamed MKV with PCM audio takes four passes: a rename, a remux, an audio re-encode, and the final check.
 
 Modified counts each step that queued a new name, not each file. A file renamed and then converted counts twice. Only a dry run returns Modified, since outside one a changed file returns Reprocess. A dry run queues nothing, so it counts each file it would change once, by the first step that would change it.
 
