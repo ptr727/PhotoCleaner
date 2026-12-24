@@ -350,26 +350,9 @@ internal sealed class ImportTask(
         if (newDate is not null)
         {
             newDateStr = newDate.Value.ToString(
-                "yyyy:MM:dd HH:mm:ss",
+                DateFromPath.DateFormat,
                 CultureInfo.InvariantCulture
             );
-            if (meta?.GetDateString() is { } replaced)
-            {
-                Log.Information(
-                    "Replacing created date '{ReplacedDate}' with '{CreatedDate}': '{FilePath}'",
-                    replaced,
-                    newDateStr,
-                    file
-                );
-            }
-            else
-            {
-                Log.Information(
-                    "Setting created date '{CreatedDate}': '{FilePath}'",
-                    newDateStr,
-                    file
-                );
-            }
         }
         else if (options.DatePath && !(meta?.IsDateSet() ?? false))
         {
@@ -392,6 +375,27 @@ internal sealed class ImportTask(
         bool canWriteTags = s_exiftoolWriteExtensions.Contains(
             "." + (meta?.FileTypeExtension ?? string.Empty)
         );
+        if (options.Date is not null && canWriteTags)
+        {
+            if (meta?.GetRecordedDateString() is { } replaced)
+            {
+                Log.Information(
+                    "Replacing created date '{ReplacedDate}' with '{CreatedDate}': '{FilePath}'",
+                    replaced,
+                    newDateStr,
+                    file
+                );
+            }
+            else
+            {
+                Log.Information(
+                    "Setting created date '{CreatedDate}': '{FilePath}'",
+                    newDateStr,
+                    file
+                );
+            }
+        }
+
         string[] pathTags = options.TagPath ? ComputePathTags(file, sourceDir) : [];
         string[] explicitTags = !string.IsNullOrEmpty(options.Tags)
             ? options.Tags.Split(

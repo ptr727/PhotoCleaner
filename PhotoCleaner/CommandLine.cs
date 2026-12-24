@@ -413,8 +413,7 @@ internal sealed class CommandLine
                     return null;
                 }
 
-                // The extra day allows for a zone ahead of UTC.
-                if (date > DateTime.UtcNow.AddDays(1))
+                if (DateFromPath.IsInFuture(date))
                 {
                     result.AddError($"Date '{value}' is in the future");
                     return null;

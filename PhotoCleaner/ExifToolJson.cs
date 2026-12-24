@@ -272,6 +272,9 @@ public sealed class ExifToolJson
 
     public string? GetDateString() => FindDate()?.Raw;
 
+    // Falls back to a date that does not parse, such as an XMP date holding a year alone.
+    public string? GetRecordedDateString() => GetDateString() ?? GetDateStrings().FirstOrDefault();
+
     private IEnumerable<string> GetDateStrings()
     {
         if (!string.IsNullOrEmpty(EXIFDateTimeOriginal))

@@ -754,7 +754,7 @@ The folder date comes from `--date`, else the inferred path date, else the parse
 flowchart TD
   start["ExifToolJson.GetDate(): walk the date tags in priority order"]
   start --> dateQ{"--date?"}
-  dateQ -->|"yes"| given["Log the date it replaces, and use the given date for the folder and the later date write"]
+  dateQ -->|"yes"| given["Use the given date for the folder and the later date write"]
   given --> build
   dateQ -->|"no"| dpQ{"--datepath?"}
   dpQ -->|"no"| getDate
@@ -774,7 +774,8 @@ flowchart TD
   skipQ -->|"yes"| failQ{"--failunwritable?"}
   failQ -->|"yes"| unwritable(["Log an error naming the file and the tags or date it cannot take, Counted Failed, nothing written"])
   failQ -->|"no"| dropped["Warn naming the file and the tags or date it skips"]
-  writeQ -->|"yes"| tags["ImportTask.ComputePathTags(): directory names under --path, with --tagpath"]
+  writeQ -->|"yes"| logDate["With --date, log the date the file gets and the one it replaces"]
+  logDate --> tags["ImportTask.ComputePathTags(): directory names under --path, with --tagpath"]
   tags --> addTags["Add the --tags values"]
   dropped --> libQ{"--db given, no date or tags to write, and ImportTask.FindLibraryCopyAsync(): a library file under the name, or its _N names up to the first free one, has the SHA-256?"}
   addTags --> libQ
@@ -795,7 +796,7 @@ The destination name is one of the file's claims, so a parallel file with the sa
 
 #### Import Copy and Writes
 
-A `--date` write replaces the date the file holds. `MediaUtilities.CreateDateArguments()` first clears each creation date tag, with its offset and sub-seconds, in every group exiftool can write. Otherwise an XMP, IPTC, or Apple `CreationDate` tag could keep the old date, and a reader may prefer that tag. The modified dates of an image and the track dates of a video stay. A `--datepath` write clears nothing, since it runs only where no date parses.
+A `--date` write replaces the date the file holds. `MediaUtilities.CreateDateArguments()` first clears the tags in `s_clearDateArguments`, with their offsets and sub-seconds, in every group exiftool can write. Otherwise an XMP, IPTC, or Apple `CreationDate` tag could keep the old date, and a reader may prefer that tag. The track and media dates of a video are set to the new date. The modified dates of an image and the GPS times stay. A `--datepath` write clears nothing, since it runs only where no date parses.
 
 The created-date write runs before the tag write, and the mtime restore runs after both. The database row describes the source path and its hashes, not the destination.
 

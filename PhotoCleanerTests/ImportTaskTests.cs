@@ -2372,6 +2372,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         "-XMP:DateTimeOriginal=2026:03:04 10:11:12",
         "-XMP:CreateDate=2026:03:04 10:11:12",
         "-XMP:DateCreated=2026:03:04 10:11:12",
+        "-XMP-exif:DateTimeDigitized=2026:03:04 10:11:12",
     ];
 
     private static readonly string[] s_otherIptcDates =
@@ -2385,6 +2386,8 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
     private static readonly string[] s_otherVideoDates =
     [
         "-QuickTime:CreateDate=2026:03:04 10:11:12",
+        "-QuickTime:TrackCreateDate=2026:03:04 10:11:12",
+        "-QuickTime:MediaCreateDate=2026:03:04 10:11:12",
         "-Keys:CreationDate=2026:03:04 10:11:12+02:00",
         "-ItemList:ContentCreateDate=2026:03:04 10:11:12+02:00",
         "-UserData:DateTimeOriginal=2026:03:04 10:11:12+02:00",
@@ -2433,7 +2436,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
                                 tag.StartsWith("-XMP", StringComparison.Ordinal)
                             ),
                         ]
-                    : s_otherDates;
+                    : [.. s_otherDates, "-PNG:CreationTime=2026:03:04 10:11:12"];
                 BufferedCommandResult written = await Cli.Wrap("exiftool")
                     .WithArguments(["-overwrite_original", .. dates, file])
                     .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
@@ -2464,7 +2467,11 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
                     "-e",
                     "-DateTimeOriginal",
                     "-CreateDate",
+                    "-DateTimeDigitized",
                     "-CreationDate",
+                    "-CreationTime",
+                    "-TrackCreateDate",
+                    "-MediaCreateDate",
                     "-ContentCreateDate",
                     "-DateCreated",
                     "-TimeCreated",
@@ -2476,11 +2483,15 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
                 ])
                 .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
             string[] expected =
-                group == "QuickTime" ? ["CreateDate"] : ["DateTimeOriginal", "CreateDate"];
+                group == "QuickTime"
+                    ? ["CreateDate", "TrackCreateDate", "MediaCreateDate"]
+                    : ["DateTimeOriginal", "CreateDate"];
             read.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries)
                 .Select(line =>
                     string.Join(' ', line.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Trim()
                 )
+                // A video holds the track dates once for each track.
+                .Distinct()
                 .Should()
                 .BeEquivalentTo(expected.Select(tag => $"[{group}] {tag} : 1995:07:14 00:00:00"));
 
@@ -4488,6 +4499,15 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
                     dated,
                 ])
                 .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+            string yearOnly = Path.Combine(srcDir, "yearonly.jpg");
+            File.Copy(media.SourceFile(TempDirectoryFixture.SmallJpegFile), yearOnly);
+            _ = await Cli.Wrap("exiftool")
+                .WithArguments(["-overwrite_original", "-XMP:DateTimeOriginal=1987", yearOnly])
+                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+
+            // An AVI cannot take the date, so its log must not say that it gets one.
+            string avi = Path.Combine(srcDir, "clip.avi");
+            File.Copy(media.SourceFile(TempDirectoryFixture.AviFile), avi);
 
             ImportTask task = new(
                 ImportTaskTests.CreateOptions(
@@ -4502,12 +4522,12 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
                 new()
             );
             (int organized, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
-                [dated, undated],
+                [dated, undated, yearOnly, avi],
                 new DirectoryInfo(srcDir),
                 TestContext.Current.CancellationToken
             );
 
-            organized.Should().Be(2);
+            organized.Should().Be(4);
             failed.Should().Be(0);
             Directory.GetFiles(outDir, "*", SearchOption.AllDirectories).Should().BeEmpty();
             sink.Events.Where(e => e.Properties.ContainsKey("CreatedDate"))
@@ -4522,11 +4542,18 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
                 .BeEquivalentTo([
                     (dated, "1995:01:01 00:00:00", "2026:03:04 10:11:12"),
                     (undated, "1995:01:01 00:00:00", ""),
+                    (yearOnly, "1995:01:01 00:00:00", "1987"),
                 ]);
             sink.Events.Where(e => e.Properties.ContainsKey("Tags"))
                 .Select(e => Text(e, "Tags"))
                 .Should()
-                .Equal("album", "album");
+                .Equal("album", "album", "album");
+            sink.Events.Should()
+                .ContainSingle(e =>
+                    e.Level == LogEventLevel.Warning
+                    && e.Properties.ContainsKey("Skipped")
+                    && e.Properties["FilePath"].ToString().Contains(avi)
+                );
         }
         finally
         {

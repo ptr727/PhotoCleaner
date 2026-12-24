@@ -59,7 +59,9 @@ internal static class MediaUtilities
         "-CreateDate=",
         "-OffsetTimeDigitized=",
         "-SubSecTimeDigitized=",
+        "-DateTimeDigitized=",
         "-CreationDate=",
+        "-CreationTime=",
         "-ContentCreateDate=",
         "-DateCreated=",
         "-TimeCreated=",
@@ -428,15 +430,23 @@ internal static class MediaUtilities
         if (s_quicktimeExtensions.Contains(extension))
         {
             createdDate = zoned?.UtcDateTime.ToString(
-                "yyyy:MM:dd HH:mm:ss",
+                DateFromPath.DateFormat,
                 CultureInfo.InvariantCulture
             ) ?? createdDate;
+            string[] trackArguments = replace
+                ?
+                [
+                    $"-QuickTime:TrackCreateDate={createdDate}",
+                    $"-QuickTime:MediaCreateDate={createdDate}",
+                ]
+                : [];
             return
             [
                 "-overwrite_original",
                 .. clearArguments,
                 $"-QuickTime:CreateDate={createdDate}",
                 $"-QuickTime:ModifyDate={createdDate}",
+                .. trackArguments,
                 outputFile,
             ];
         }
