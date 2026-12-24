@@ -544,7 +544,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             failed.Should().Be(0);
             FileRecord? row = await db.GetByPathAsync(jpg, TestContext.Current.CancellationToken);
             row.Should().NotBeNull();
-            row!.FileSize.Should().Be(length);
+            row.FileSize.Should().Be(length);
         }
         finally
         {
@@ -1599,7 +1599,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             File.Exists(Path.Combine(outDir, dest)).Should().BeTrue();
             FileRecord? row = await db.GetByPathAsync(jpg, TestContext.Current.CancellationToken);
             row.Should().NotBeNull();
-            row!.Sha256.Should().Be(sha256);
+            row.Sha256.Should().Be(sha256);
 
             ImportTask copyTask = new(
                 CreateOptions(outDir),

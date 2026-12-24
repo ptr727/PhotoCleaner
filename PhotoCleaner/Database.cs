@@ -511,7 +511,7 @@ internal sealed class Database(string dbPath, bool readOnly = false, bool inMemo
 
                         if (
                             imageExtensions.Contains(
-                                System.IO.Path.GetExtension(path),
+                                Path.GetExtension(path),
                                 StringComparer.OrdinalIgnoreCase
                             )
                         )

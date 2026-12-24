@@ -2042,7 +2042,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 cancellationToken: TestContext.Current.CancellationToken
             );
             row.Should().NotBeNull();
-            row!.IsProcessed.Should().BeFalse();
+            row.IsProcessed.Should().BeFalse();
         }
         finally
         {

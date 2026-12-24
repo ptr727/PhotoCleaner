@@ -1,5 +1,3 @@
-using System.Net.Sockets;
-using System.Runtime.InteropServices;
 using PhotoCleaner;
 
 namespace PhotoCleanerTests;

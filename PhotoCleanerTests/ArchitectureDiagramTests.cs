@@ -83,7 +83,7 @@ public partial class ArchitectureDiagramTests
             directory = directory.Parent;
         }
         _ = directory.Should().NotBeNull("the tests run from inside the repository");
-        return directory!.FullName;
+        return directory.FullName;
     }
 
     private static string[] ReadArchitectureLines() =>

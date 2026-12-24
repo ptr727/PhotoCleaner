@@ -405,7 +405,7 @@ public sealed class ExifToolJsonTests
         DateTime? result = json.GetDate();
 
         result.Should().NotBeNull();
-        result!.Value.Date.Should().Be(new DateTime(2020, 1, 2));
+        result.Value.Date.Should().Be(new DateTime(2020, 1, 2));
         result.Value.Hour.Should().Be(3);
         json.IsDateSet().Should().BeTrue();
     }
