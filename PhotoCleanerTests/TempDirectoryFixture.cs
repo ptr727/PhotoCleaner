@@ -47,6 +47,7 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
         Directory.CreateDirectory(SourceDir);
         try
         {
+            await ProbeMkvToolNixAsync();
             await GenerateImagesAsync();
             await GenerateDngFilesAsync();
             await GenerateVideoFilesAsync();
@@ -58,7 +59,7 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
         {
             IsAvailable = false;
             SkipReason =
-                "Required external tools (ffmpeg/exiftool) are not installed or not in PATH.";
+                "Required external tools (ffmpeg, exiftool, MKVToolNix) are not installed or not in PATH.";
         }
     }
 
@@ -129,6 +130,13 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
         {
             File.Delete(upper);
         }
+    }
+
+    // Tests that write an MKV need these, and the generated files do not.
+    private static async Task ProbeMkvToolNixAsync()
+    {
+        await Cli.Wrap("mkvmerge").WithArguments(["--version"]).ExecuteAsync();
+        await Cli.Wrap("mkvpropedit").WithArguments(["--version"]).ExecuteAsync();
     }
 
     private async Task GenerateImagesAsync()

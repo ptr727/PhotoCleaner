@@ -23,6 +23,11 @@ Utility to prepare photos and videos for import into photo managers.
   - A date has to stand alone in the name, so part of a longer number is not a date.
   - The nearest directory that holds a full date gives the date, where the outermost one did before. A year directory counts only when no directory holds a full date.
   - Only the directories below `--path` are read. Before, a date in `--path` itself or in a directory above it could date the file.
+- `process` and `import` lowercase media extensions, and keep the case of the rest of a name:
+  - `process` renames the file, so `IMG_0001.JPG` becomes `IMG_0001.jpg`. Before, only a mixed-case extension was lowercased.
+  - An unchanged file that `--db` records as processed keeps its name until `--reprocess`.
+  - `import` lowercases the extension of the library name. It never renames the source, and it does not rename existing library files.
+  - Both treat a name as taken when a file holds it in any case. So a converted `clip.mts` becomes `clip_1.mp4` beside a `clip.MP4`.
 - `import --date` sets one creation date on every file, for photos of old prints. It replaces any date a file has.
 - `process` chooses the container of a remuxed video from its codecs:
   - Camera MTS and M2TS videos are converted, where they were kept before.
@@ -30,7 +35,6 @@ Utility to prepare photos and videos for import into photo managers.
   - The MP4 remux keeps every video, audio, and subtitle stream. Before, it kept one of each type, so an MKV lost its other audio tracks and its SRT subtitles.
   - A remux whose output has fewer streams fails, and the source stays.
   - A converted MKV gets the creation date and no other tag. ExifTool 12.76 shows that date only with `-ee`.
-  - `.MTS`, `.M2TS`, and `.M2T` in capitals are lowercased.
   - An MTS or M2TS clip at or under `--duration` is now deleted too, once it is converted. A `.bak` file keeps it unless `--skipbackup` is set.
 - A camera date with a daylight saving flag is now read.
 - `process --datepath` gives a converted video the date in its name or folder when the source holds none, where the output was left undated before.

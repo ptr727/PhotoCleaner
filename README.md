@@ -66,9 +66,10 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   (MIME type) and normalizes to the preferred extension (e.g. `.jpeg` -> `.jpg`). It also
   strips compound extensions (e.g. `photo.heic.jpg` -> `photo.jpg`). When another file already holds
   the corrected name, the renamed file takes the next free name (e.g. `photo_1.jpg`).
-- **Renames mixed-case extensions**: Converts mixed-case extensions to lowercase
-  (e.g. `.Jpg` -> `.jpg`). An all-uppercase extension such as `.JPG` is kept, except `.MTS`,
-  `.M2TS`, and `.M2T`, which are lowercased.
+- **Lowercases extensions**: Renames a media file whose extension holds a capital, such as `.JPG`
+  to `.jpg`. The rest of the name keeps its case. A file that `--db` records as processed is skipped
+  while unchanged, so it keeps its name until `--reprocess`. `import` gives the library file a
+  lowercase extension too. It never renames the source, and it does not rename existing library files.
 - **Handles Live Photos**: Removes Apple Live Photo video components. MOV, MP4, and MKV
   videos <= 1s are removed. An MKV that records no duration is checked only once it becomes an MP4. MOV and MP4 videos <= 4s with a companion image are removed when both files share the same
   `ContentIdentifier` EXIF tag. With `--db` the image is found by that tag in the database,
@@ -309,7 +310,8 @@ Options:
 - `--date <date>`: optional (`import` only). Sets one creation date on every file in the run. Use it
   for photos of old prints, where the file holds the day it was photographed or sent.
   - It takes `yyyy`, `yyyy-MM`, or `yyyy-MM-dd`. A missing month or day becomes 1, so `1995` is
-    1995-01-01. Any other value, or a date in the future, is refused before a file is touched.
+    1995-01-01. Any other value, or a date more than one day ahead of UTC, is refused before a file
+    is touched. A date up to one day ahead passes, which a time zone ahead of UTC needs.
   - It wins over the date in the file name and over any date the file holds. The log names the date
     it replaces. A creation date held in another tag, such as an XMP or IPTC one, is cleared.
   - In a video it also sets the modified date and the creation date of each track. The modified dates
@@ -568,7 +570,7 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
       IPTC fields), so failing on warnings would condemn most of a library. This is a cheap net
       for a rare case, not a substitute for the `verify` command.
    1. Rename to canonical MIME extension, correcting mismatches and stripping compound extensions.
-   2. Rename mixed-case extension to lowercase.
+   2. Rename an extension holding a capital to lowercase.
    3. Delete short or Live Photo video clips. MOV, MP4, and MKV videos <= 1s are deleted.
       An MKV that records no duration is checked only once it becomes an MP4. MOV and MP4 videos <= 4s are deleted when a companion image shares a matching `ContentIdentifier` tag. With `--db`
       the image is found in the database by that tag. Without it, a direct name match or
@@ -639,7 +641,8 @@ stays beside the restored original.
 
 **Known limitation**: extension renames (e.g. `photo.JPEG` -> `photo.jpg`) create no backup and
 cannot be undone by this command. When another file already holds the target name, the renamed
-file takes the next free name (e.g. `photo_1.jpg`) and the other file is left untouched.
+file takes the next free name (e.g. `photo_1.jpg`) and the other file is left untouched. A name
+is taken in any case, so `photo.jpg` is not free beside another file named `photo.JPG`.
 
 ## Import Flow
 
@@ -678,14 +681,16 @@ directories to `outpath/date/filename`:
 4. **Subdirectory naming**: the date is formatted using `--format` (default `"yyyy/MM/dd"`).
    The format is validated at startup, and time components are rejected.
 5. **Copy or move**: by default files are copied and the source is preserved. Pass `--move`
-   to remove the source file after a successful copy.
+   to remove the source file after a successful copy. The library name has a lowercase extension,
+   so `IMG_0001.JPG` lands as `IMG_0001.jpg`. The rest of the source name is kept, and only the
+   last extension changes. Existing library files are not renamed.
 6. **Tagging**: `--tagpath` splits the source sub-directory path relative to `--path` into
    tokens and writes each as an `XMP:Subject` tag. `--tags` applies explicit comma-separated
    tags to every file. Both can be combined, and tags are merged and deduplicated. Applied after
    copy/move, before mtime restore. Files at the root of `--path` receive no path tags.
 7. **Collision handling**: a taken name gets a `_1`, `_2`, ... suffix (e.g. `photo_1.jpg`),
    and a warning is logged. A name is taken when a file in the destination already has it,
-   or when another file in the same run took it first. With `--db`, a source that needs
+   or when another file in the same run took it first. Both checks ignore case. With `--db`, a source that needs
    no date or tags written is skipped when the taken name holds an exact copy of it. The run
    then adds the missing row for that source.
 8. **Unsupported files**: non-media files are counted as ignored and left in place.

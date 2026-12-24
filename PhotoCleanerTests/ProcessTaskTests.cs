@@ -140,6 +140,170 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    [Theory]
+    [InlineData("Photo.JPG", true)]
+    [InlineData("Photo.Jpg", true)]
+    [InlineData("Photo.jpg", false)]
+    public async Task ExecuteAsync_ExtensionCase_LowersOnlyTheExtension(
+        string fileName,
+        bool renamed
+    )
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string filePath = Path.Combine(workDir, fileName);
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), filePath);
+
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
+
+            result
+                .Should()
+                .Be(
+                    renamed
+                        ? ProcessTask.ProcessResult.Reprocess
+                        : ProcessTask.ProcessResult.Success
+                );
+            Directory.GetFiles(workDir).Select(Path.GetFileName).Should().Equal("Photo.jpg");
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_VariantOfTheWholeNameTaken_RenamesToFreeName()
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            if (!TempDirectoryFixture.IsFileSystemCaseSensitive(workDir))
+            {
+                Assert.Skip(
+                    "Filesystem is case-insensitive; a case-variant name cannot hold a second file"
+                );
+            }
+
+            string filePath = Path.Combine(workDir, "a.JPG");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), filePath);
+            File.Copy(
+                fixture.SourceFile(TempDirectoryFixture.SmallPngFile),
+                Path.Combine(workDir, "A.jpg")
+            );
+
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
+
+            result.Should().Be(ProcessTask.ProcessResult.Reprocess);
+            Directory
+                .GetFiles(workDir)
+                .Select(Path.GetFileName)
+                .Should()
+                .BeEquivalentTo("A.jpg", "a_1.jpg");
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_NameHoldingWildcards_MatchesOnlyItself()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Requires a name holding * and ?");
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string filePath = Path.Combine(workDir, "a*?.JPG");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), filePath);
+            File.Copy(
+                fixture.SourceFile(TempDirectoryFixture.SmallJpegFile),
+                Path.Combine(workDir, "abc.jpg")
+            );
+
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
+
+            result.Should().Be(ProcessTask.ProcessResult.Reprocess);
+            Directory
+                .GetFiles(workDir)
+                .Select(Path.GetFileName)
+                .Should()
+                .BeEquivalentTo("abc.jpg", "a*?.jpg");
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    // A first run that holds only the still leaves it processed before its video arrives.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ProcessCommand_UppercaseLivePhotoPair_DeletesTheVideo(
+        bool useDatabase,
+        bool stillFirst
+    )
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        string dbDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            CommandLine.Options options = CreateOptions(
+                path: workDir,
+                dbFile: useDatabase ? new FileInfo(Path.Combine(dbDir, "process.db")) : null
+            );
+            Task<int> RunAsync() =>
+                new ProcessCommand(
+                    options,
+                    CancellationToken.None,
+                    TestContext.Current.CancellationToken
+                ).ExecuteAsync();
+
+            // Only a video container takes a ContentIdentifier here, so the brand then makes it a HEIC.
+            string still = Path.Combine(workDir, "IMG.HEIC");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.LongVideoFile), still);
+            await SetContentIdentifierAsync(still, "test-uuid-uppercase");
+            byte[] stillBytes = await File.ReadAllBytesAsync(
+                still,
+                TestContext.Current.CancellationToken
+            );
+            "heic"u8.CopyTo(stillBytes.AsSpan(8));
+            await File.WriteAllBytesAsync(still, stillBytes, TestContext.Current.CancellationToken);
+            if (stillFirst)
+            {
+                (await RunAsync()).Should().Be(ExitCode.Success);
+            }
+
+            string video = Path.Combine(workDir, "IMG.MOV");
+            await TempDirectoryFixture.RunFfmpegAsync([
+                "-i",
+                fixture.SourceFile(TempDirectoryFixture.LiveVideoFile),
+                "-c",
+                "copy",
+                "-f",
+                "mov",
+                video,
+            ]);
+            await SetContentIdentifierAsync(video, "test-uuid-uppercase");
+
+            (await RunAsync()).Should().Be(ExitCode.Success);
+
+            Directory
+                .GetFiles(workDir)
+                .Select(Path.GetFileName)
+                .Should()
+                .BeEquivalentTo("IMG.heic", "IMG.mov.bak");
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+            TempDirectoryFixture.DeleteWorkDir(dbDir);
+        }
+    }
+
     [Fact]
     public async Task ExecuteAsync_MismatchedMimeExtension_RenamesFile()
     {
@@ -736,8 +900,12 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         }
     }
 
-    [Fact]
-    public async Task ExecuteAsync_GifFileWhenMp4AlreadyExists_WritesCompanionWithUniquifiedOutputPath()
+    [Theory]
+    [InlineData(".mp4")]
+    [InlineData(".MP4")]
+    public async Task ExecuteAsync_GifFileWhenMp4AlreadyExists_WritesCompanionWithUniquifiedOutputPath(
+        string existingExtension
+    )
     {
         // Arrange
         string workDir = TempDirectoryFixture.CreateWorkDir();
@@ -747,7 +915,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.GifFile), gifPath);
 
             // Pre-create a same-stem .mp4 so GetUniqueFileName appends _1
-            string canonicalMp4 = Path.ChangeExtension(gifPath, ".mp4");
+            string canonicalMp4 = Path.ChangeExtension(gifPath, existingExtension);
             File.WriteAllBytes(canonicalMp4, []);
 
             // Act
@@ -1679,6 +1847,29 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
     // -- GetUniqueFileName -----------------------------------------------------
 
     [Fact]
+    public void GetUniqueFileName_CaseVariantHoldsTheNumber_TakesTheNextFreeNumber()
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            File.WriteAllBytes(Path.Combine(workDir, "photo_1.jpg"), []);
+            int counter = 1;
+
+            string result = ProcessCommand.GetUniqueFileName(
+                Path.Combine(workDir, "photo.JPG"),
+                ref counter
+            );
+
+            result.Should().Be(Path.Combine(workDir, "photo_2.JPG"));
+            counter.Should().Be(3);
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Fact]
     public void GetUniqueFileName_FileDoesNotExist_ReturnsSamePath()
     {
         string workDir = TempDirectoryFixture.CreateWorkDir();
@@ -2080,8 +2271,11 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
     [Theory]
     [InlineData(TempDirectoryFixture.SmallJpegFile, "photo.png", false)]
     [InlineData(TempDirectoryFixture.SmallJpegFile, "photo.Jpg", false)]
+    [InlineData(TempDirectoryFixture.SmallJpegFile, "photo.JPG", false)]
     [InlineData(TempDirectoryFixture.ShortVideoFile, "short.mp4", true)]
+    [InlineData(TempDirectoryFixture.ShortVideoFile, "short.MP4", true)]
     [InlineData(TempDirectoryFixture.MkvFile, "remux.mkv", false)]
+    [InlineData(TempDirectoryFixture.MkvFile, "remux.MKV", false)]
     public async Task ExecuteAsync_DryRun_CountsTheChangeAndLeavesTheFile(
         string sourceFile,
         string fileName,
@@ -2109,14 +2303,19 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         }
     }
 
-    [Fact]
-    public async Task ExecuteAsync_DryRunLivePhotoVideo_CountsDeletedAndKeepsVideo()
+    [Theory]
+    [InlineData("livephoto.mp4", "livephoto.heic")]
+    [InlineData("livephoto.MP4", "livephoto.Heic")]
+    public async Task ExecuteAsync_DryRunLivePhotoVideo_CountsDeletedAndKeepsVideo(
+        string videoName,
+        string imageName
+    )
     {
         string workDir = TempDirectoryFixture.CreateWorkDir();
         try
         {
-            string videoPath = Path.Combine(workDir, "livephoto.mp4");
-            string imagePath = Path.Combine(workDir, "livephoto.heic");
+            string videoPath = Path.Combine(workDir, videoName);
+            string imagePath = Path.Combine(workDir, imageName);
             File.Copy(fixture.SourceFile(TempDirectoryFixture.LiveVideoFile), videoPath);
             File.Copy(fixture.SourceFile(TempDirectoryFixture.LiveVideoFile), imagePath);
             await SetContentIdentifierAsync(videoPath, "test-uuid-dryrun");

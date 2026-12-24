@@ -75,6 +75,30 @@ internal static class MediaUtilities
             ? StringComparer.OrdinalIgnoreCase
             : StringComparer.Ordinal;
 
+    internal static bool ExistsIgnoringCase(string path) => FindFilesIgnoringCase(path).Count > 0;
+
+    // A case-sensitive volume can hold variants of one name, which an exact check would miss.
+    internal static List<string> FindFilesIgnoringCase(string path) =>
+        PathComparer.Equals("a", "A")
+            ? File.Exists(path)
+                ? [path]
+                : []
+            : [.. EnumerateFilesIgnoringCase(path)];
+
+    // Compares names itself, since a name can hold the wildcards of a search pattern.
+    internal static IEnumerable<string> EnumerateFilesIgnoringCase(string path)
+    {
+        string directory = Path.GetDirectoryName(path)!;
+        string name = Path.GetFileName(path);
+        return Directory.Exists(directory)
+            ? Directory
+                .EnumerateFiles(directory)
+                .Where(file =>
+                    string.Equals(Path.GetFileName(file), name, StringComparison.OrdinalIgnoreCase)
+                )
+            : [];
+    }
+
     internal static string GetUniqueFileName(string filePath, Func<string, bool>? isTaken = null)
     {
         isTaken ??= File.Exists;
