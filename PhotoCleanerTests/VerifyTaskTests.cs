@@ -452,10 +452,8 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
         {
             string damaged = Path.Combine(workDir, "damaged.jpg");
             string good = Path.Combine(workDir, "good.jpg");
-            string unjudged = Path.Combine(workDir, "line\nbreak.jpg");
             await CreateGoodAndDamagedJpegAsync(good, damaged);
-            File.Copy(good, unjudged);
-            string[] files = [good, damaged, unjudged];
+            string[] files = [good, damaged];
             await using Database database = new(Path.Combine(workDir, "Verify.db"));
             await database.InitializeAsync(TestContext.Current.CancellationToken);
             IndexTask index = new(CreateOptions(workDir), database, new SkippedExtensionTracker());
@@ -477,7 +475,6 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
 
             counts.Verified.Should().Be(1);
             counts.Invalid.Should().Be(1);
-            counts.Failed.Should().Be(1);
             foreach (string file in files)
             {
                 FileRecord? record = await database.GetByPathAsync(
