@@ -683,7 +683,7 @@ flowchart TD
   ihQ -->|"no"| exec["ImportTask.ExecuteAsync(): run files in parallel, up to --threads"]
   ihVer --> exec
   exec -->|"each file"| perFile["ImportTask.ImportFileAsync(): import one file, see the stages below"]
-  perFile -->|"returns a result"| release["ImportTask.ReleaseClaims(): keep claims if Imported or a moved file was kept, else free them"]
+  perFile -->|"returns a result"| release["ImportTask.ReleaseClaims(): keep claims if Imported, a moved file was kept, or a library copy was found, else free them"]
   release --> counted(["Counted under the returned result"])
   perFile -->|"exception other than cancel"| perFileCatch["ImportTask.ReleaseClaims(): free claims, then log the file"]
   perFileCatch --> countedFailed(["Counted Failed"])
@@ -734,7 +734,7 @@ flowchart TD
   ihDb -->|"no"| claimDbQ
   claimDbQ -->|"no"| metaQ
   claimDbQ -->|"yes"| claim{"ImportTask.ClaimedByAsync(): SHA-256 or image hash held in this run?"}
-  claim -->|"held, owner imported or kept its moved file"| skipped
+  claim -->|"held, owner imported, kept its moved file, or found its library copy"| skipped
   claim -->|"held, owner freed the claim"| claim
   claim -->|"this file takes the claim"| metaQ
   metaQ -->|"yes"| validate
@@ -744,7 +744,7 @@ flowchart TD
   validate -->|"no, warnings ignored"| next(["Continues in Import Destination"])
 ```
 
-A claim waiter blocks until the owner finishes, then loops if the owner freed the claim. An owner that kept its moved file in `--outpath` holds the claim, though it counts Failed. A file is Skipped by a claim only after it passed every database check.
+A claim waiter blocks until the owner finishes, then loops if the owner freed the claim. An owner that kept its moved file in `--outpath` holds the claim, though it counts Failed. So does an owner Skipped because the library already holds its copy. A file is Skipped by a claim only after it passed every database check.
 
 #### Import Destination
 
@@ -765,21 +765,26 @@ flowchart TD
   getDate -->|"no"| minDate["Folder date is DateTime.MinValue, so 0001/01/01"]
   minDate --> build
   inferred --> build["ImportTask.BuildDestinationPath(): --outpath, date by --format, file name"]
-  build --> unique["ImportTask.ReserveDestination(): add _1, _2 when the name exists or a file in this run holds it"]
-  unique --> writeQ{"Detected file type in the exiftool write list?"}
+  build --> writeQ{"Detected file type in the exiftool write list?"}
   writeQ -->|"no"| skipQ{"ImportTask.ReportSkippedWrites(): tags or an inferred date requested?"}
-  skipQ -->|"no"| dryQ
+  skipQ -->|"no"| libQ
   skipQ -->|"yes"| failQ{"--failunwritable?"}
   failQ -->|"yes"| unwritable(["Log an error naming the file and the tags or date it cannot take, Counted Failed, nothing written"])
   failQ -->|"no"| dropped["Warn naming the file and the tags or date it skips"]
   writeQ -->|"yes"| tags["ImportTask.ComputePathTags(): directory names under --path, with --tagpath"]
   tags --> addTags["Add the --tags values"]
-  dropped --> dryQ{"--dryrun?"}
-  addTags --> dryQ
+  dropped --> libQ{"--db given, no date or tags to write, and ImportTask.FindLibraryCopyAsync(): a library file under the name, or its _N names up to the first free one, has the SHA-256?"}
+  addTags --> libQ
+  libQ -->|"yes"| libRow["ImportTask.WriteRowAsync(): keep the claims, then write the missing row, not under --dryrun"]
+  libRow --> libSkipped(["Counted Skipped"])
+  libQ -->|"no"| unique["ImportTask.ReserveDestination(): add _1, _2 when the name exists or a file in this run holds it"]
+  unique --> dryQ{"--dryrun?"}
   dryQ -->|"yes"| dryImported(["Counted Imported, nothing written"])
   dryQ -->|"no"| next(["Continues in Import Copy and Writes"])
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
+
+A kill between the rename to the library name and the database row leaves a whole library file with no row. `ImportTask.FindLibraryCopyAsync()` finds that file on the next run, which writes the row and skips the source. It looks at the wanted name and each `_N` name up to the first free one. A copy past a free name is missed. It compares sizes first and hashes only a file of the same size. A copy that got a date or tags no longer equals its source, so such a kill still makes the next run import a duplicate. The check does not run when the source has a date or tags to write. A library file equal to that source lacks them, as after a kill of `--move` before its writes.
 
 The destination name is one of the file's claims, so a parallel file with the same name and date takes the next `_N` name. The name is kept or freed with the file's other claims, so a dry run reports the names a live run would pick.
 
@@ -1204,8 +1209,8 @@ A verdict the container never printed is a tooling gap and counts Failed, never 
 
 Each entry describes a branch the diagrams mark, as the code behaves today, and links the issue that tracks its fix. Update the diagram and remove the entry when the fix lands.
 
-- **S12.** A copy that cannot be removed after its row write fails mid-run, such as on a full disk, stays with no row. The next run imports it again as `_1`, #340.
-- **S16.** A moved file whose row write fails mid-run, such as on a full disk, stays in `--outpath` with no row. The next run imports a copy of it again, #340.
+- **S12.** A copy that cannot be removed after its row write fails mid-run, such as on a full disk, stays with no row. When the source needs a date or tags written, the next run imports it again as `_1`, #340.
+- **S16.** A moved file whose row write fails mid-run, such as on a full disk, stays in `--outpath` with no row. The next run imports a copy of it again. It does not when the two files are identical, have the same name, and the copy needs no date or tags written, #340.
 
 ## State Management Pattern
 
@@ -1284,7 +1289,7 @@ BufferedCommandResult result = await ToolRunner
 - **`index` subcommand**: Iterates all files in `--path`, upserts each into the `files` DB table via `IndexTask.ExecuteAsync` (insert new, update if hash changed, skip unchanged). `--db <sqlite-file>` is **required**. No `--dryrun` (always writes to DB). Supports `--threads` and `--rehash`. `--processed` (optional) marks newly-INSERTED rows with `is_processed = 1`, which is useful when seeding a Process.db from existing files so `process` treats them as already-done. The flag does not flip the flag on existing rows. Reports `inserted`/`updated`/`unchanged`/`ignored`/`failed` counts.
 - **`trash` subcommand**: Syncs trashed asset checksums from an Immich server into a local SQLite trash database. It takes `--url` (Immich server URL, required) and `--trashdb <sqlite-file>` (trash database, required). The API key comes from exactly one of `--apikey` (inline) or `--apikey-file`, a file whose trimmed contents are the key. The two API-key options are mutually exclusive, and exactly one must be provided. `--apikey-file` must reference an existing, non-empty, readable file. An option validator enforces existence, and a command-level validator enforces non-empty and readable. Read failures are translated to validation errors, never thrown. The key is resolved at parse time by `CommandLine.ResolveApiKey`/`ReadApiKeyFile` (file contents preferred and `.Trim()`-med) and flows into `Options.ImmichApiKey`. It fetches all trashed assets through `POST /api/search/metadata` with a `trashedAt` filter, paged by `nextCursor`, which needs Immich v3.2.0 or later. It converts Base64 SHA-1 checksums to hex and inserts them, keeping an existing row. Full sync (idempotent, append-only). No `--dryrun`.
 - **`--trashdb` Flag** (import, process): SQLite database file with Immich trash hashes (synced by `trash`). In `import`, files matching the trash DB are skipped, preventing re-import of photos the user trashed in Immich. The check is against the **source-file** SHA-1. Files whose destination SHA-1 `import` mutated (`--tags`/`--tagpath`/`--datepath`) do not match here, although Immich stored the mutated SHA-1. The `process --trashdb` command catches those on the next pass. In `process`, matching files are **deleted from disk** before the per-file pipeline runs. This cleans up files trashed in Immich after upload and catches the import source-vs-dest SHA-1 drift. Their Process.db rows stay, so a Live Photo video still pairs with a trashed still. The Trash.db check is the durable safety net beyond Immich's ~30-day trash retention.
-- **Optional `--imagehash` Flag** (import, process): Opt-in matching by image data hash, stored in `CommandLine.Options.ImageHash`. It is not a `required` member, so an `Options` built without it matches by whole-file hash only. `ImportCommand` checks the ExifTool version once up front. In `import`, after the whole-file checks find nothing, `ImportTask` reads the source's catalog metadata once and reuses it for the rest of the file. A hash in Trash.db returns `TrashedInImmich`. A hash in Import.db returns `Skipped`, logging the matched row from `Database.FindPathByImageHashAsync`. With `--db`, an in-run claim set lets only the first of two matching files in one run import. It is keyed by SHA-256, and also by image hash under `--imagehash`. A file that meets a claim waits for its owner's outcome. It skips when the owner imported or kept its moved file, and tries again when the owner released the claim by not importing. The rest return `Skipped`, so the counts match a sequential run and a dry run. With more than one thread, which of the matching files imports depends on timing. In `process`, `ProcessTask` reads `image_hash` from the cataloged row and deletes the file when Trash.db holds it. Command validators require `--db` or `--trashdb` for `import`, and both for `process`.
+- **Optional `--imagehash` Flag** (import, process): Opt-in matching by image data hash, stored in `CommandLine.Options.ImageHash`. It is not a `required` member, so an `Options` built without it matches by whole-file hash only. `ImportCommand` checks the ExifTool version once up front. In `import`, after the whole-file checks find nothing, `ImportTask` reads the source's catalog metadata once and reuses it for the rest of the file. A hash in Trash.db returns `TrashedInImmich`. A hash in Import.db returns `Skipped`, logging the matched row from `Database.FindPathByImageHashAsync`. With `--db`, an in-run claim set lets only the first of two matching files in one run import. It is keyed by SHA-256, and also by image hash under `--imagehash`. A file that meets a claim waits for its owner's outcome. It skips when the owner imported, kept its moved file, or found its copy in the library. It tries again when the owner released the claim by not importing. The rest return `Skipped`, so the counts match a sequential run and a dry run. With more than one thread, which of the matching files imports depends on timing. In `process`, `ProcessTask` reads `image_hash` from the cataloged row and deletes the file when Trash.db holds it. Command validators require `--db` or `--trashdb` for `import`, and both for `process`.
 - **Optional `--processdb` Flag** (trash only): A Process.db opened read-only through `DatabaseScope`. After the sync, `TrashCommand` reads every `trash_hashes` row with no `image_hash`, including assets the server has purged. It looks each up with `Database.GetImageHashBySha1Async` and stores what it finds. The insert is an upsert that fills a missing `image_hash` and keeps everything else. Without the flag `trash` stores SHA-1 hashes only.
 - **Optional `--skipdb` Flag** (import only): SQLite database of files to skip (read-only SHA-256 check). Files whose SHA-256 matches a record in this DB are skipped without being recorded. Use this to skip files already present in another collection.
 - **Optional `--rehash` Flag** (process, import, index, verify): Forces SHA-256 recomputation for every file, ignoring the size/mtime cache. SHA-1 is also recomputed when `--trashdb` is in use. Useful after filesystem operations that preserve mtime but change content.

@@ -32,6 +32,7 @@ Utility to prepare photos and videos for import into photo managers.
   - A stopped `verify` removes its Immich container.
   - When something else kills a tool that is working on a file, the run goes on, and logs a warning or fails that file.
   - `import` gives a copied file its library name only once it is whole and has its date and tags. Before, a kill could leave a truncated file, or one without them, under that name.
+  - `import --db` no longer adds a photo twice when a kill left its copy out of the database. The next run adds the missing row and skips the source. A photo that needs a date or tags written is still added twice.
   - `import --move` between two volumes does the same for a whole file, and then deletes the source. When the source cannot be deleted, both files stay, the file is counted as failed, and the log names the source. The date and the tags still follow the move.
   - `process` gives a converted file its name only once its metadata is written. Before, a kill could leave one without a date, which the next run accepted.
   - A long copy in `import` no longer holds up a stop. The run stops waiting for it after five seconds, or at the second Ctrl+C, and the source stays.
