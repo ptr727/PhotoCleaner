@@ -154,6 +154,11 @@ internal sealed class VerifyTask(
             return false;
         }
 
+        if (database is not null && options.Reprocess)
+        {
+            await database.SetProcessedAsync(file, false, cancellationToken).ConfigureAwait(false);
+        }
+
         // Verify only reads, so a file gone since enumeration means the tree changed mid-run.
         // The run no longer covers what it was asked to, which is a failure rather than damage.
         // Import reaches the same verdict through the exception its file access throws.
@@ -173,15 +178,9 @@ internal sealed class VerifyTask(
                 .ConfigureAwait(false);
             if (status == IndexStatus.Unchanged && wasVerified)
             {
-                if (!options.Reprocess)
-                {
-                    Log.Debug("Skipping already verified '{FilePath}'", file);
-                    tally.Skipped();
-                    return false;
-                }
-                await database!
-                    .SetProcessedAsync(file, false, cancellationToken)
-                    .ConfigureAwait(false);
+                Log.Debug("Skipping already verified '{FilePath}'", file);
+                tally.Skipped();
+                return false;
             }
         }
 

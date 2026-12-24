@@ -1090,16 +1090,16 @@ flowchart TD
   V4 --> V5["VerifyTask.ShouldVerifyAsync(): screen each file of the batch"]
   V5 --> V6{"supported media extension?"}
   V6 -->|"no"| V7(["Counted Ignored"])
-  V6 -->|"yes"| V8{"file still exists?"}
+  V6 -->|"yes"| V24["Database.SetProcessedAsync(): with --db and --reprocess, set is_processed to 0"]
+  V24 -->|"exception"| V9
+  V24 --> V8{"file still exists?"}
   V8 -->|"no"| V9(["Counted Failed"])
   V8 -->|"yes"| V10{"--db given?"}
   V10 -->|"yes"| V11["IndexTask.IndexFileAsync(): hash or reuse cache, insert or update the row"]
   V11 -->|"exception"| V9
-  V11 --> V12{"row unchanged, is_processed set, no --reprocess?"}
+  V11 --> V12{"row unchanged, is_processed set?"}
   V12 -->|"yes"| V13(["Counted Skipped, flag shared with process"])
-  V12 -->|"no"| V24["Database.SetProcessedAsync(): set is_processed to 0 on an unchanged, verified row"]
-  V24 -->|"exception"| V9
-  V24 --> V14
+  V12 -->|"no"| V14
   V10 -->|"no"| V14["MediaUtilities.EnsureReadable(): open the file once"]
   V14 -->|"exception"| V9
   V14 --> V15["Add the file to the batch candidates"]
@@ -1239,7 +1239,7 @@ BufferedCommandResult result = await Cli.Wrap("exiftool")
 - **Optional `--skipdb` Flag** (import only): SQLite database of files to skip (read-only SHA-256 check). Files whose SHA-256 matches a record in this DB are skipped without being recorded. Use this to skip files already present in another collection.
 - **Optional `--rehash` Flag** (process, import, index, verify): Forces SHA-256 recomputation for every file, ignoring the size/mtime cache. SHA-1 is also recomputed when `--trashdb` is in use. Useful after filesystem operations that preserve mtime but change content.
 - **Optional `--duration` Flag** (process only): Overrides `ShortVideoDuration` (default `1.0`s). Videos in a live-photo-compatible format whose duration is <= this value are always deleted, and a GIF at or under it becomes a PNG. Must be `> 0`. Stored in `CommandLine.Options.ShortVideoDuration` and read by `DeleteLivePhotosAsync` and `IsStillOrShortGifAsync`.
-- **Optional `--reprocess` Flag** (process, verify): When set, ignores `is_processed` in the DB and forces every file to be processed again. Stored in `CommandLine.Options.Reprocess`, it disables the `IndexStatus.Unchanged && wasProcessed` early-return in `ProcessTask.ExecuteAsync` and the matching one in `VerifyTask.ShouldVerifyAsync`. `verify` also clears `is_processed` before it checks the file again, so only a passing verdict sets it.
+- **Optional `--reprocess` Flag** (process, verify): When set, ignores `is_processed` in the DB and forces every file to be processed again. Stored in `CommandLine.Options.Reprocess`, it disables the `IndexStatus.Unchanged && wasProcessed` early-return in `ProcessTask.ExecuteAsync`. `VerifyTask.ShouldVerifyAsync` instead clears `is_processed` before it looks at the file, so only a passing verdict sets it again.
 - **Command Construction**: `CommandLine.SetAction` handlers create the appropriate command class (e.g., `ProcessCommand`, `ImportCommand`) with `CommandLine.Options` and `CancellationToken`
 - **Built-in Help System**: Automatic help generation and validation
 

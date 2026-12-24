@@ -401,6 +401,44 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
     }
 
     [Fact]
+    public async Task ExecuteAsync_ReprocessMissingFile_ClearsVerified()
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string missing = Path.Combine(workDir, "gone.jpg");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), missing);
+            await using Database database = new(Path.Combine(workDir, "Verify.db"));
+            await database.InitializeAsync(TestContext.Current.CancellationToken);
+            IndexTask index = new(CreateOptions(workDir), database, new SkippedExtensionTracker());
+            _ = await index.IndexFileAsync(missing, TestContext.Current.CancellationToken);
+            await database.SetProcessedAsync(missing, true, TestContext.Current.CancellationToken);
+            File.Delete(missing);
+
+            VerifyTask task = new(
+                CreateOptions(workDir, reprocess: true),
+                database,
+                new SkippedExtensionTracker()
+            );
+            VerifyTask.Counts counts = await task.ExecuteAsync(
+                [missing],
+                TestContext.Current.CancellationToken
+            );
+
+            counts.Failed.Should().Be(1);
+            FileRecord? record = await database.GetByPathAsync(
+                missing,
+                TestContext.Current.CancellationToken
+            );
+            record!.IsProcessed.Should().BeFalse();
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Fact]
     public async Task ExecuteAsync_ReprocessWithoutPassingVerdict_ClearsVerified()
     {
         if (!ImmichImageAvailable())
