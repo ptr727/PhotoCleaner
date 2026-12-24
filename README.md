@@ -273,8 +273,9 @@ Options:
   same remove-then-add pattern as `--tagpath`. Can be combined with `--tagpath`, and both sets of
   tags are merged. Only types in the same write list are tagged, as with `--tagpath`.
 - `--datepath`: optional (`import`, `process`). When a file has no embedded creation date, infers
-  one from the filename or directory path structure (via `DateFromPath`). It writes that date to
-  the destination file before restoring mtime. The time in an iPhone name such as
+  one from the filename or the directories below `--path` (via `DateFromPath`). It writes the
+  inferred date to the destination file before restoring mtime. A date in `--path` itself or in a
+  directory above it is ignored. The time in an iPhone name such as
   `20210502_200152957_iOS.jpg` is UTC, so it is written with a `+00:00` offset. Any other time is
   written with no offset, since its zone is unknown. A year directory gives
   January 1, and only when no directory in the path holds a full date. Opt-in because writing to
@@ -563,8 +564,8 @@ The `import` command copies (default) or moves every supported media file in the
 directories to `outpath/date/filename`:
 
 1. **Date inference** (opt-in via `--datepath`): when no embedded creation date is found,
-   infers one from the source file path using `DateFromPath` (filename patterns like
-   `20210502_200152.jpg` or directory structures like `2021/05/02/`). The inferred date is
+   infers one from the source file path below `--path` using `DateFromPath`. It reads filename
+   patterns like `20210502_200152.jpg` and directory structures like `2021/05/02/`. The inferred date is
    written to the destination file (for supported types) and used for subdirectory placement.
    Applied before the file is moved so the original path is still available.
 2. **Skip checks** (opt-in): before any file operation, the source file is hashed (SHA-256;

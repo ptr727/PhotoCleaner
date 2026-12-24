@@ -348,7 +348,7 @@ internal sealed class ImportTask(
         DateTime? inferredDate = null;
         if (options.DatePath && !(meta?.IsDateSet() ?? false))
         {
-            if (DateFromPath.InferCreatedDate(file, ref inferredDateStr))
+            if (DateFromPath.InferCreatedDateBelow(sourceDir.FullName, file, ref inferredDateStr))
             {
                 inferredDate = ExifToolJson.ParseDate(inferredDateStr)?.DateTime;
                 Log.Information(

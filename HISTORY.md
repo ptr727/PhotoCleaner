@@ -19,6 +19,7 @@ Utility to prepare photos and videos for import into photo managers.
   - The first plausible date in the name wins, whichever form it takes.
   - A date has to stand alone in the name, so part of a longer number is not a date.
   - The nearest directory that holds a full date gives the date, where the outermost one did before. A year directory counts only when no directory holds a full date.
+  - Only the directories below `--path` are read. Before, a date in `--path` itself or in a directory above it could date the file.
 - `process --datepath` gives a converted video the date in its name or folder when the source holds none, where the output was left undated before.
 - A date held only in `XMP:DateTimeOriginal`, `XMP:DateCreated`, or the IPTC date counts as an embedded date. A day with no time counts too, and reads as midnight.
 - An XMP date that holds a year alone no longer fails the import.

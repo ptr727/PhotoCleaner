@@ -2012,6 +2012,58 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    [Theory]
+    [InlineData("2001/in", "", "0001-01", "-")]
+    [InlineData("2009-01-02/in", "", "0001-01", "-")]
+    [InlineData("2009/01/02/in", "", "0001-01", "-")]
+    [InlineData("2001", "", "0001-01", "-")]
+    [InlineData("2009-01-02", "sub", "0001-01", "-")]
+    [InlineData("2009-01-02/in", "2021", "2021-01", "2021:01:01 00:00:00")]
+    [InlineData("2001/in", "2021-05-02", "2021-05", "2021:05:02 00:00:00")]
+    public async Task ExecuteAsync_DatePath_ReadsOnlyFoldersBelowThePath(
+        string pathFolder,
+        string subFolder,
+        string expectedFolder,
+        string expectedDate
+    )
+    {
+        string workDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            string srcDir = Path.Combine(workDir, pathFolder);
+            string dir = Directory.CreateDirectory(Path.Combine(srcDir, subFolder)).FullName;
+            string jpg = Path.Combine(dir, "photo.jpg");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), jpg);
+
+            ImportTask task = new(
+                CreateOptions(outDir, datePath: true),
+                database: null,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            (int organized, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
+                [jpg],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            organized.Should().Be(1);
+            failed.Should().Be(0);
+            string dest = Path.Combine(outDir, expectedFolder, "photo.jpg");
+            BufferedCommandResult tags = await Cli.Wrap("exiftool")
+                .WithArguments(["-s3", "-f", "-EXIF:DateTimeOriginal", dest])
+                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+            tags.StandardOutput.Trim().Should().Be(expectedDate);
+        }
+        finally
+        {
+            Directory.Delete(workDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ExecuteAsync_DatePath_ThreeGp_SetsQuickTimeDate()
     {
