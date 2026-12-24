@@ -84,7 +84,7 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   `--duration` becomes a PNG instead. Source metadata (including `ContentIdentifier` and other
   QuickTime tags) is copied to a converted MP4 or PNG using `exiftool -TagsFromFile`. A converted
   MKV gets only the creation date and the camera make and model. An MP4 from a transport stream gets
-  the make and model too.
+  the make and model too. The keywords of an MKV become `XMP:Subject` tags in an MP4.
 - **Imports into date folders** (via `import` command): Copies (default) or moves supported
   media files from source directories into `outpath/date/filename` using EXIF date metadata.
   Falls back to a deterministic `0001/01` bucket when no date is found. Supports a custom
@@ -92,10 +92,10 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   deduplication via `--db` (Import.db) tracks source file hashes keyed by source path so
   re-runs skip already-imported files. `--tagpath` writes the source sub-directory path
   components as `XMP:Subject` tags on the destination file, or as `KEYWORDS` in an MKV. `--tags`
-  applies explicit comma-separated tags to every imported file the same way. `--datepath` infers and writes
-  EXIF (XMP for a GIF) or QuickTime creation dates from filenames or directory path
-  structures when metadata is absent. It is opt-in, and it applies before the file is moved
-  to a date-based directory so the source path is still available.
+  applies explicit comma-separated tags to every imported file the same way. `--datepath` infers
+  creation dates from filenames or directory path structures when metadata is absent. It writes EXIF
+  (XMP for a GIF) or QuickTime dates, or a `DATE_RECORDED` tag in an MKV. It is opt-in, and
+  it applies before the file is moved to a date-based directory so the source path is still available.
   `--date` sets one creation date on every file instead, replacing any date a file has.
   A failed `--tagpath`, `--tags`, `--datepath`, or `--date` write, including one exiftool reports as
   unchanged, counts the file as failed, so `import` exits non-zero. So does a failed mtime
@@ -590,7 +590,7 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
         pass. Under `--skipbackup` nothing of it is kept
       - After a conversion to MP4 or PNG, source metadata is copied to the output via
         `exiftool -TagsFromFile`. An MKV output gets only the creation date and the camera make
-        and model. An MP4 from a transport stream gets the make and model too.
+        and model. An MP4 from a transport stream gets the make and model too. The keywords of an MKV become `XMP:Subject` tags in an MP4.
         With `--datepath`, a source with no date takes one from its name or folder
    5. Warn on DNG version > v1.4.
 5. **Reprocess loop**: Any file that was renamed or converted runs through the steps again until stable.

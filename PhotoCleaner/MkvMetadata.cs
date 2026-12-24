@@ -158,7 +158,7 @@ internal static class MkvMetadata
             // An older ExifTool misses this tag, so an inferred date must not replace it.
             else if (
                 Values(globalTags, DateRecordedName)
-                    .Any(value => ExifToolJson.ParseDate(ToExifDate(value)) is not null)
+                    .Any(value => ExifToolJson.IsReadableDate(ToExifDate(value)))
             )
             {
                 recordedDate = null;

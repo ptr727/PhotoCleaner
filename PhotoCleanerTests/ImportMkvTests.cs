@@ -140,6 +140,7 @@ public sealed class ImportMkvTests(TempDirectoryFixture fixture)
     // An ExifTool that misses the tag lets import infer a date for a file that holds one.
     [Theory]
     [InlineData("2001-02-03 04:05:06+02:00", "2001-02-03 04:05:06+02:00")]
+    [InlineData("2019-05-06", "2019-05-06")]
     [InlineData("2019-05", "2024-08-07 10:11:12")]
     public async Task WriteAsync_DateThatDoesNotReplace_KeepsADateThatParses(
         string recorded,
@@ -316,6 +317,23 @@ public sealed class ImportMkvTests(TempDirectoryFixture fixture)
         (imported, failed).Should().Be((1, 0));
         string copy = Path.Combine(_outDir, "2001-02", "clip.mkv");
         (await ReadTagsAsync(copy)).Should().NotContain(tag => tag.Name == "DATE_RECORDED");
+    }
+
+    [Theory]
+    [InlineData("DATE_DIGITIZED")]
+    [InlineData("DATE_RECORDED")]
+    public async Task ExecuteAsync_DateThatIsAYearAlone_ImportsAsUndated(string tag)
+    {
+        string source = await MakeMkvAsync("clip.mkv");
+        await SetTagsAsync(source, "global", (tag, "2020"));
+
+        (int imported, int failed) = await ImportAsync(
+            source,
+            ImportTaskTests.CreateOptions(_outDir)
+        );
+
+        (imported, failed).Should().Be((1, 0));
+        File.Exists(Path.Combine(_outDir, "0001-01", "clip.mkv")).Should().BeTrue();
     }
 
     [Fact]

@@ -73,7 +73,7 @@ internal sealed class StringOrStringArrayConverter : JsonConverter<string[]?>
     }
 }
 
-// An XMP date can hold a year alone, which exiftool outputs as a bare number
+// A date tag can hold a year alone, which exiftool outputs as a bare number
 internal sealed class StringOrNumberConverter : JsonConverter<string?>
 {
     public override string? Read(
@@ -149,15 +149,19 @@ public sealed class ExifToolJson
     [JsonPropertyName("ASF:CreationDate")]
     public string? ASFCreationDate { get; set; }
 
+    [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("RIFF:DateTimeOriginal")]
     public string? RIFFDateTimeOriginal { get; set; }
 
+    [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("EXIF:ModifyDate")]
     public string? EXIFModifyDate { get; set; }
 
+    [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("EXIF:DateTimeOriginal")]
     public string? EXIFDateTimeOriginal { get; set; }
 
+    [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("EXIF:CreateDate")]
     public string? EXIFCreateDate { get; set; }
 
@@ -181,6 +185,15 @@ public sealed class ExifToolJson
     [JsonPropertyName("XMP:Subject")]
     public string[]? XMPSubject { get; set; }
 
+    [SuppressMessage(
+        "Performance",
+        "CA1819:Properties should not return arrays",
+        Justification = "Required for JSON deserialization"
+    )]
+    [JsonConverter(typeof(StringOrStringArrayConverter))]
+    [JsonPropertyName("Matroska:Keywords")]
+    public string[]? MatroskaKeywords { get; set; }
+
     [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("XMP:DateTimeOriginal")]
     public string? XMPDateTimeOriginal { get; set; }
@@ -189,15 +202,19 @@ public sealed class ExifToolJson
     [JsonPropertyName("XMP:DateCreated")]
     public string? XMPDateCreated { get; set; }
 
+    [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("IPTC:DigitalCreationTime")]
     public string? IPTCDigitalCreationTime { get; set; }
 
+    [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("IPTC:DigitalCreationDate")]
     public string? IPTCDigitalCreationDate { get; set; }
 
+    [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("IPTC:DateCreated")]
     public string? IPTCDateCreated { get; set; }
 
+    [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("IPTC:TimeCreated")]
     public string? IPTCTimeCreated { get; set; }
 
@@ -207,10 +224,12 @@ public sealed class ExifToolJson
     [JsonPropertyName("Composite:DigitalCreationDateTime")]
     public string? CompositeDigitalCreationDateTime { get; set; }
 
+    [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("Matroska:DateTimeOriginal")]
     public string? MatroskaDateTimeOriginal { get; set; }
 
     // Matroska calls this DATE_DIGITIZED.
+    [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("Matroska:CreateDate")]
     public string? MatroskaCreateDate { get; set; }
 
@@ -300,7 +319,7 @@ public sealed class ExifToolJson
         }
         foreach (string day in GetDateStrings())
         {
-            string midnight = day + " 00:00:00";
+            string midnight = AtMidnight(day);
             if (ParseDate(midnight) is { } date)
             {
                 return (midnight, date.DateTime);
@@ -308,6 +327,12 @@ public sealed class ExifToolJson
         }
         return null;
     }
+
+    private static string AtMidnight(string day) => day + " 00:00:00";
+
+    // True for a date with a time, and for a day alone.
+    internal static bool IsReadableDate(string dateStr) =>
+        ParseDate(dateStr) is not null || ParseDate(AtMidnight(dateStr)) is not null;
 
     // A date without an offset parses with a zero offset, so the result alone does not say whether one was recorded.
     internal static DateTimeOffset? ParseDate(string dateStr) =>

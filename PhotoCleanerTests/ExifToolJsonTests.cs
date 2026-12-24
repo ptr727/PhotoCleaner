@@ -10,6 +10,25 @@ public sealed class ExifToolJsonTests
     private static ExifToolJson Deserialize(string json) =>
         JsonSerializer.Deserialize(json, ExifToolJsonContext.Default.ExifToolJson)!;
 
+    // ExifTool shows a text date that is a year alone as a number.
+    [Theory]
+    [InlineData("EXIF:DateTimeOriginal")]
+    [InlineData("EXIF:CreateDate")]
+    [InlineData("EXIF:ModifyDate")]
+    [InlineData("RIFF:DateTimeOriginal")]
+    [InlineData("IPTC:DateCreated")]
+    [InlineData("IPTC:TimeCreated")]
+    [InlineData("IPTC:DigitalCreationDate")]
+    [InlineData("IPTC:DigitalCreationTime")]
+    [InlineData("Matroska:DateTimeOriginal")]
+    [InlineData("Matroska:CreateDate")]
+    public void DateTag_BareNumber_Deserializes(string tag)
+    {
+        Action act = () => Deserialize($$"""{"{{tag}}": 2020}""");
+
+        act.Should().NotThrow();
+    }
+
     [Fact]
     public void XMPSubject_StringArray_DeserializesCorrectly()
     {

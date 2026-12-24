@@ -1038,16 +1038,19 @@ internal sealed class ProcessTask(
         // The copy above leaves out what a camera wrote in the video stream.
         bool isVideo = outputExtension == MediaUtilities.VideoOutputExtension;
         bool setCamera = isVideo && (!string.IsNullOrEmpty(make) || !string.IsNullOrEmpty(model));
-        if (setDate is null && !setCamera)
+        // The copy above writes MKV keywords as a tag that no other converted file holds.
+        string[] subjects = isVideo ? metadata.MatroskaKeywords ?? [] : [];
+        if (setDate is null && !setCamera && subjects.Length == 0)
         {
             return null;
         }
 
         Log.Debug(
-            "exiftool: Setting created date '{CreatedDate}' and camera '{Make}' '{Model}' on '{DestinationPath}'",
+            "exiftool: Setting created date '{CreatedDate}', camera '{Make}' '{Model}', and subjects {Subjects} on '{DestinationPath}'",
             createdDate,
             make,
             model,
+            subjects,
             outputFile
         );
         return await MediaUtilities
@@ -1072,6 +1075,7 @@ internal sealed class ProcessTask(
                     {
                         _ = exifTool.SetTag("Keys:Model", model);
                     }
+                    MediaUtilities.AddSubjects(exifTool, subjects);
                 },
                 false,
                 killToken,

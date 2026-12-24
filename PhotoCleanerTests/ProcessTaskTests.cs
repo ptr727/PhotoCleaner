@@ -3020,6 +3020,48 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             .Should()
             .Be(fewer);
 
+    // ExifTool shows several keywords as a list, and one as a string or a number.
+    [Theory]
+    [InlineData("old,trip", "old", "trip")]
+    [InlineData("trip", "trip")]
+    [InlineData("2020", "2020")]
+    public async Task ExecuteAsync_MkvWithKeywords_WritesThemAsSubjects(
+        string keywords,
+        params string[] expected
+    )
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string source = Path.Combine(workDir, "clip.mkv");
+            await MakeClipAsync(source, "-c:a", "aac");
+            await MkvMetadata.WriteAsync(
+                source,
+                null,
+                keywords.Split(','),
+                null,
+                null,
+                false,
+                CancellationToken.None,
+                TestContext.Current.CancellationToken
+            );
+
+            (ProcessTask.ProcessResult result, _) = await CreateContext(source);
+
+            result.Should().Be(ProcessTask.ProcessResult.Reprocess);
+            ExifToolJson? metadata = await MediaUtilities.GetExifToolJsonAsync(
+                Path.Combine(workDir, "clip.mp4"),
+                killToken: CancellationToken.None,
+                cancellationToken: TestContext.Current.CancellationToken
+            );
+            metadata!.XMPSubject.Should().Equal(expected);
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
     [Fact]
     public async Task ExecuteAsync_MovWithTwoPcmTracks_KeepsBothAsAac()
     {
