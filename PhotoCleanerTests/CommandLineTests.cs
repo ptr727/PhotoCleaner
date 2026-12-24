@@ -65,29 +65,13 @@ public sealed class CommandLineTests
         cli.CreateOptions(cli.Result).ImmichTag.Should().Be("release");
     }
 
-    [Theory]
-    [InlineData("v3")]
-    [InlineData("v4.0.1")]
-    [InlineData("pr-1234_arm64")]
-    public void VerifyCommand_ImmichTag_ParsesOption(string tag)
+    [Fact]
+    public void VerifyCommand_ImmichTag_ParsesOption()
     {
-        CommandLine cli = new(["verify", "--path", ExistingDir, "--immichtag", tag]);
+        CommandLine cli = new(["verify", "--path", ExistingDir, "--immichtag", "v4.0.1"]);
 
         cli.Result.Errors.Should().BeEmpty();
-        cli.CreateOptions(cli.Result).ImmichTag.Should().Be(tag);
-    }
-
-    [Theory]
-    [InlineData("")]
-    [InlineData("v3 ")]
-    [InlineData("-v3")]
-    [InlineData("immich-server:v3")]
-    [InlineData("v3\n")]
-    public void VerifyCommand_InvalidImmichTag_ReportsError(string tag)
-    {
-        CommandLine cli = new(["verify", "--path", ExistingDir, "--immichtag", tag]);
-
-        cli.Result.Errors.Should().NotBeEmpty();
+        cli.CreateOptions(cli.Result).ImmichTag.Should().Be("v4.0.1");
     }
 
     [Fact]

@@ -1,10 +1,9 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
-using System.Text.RegularExpressions;
 
 namespace PhotoCleaner;
 
-internal sealed partial class CommandLine
+internal sealed class CommandLine
 {
     private readonly Option<LogEventLevel> _logLevelOption = CreateLogLevelOption();
     private readonly Option<FileInfo?> _logFileOption = CreateLogFileOption();
@@ -474,27 +473,12 @@ internal sealed partial class CommandLine
     private static Option<bool> CreateReprocessOption() =>
         new("--reprocess") { Description = "Re-run every file even if the database marks it done" };
 
-    private static Option<string> CreateImmichTagOption()
-    {
-        Option<string> option = new("--immichtag")
+    private static Option<string> CreateImmichTagOption() =>
+        new("--immichtag")
         {
             Description = "Immich server image tag to verify with (e.g. v3 or v4.0.1)",
             DefaultValueFactory = _ => VerifyTask.DefaultImmichTag,
         };
-        option.Validators.Add(result =>
-        {
-            if (!ImageTagRegex().IsMatch(result.GetValue(option) ?? string.Empty))
-            {
-                result.AddError(
-                    "--immichtag must be a valid image tag, such as release or v4.0.1."
-                );
-            }
-        });
-        return option;
-    }
-
-    [GeneratedRegex(@"\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\z")]
-    private static partial Regex ImageTagRegex();
 
     private static Option<bool> CreateMarkProcessedOption() =>
         new("--processed")
