@@ -18,12 +18,14 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `TrashDatabaseScope.cs`: Same lifecycle helper pattern for `TrashDatabase`
   - `FileEnumerator.cs`: Parallel file enumeration returning `(IReadOnlyList<string>, int)`
   - `DirectoryCleaner.cs`: Static helper that deletes empty subdirectories under a root (deepest-first, and the root itself is never deleted), used by `import` and `process` when `--deleteempty` is set
-  - `ProcessCommand.cs`: Process command orchestration, case conflict resolution, reprocessing loop, result reporting
+  - `ProcessCommand.cs`: Process command orchestration, case conflict resolution, result reporting
   - `ImportCommand.cs`: Import command orchestration (formerly `OrganizeCommand`)
   - `IndexCommand.cs`: Index command orchestration
   - `TrashCommand.cs`: Trash command orchestration, fetches trashed asset checksums from Immich API, stores SHA-1 hashes in a `TrashDatabase`. With `--processdb` it also stores each asset's image data hash, looked up by SHA-1 in a read-only Process.db
   - `UndoCommand.cs`: Undo command orchestration
   - `VerifyCommand.cs`: Verify command orchestration, which enumerates, runs `VerifyTask`, and reports counts
+  - `ProcessDispatcher.cs`: Runs the files of `process` in parallel by stem, reruns each changed file up to a pass limit, and returns the `ProcessTotals`
+  - `ProcessRunState.cs`: State shared by every file of one `process` run, being the skipped extensions, the converted outputs, and the reserved output names
   - `ProcessTask.cs`: Core file processing pipeline (validation, conversion, metadata)
   - `UndoTask.cs`: Undo logic, reverses recorded conversions and restores `.bak` files
   - `ImportTask.cs`: Import logic, copies (default) or moves supported media files from source into date-based subdirectories under `--outpath`. Inserts a row keyed by SOURCE path into Import.db. Optional SQLite deduplication via `Database`. The opt-in `--imagehash` adds image data hash matching against Import.db and Trash.db. (Formerly `OrganizeTask`.)
@@ -43,6 +45,7 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `DateInferenceTests.cs`: Core date inference functionality tests
   - `CommandLineTests.cs`: Command line parsing and validation tests
   - `ProcessTaskTests.cs`: Process task tests
+  - `ProcessDispatcherTests.cs`: Grouping, order, rerun, and pass limit tests
   - `UndoTaskTests.cs`: Undo task tests
   - `ExifToolJsonTests.cs`: ExifToolJson unit tests (includes GetDate, IsDngVersionNewer)
   - `ImportTaskTests.cs`: Import task tests
@@ -60,16 +63,19 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
 
 ## Core Processing Pipeline
 
-The application uses a sequential validation pipeline where each method returns `bool` -
-`false` stops processing the current file:
+The application uses a sequential validation pipeline. Each step returns `null` to pass the file on,
+or a `ProcessOutcome` that ends the pass:
 
 ```csharp
-if (!RenameMismatchedMimeExtensions()
-    || !RenameMixedCaseExtensions()
-    || !await DeleteLivePhotosAsync()
-    || !await ConvertVideoAsync()
-    || !WarnDngVersion())
+ProcessOutcome? outcome =
+    RenameMismatchedMimeExtensions(metadata)
+    ?? RenameMixedCaseExtensions()
+    ?? await DeleteLivePhotosAsync(metadata, catalogEntry)
+    ?? await ConvertVideoAsync(metadata);
 ```
+
+A file that passes every step gets the DNG version warning last. A renamed or converted file carries
+its new name in the outcome, and the pipeline runs again on that name from the top.
 
 Before that chain runs, `CheckExifToolValidation` acts on the `ExifTool:Validate` verdict that
 rides along with the metadata read. Only an error count fails the file (`ProcessResult.Invalid`).
@@ -216,8 +222,7 @@ flowchart TD
   move["ProcessCommand.RenamedMixedCaseFiles(): rename every variant to name_N"]
   hasdb{"--db given?"}
   catalog["ProcessCommand.CatalogAsync(): IndexTask.ExecuteAsync on every media file"]
-  more{"File list empty?"}
-  round["ProcessCommand.ExecuteProcessAsync(): one round, see Process Dispatch"]
+  dispatch["ProcessDispatcher.ExecuteAsync(): process every file, see Process Dispatch"]
   totals["Log the totals and SkippedExtensionTracker.LogWarnings"]
   delempty{"--deleteempty?"}
   clean["DirectoryCleaner.DeleteEmptyDirectories(): deepest first, count only under --dryrun"]
@@ -240,10 +245,9 @@ flowchart TD
   move -->|"File.Move fails"| err
   move -->|"enumerate again"| enum
   fixcase -->|"no"| hasdb
-  hasdb -->|"yes"| catalog --> more
-  hasdb -->|"no"| more
-  more -->|"no"| round --> more
-  more -->|"yes"| totals --> delempty
+  hasdb -->|"yes"| catalog --> dispatch
+  hasdb -->|"no"| dispatch
+  dispatch --> totals --> delempty
   delempty -->|"yes"| clean --> exit
   delempty -->|"no"| exit
   exit -->|"yes"| e2
@@ -255,53 +259,69 @@ The catalog phase logs a per-file index failure and does not count it. The same 
 
 #### Process Dispatch
 
-Each round keeps one media file per directory and stem, so files sharing a stem never run in parallel. Non-media files are never held back.
+The files of one stem form a group, and the groups run in parallel. One flow walks a group, so files sharing a stem never run in parallel. The group key is the path without its trailing media extensions and without a `_hevc` suffix, compared ignoring case.
+
+Inside a group every other file runs before a `.mov` or `.mp4`, then by ordinal path. Without `--db` a live video is judged by the still beside it, so that still first gets its final name.
 
 ```mermaid
 flowchart TD
-  start["ProcessCommand.ExecuteProcessAsync(): start a round"]
-  split["ProcessCommand.FixExtensionConflicts(): keep one media file per directory and stem"]
-  defer["Hold the other same-stem media files for the next round"]
-  par["Parallel.ForEachAsync over the kept files, --threads at a time"]
+  start["ProcessDispatcher.ExecuteAsync(): start a round"]
+  split["ProcessDispatcher.GetGroupKey(): group the files by folder and stem"]
+  par["Parallel.ForEachAsync over the groups, --threads at a time"]
+  first["ProcessDispatcher.ExecuteGroupAsync(): take the group's first pending file"]
   task["ProcessTask.ExecuteAsync(): run the per-file pipeline"]
   result{"ProcessResult?"}
-  cFailed(["Counted Failed"])
-  cInvalid(["Counted Invalid"])
-  cDeleted(["Counted Deleted"])
-  cModified(["Counted Modified"])
-  cSkipped(["Counted Skipped"])
-  cNone(["Not counted"])
-  gone["Log at Information that the file no longer exists"]
-  goneEnd(["Not counted, the run is not failed"])
+  cFailed["Count Failed"]
+  cInvalid["Count Invalid"]
+  cDeleted["Count Deleted"]
+  cModified["Count Modified"]
+  cSkipped["Count Skipped"]
+  cNone["Count nothing"]
+  gone["Log at Information that the file no longer exists, count nothing"]
   cancel(["Rethrown, continues in Run Flow"])
   logFail["Log the exception with the path"]
-  merge["Add the held files to the queue that ReProcess filled"]
-  empty{"Queue empty?"}
-  done(["List cleared, the loop in Process Run ends"])
-  next(["Queue becomes the list for the next round"])
+  rerun{"Outcome carries a rerun path?"}
+  bound{"That was pass 10?"}
+  boundFail["Log an error, count Failed as well"]
+  same{"Rerun path in the same group?"}
+  own["Add it to the group's pending files, one pass higher"]
+  other["Hold it for the next round, one pass higher"]
+  pending{"Group has pending files?"}
+  held{"Files held for the next round?"}
+  done(["Return the ProcessTotals"])
 
-  start --> split --> defer --> par
-  par -->|"each kept file"| task --> result
-  result -->|"Failure"| cFailed
-  result -->|"Invalid"| cInvalid
-  result -->|"Deleted"| cDeleted
-  result -->|"Modified or Reprocess"| cModified
-  result -->|"Skipped"| cSkipped
-  result -->|"Success or UnknownExtension"| cNone
-  task -->|"FileNotFoundException or DirectoryNotFoundException"| gone --> goneEnd
+  start --> split --> par
+  par -->|"each group"| first --> task --> result
+  result -->|"Failure"| cFailed --> pending
+  result -->|"Invalid"| cInvalid --> pending
+  result -->|"Deleted"| cDeleted --> pending
+  result -->|"Modified or Reprocess"| cModified --> rerun
+  result -->|"Skipped"| cSkipped --> pending
+  result -->|"Success or UnknownExtension"| cNone --> pending
+  task -->|"FileNotFoundException or DirectoryNotFoundException"| gone --> pending
   task -->|"OperationCanceledException"| cancel
   task -->|"any other exception"| logFail --> cFailed
-  par -->|"all kept files done"| merge --> empty
-  empty -->|"yes"| done
-  empty -->|"no"| next
+  rerun -->|"no, a dry run"| pending
+  rerun -->|"yes"| bound
+  bound -->|"yes"| boundFail --> pending
+  bound -->|"no"| same
+  same -->|"yes"| own --> pending
+  same -->|"no"| other --> pending
+  pending -->|"yes, and no stop requested"| first
+  pending -->|"yes, and a stop requested"| cancel
+  pending -->|"no, in every group"| held
+  held -->|"yes"| start
+  held -->|"no"| done
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
-Modified counts each step that queued a new name, not each file. A file renamed and then converted counts twice. Outside a dry run no path returns Modified without also queuing, so Modified results come from Reprocess. A dry run queues nothing, so it counts each file it would change once, by the first step that would change it.
+A file that a step changes on every pass would never settle, so the tenth pass that still changes it is reported as a failure. The pass count travels with the file across new names and rounds. A misnamed MKV with PCM audio takes four passes: a rename, a remux, an audio re-encode, and the final check.
+
+Modified counts each step that queued a new name, not each file. A file renamed and then converted counts twice. Only a dry run returns Modified, since outside one a changed file returns Reprocess. A dry run queues nothing, so it counts each file it would change once, by the first step that would change it.
 
 #### Process Per-File Pipeline
 
-The steps run in the order drawn, and the first step returning false stops the chain. Every step throws to the per-file catch in ProcessCommand.ExecuteProcessAsync.
+The steps run in the order drawn, and the first step that returns an outcome stops the chain. Every step throws to the per-file catch in ProcessDispatcher.ExecuteFileAsync.
 
 ```mermaid
 flowchart TD
@@ -326,16 +346,14 @@ flowchart TD
   s2{"ProcessTask.RenameMixedCaseExtensions(): passes?"}
   s3{"ProcessTask.DeleteLivePhotosAsync(): passes?"}
   s4{"ProcessTask.ConvertVideoAsync(): passes?"}
-  s5["ProcessTask.WarnDngVersion(): warn on a DNG newer than 1.4, always passes"]
-  flag{"Which flag did the stopping step set?"}
+  s5["ProcessTask.WarnDngVersion(): warn on a DNG newer than 1.4"]
+  flag{"Which outcome did the stopping step return?"}
   reproc(["Reprocess, counted Modified"])
   delStep(["Deleted, counted Deleted"])
   dryMod(["Modified, counted Modified, nothing changed, this run does not mark the row"])
   failStep(["Failure, counted Failed"])
   setdb{"--db given?"}
   mark["Database.SetProcessedAsync(): mark the row processed"]
-  mod{"Modified flag set?"}
-  modEnd(["Modified, counted Modified"])
   okEnd(["Success, not counted"])
 
   start --> exists
@@ -355,23 +373,21 @@ flowchart TD
   exif --> valid
   valid -->|"no"| invalid
   valid -->|"yes"| s1
-  s1 -->|"true"| s2
-  s2 -->|"true"| s3
-  s3 -->|"true"| s4
-  s4 -->|"true"| s5
-  s1 -->|"false"| flag
-  s2 -->|"false"| flag
-  s3 -->|"false"| flag
-  s4 -->|"false"| flag
-  flag -->|"Reprocess flag"| reproc
-  flag -->|"Deleted flag only"| delStep
-  flag -->|"would-modify flag, set only under --dryrun"| dryMod
-  flag -->|"no flag"| failStep
+  s1 -->|"yes"| s2
+  s2 -->|"yes"| s3
+  s3 -->|"yes"| s4
+  s4 -->|"yes"| s5
+  s1 -->|"no"| flag
+  s2 -->|"no"| flag
+  s3 -->|"no"| flag
+  s4 -->|"no"| flag
+  flag -->|"Reprocess, with the new name"| reproc
+  flag -->|"Deleted"| delStep
+  flag -->|"Modified, only under --dryrun"| dryMod
+  flag -->|"Failure"| failStep
   s5 --> setdb
-  setdb -->|"yes"| mark --> mod
-  setdb -->|"no"| mod
-  mod -->|"yes"| modEnd
-  mod -->|"no"| okEnd
+  setdb -->|"yes"| mark --> okEnd
+  setdb -->|"no"| okEnd
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
@@ -423,11 +439,11 @@ flowchart TD
   c2{"--dryrun?"}
   c3["ProcessTask.RenameToFreeName(): same name with a lower-case extension"]
   pass(["Step passes, next step runs"])
-  dryEnd(["Set the would-modify flag and return false, Modified, counted Modified, nothing renamed"])
-  taken{"ProcessTask.IsNameTaken(): target held by another file?"}
+  dryEnd(["Return Modified, counted Modified, nothing renamed"])
+  taken{"ProcessTask.IsNameTaken(): target held by another file, or reserved by another flow?"}
   r1["ProcessTask.RenameFile(): move to the target name"]
-  r2["MediaUtilities.GetUniqueFileName(): pick name_N, then move there"]
-  queue["ProcessTask.ReProcess(): queue the new name and set the Reprocess flag"]
+  r2["ProcessRunState.ReserveFreeName(): pick name_N, then move there"]
+  queue["ProcessTask.ReProcess(): return Reprocess with the new name"]
   reproc(["Reprocess, counted Modified"])
 
   m0 --> m1
@@ -450,7 +466,7 @@ flowchart TD
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
-The old path keeps its database row and the new name gets a fresh row in the next round.
+The old path keeps its database row and the new name gets a fresh row in its next pass.
 
 #### Process Live Photos
 
@@ -464,7 +480,7 @@ flowchart TD
   l2["ProcessTask.GetDurationAsync(): ffprobe format duration"]
   l3{"Duration at or below --duration, default 1s?"}
   sdry{"--dryrun?"}
-  dryEnd(["Set the Deleted flag and return false, counted Deleted, nothing removed"])
+  dryEnd(["Return Deleted, counted Deleted, nothing removed"])
   sskip{"--skipbackup?"}
   sdel["File.Delete the clip"]
   smark{"ProcessTask.CullFile(): this run converted the clip?"}
@@ -483,7 +499,7 @@ flowchart TD
   f3{"Duration 4s or longer?"}
   f4["MediaUtilities.GetExifToolJsonAsync(): read the companion ContentIdentifier"]
   f5{"Both ContentIdentifiers present and equal?"}
-  dl["ProcessTask.DeleteLiveVideo(): remove the live video"]
+  dl["ProcessTask.DeleteVideo(): remove the live video"]
   ddry{"--dryrun?"}
   dskip{"--skipbackup?"}
   ddel["File.Delete the video"]
@@ -530,7 +546,7 @@ The short clip rule needs no still and runs before any pairing. A deleted video 
 
 #### Process Video Conversion
 
-The temporary output is the source path with its extension changed to .temp. A finally block deletes that file whenever it still exists at the end. A single-frame or short GIF becomes a PNG rather than an MP4. As an MP4 it would meet the short clip rule in Process Live Photos in the next round. A GIF that ffprobe gives no duration, such as a GIF87a still, counts as a still too.
+The temporary output is the source path with its extension changed to .temp. A finally block deletes that file whenever it still exists at the end. A single-frame or short GIF becomes a PNG rather than an MP4. As an MP4 it would meet the short clip rule in Process Live Photos in its next pass. A GIF that ffprobe gives no duration, such as a GIF87a still, counts as a still too.
 
 ```mermaid
 flowchart TD
@@ -548,12 +564,12 @@ flowchart TD
   reenc["Re-encode to H.264 and AAC in MP4"]
   aac["Re-encode the PCM audio to AAC and copy the video"]
   dry{"--dryrun?"}
-  dryEnd(["Set the would-modify flag and return false, Modified, counted Modified, nothing converted"])
+  dryEnd(["Return Modified, counted Modified, nothing converted"])
   tmp["Delete any existing stem.temp beside the file"]
   ff["ffmpeg writes stem.temp"]
   ffEnd(["Exception to the per-file catch, stem.temp removed, counted Failed"])
   bak["ProcessTask.BackupFile(): rename the original to name.bak"]
-  outName["MediaUtilities.GetUniqueFileName(): stem.mp4 or stem.png, or stem_N with it"]
+  outName["ProcessRunState.ReserveFreeName(): stem.mp4 or stem.png, or stem_N with it"]
   sb{"--skipbackup?"}
   marker["Write name.bak.out holding the output name"]
   mv["ProcessTask.RenameFile(): move stem.temp to the output name"]
@@ -615,7 +631,7 @@ flowchart TD
   delOrig["File.Delete name.bak, the original"]
   rec["ProcessTask.RecordConvertedOutputAsync(): record the output; when this run converted the source, point the original's marker at it and delete the intermediate and its marker"]
   stamp["File.SetLastWriteTimeUtc on the output from the original time"]
-  rq["ProcessTask.ReProcess(): queue the output for the next round"]
+  rq["ProcessTask.ReProcess(): return Reprocess with the output name"]
   rqEnd(["Reprocess, counted Modified"])
 
   w0 --> w1 --> w2
@@ -642,7 +658,7 @@ flowchart TD
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
-The queued output runs the whole pipeline again in the next round. That includes the short clip rule in Process Live Photos.
+The output runs the whole pipeline again in its next pass. That includes the short clip rule in Process Live Photos.
 
 ### Import
 
@@ -994,7 +1010,7 @@ Undo has no database. It reverses only what process left on disk as backup files
 flowchart TD
   P1{"ProcessTask.ExecuteAsync(): which change?"}
   P1 -->|"short clip"| P2["ProcessTask.DeleteLivePhotosAsync(): video at or under --duration seconds"]
-  P1 -->|"live photo video"| P3["ProcessTask.DeleteLiveVideo(): video paired with a still"]
+  P1 -->|"live photo video"| P3["ProcessTask.DeleteVideo(): video paired with a still"]
   P2 --> P4{"--skipbackup?"}
   P3 --> P4
   P4 -->|"yes"| P5(["Deleted, nothing for undo"])
@@ -1187,8 +1203,8 @@ Each entry describes a branch the diagrams mark, as the code behaves today, and 
 - **Primary Constructor Parameters**: Command and task classes use C# 12 primary constructors. All task classes take `CommandLine.Options options` as their first parameter, plus any non-option runtime params (e.g., `Database`, shared collections). Command classes take `CommandLine.Options options`, then a kill token where they run child tools, then the stop token. They pass `options` directly to task constructors.
 - **Command/Task Separation**: Command classes (e.g., `ProcessCommand`) handle orchestration (file enumeration, DB lifecycle, result logging), while task classes (e.g., `ProcessTask`) handle per-file business logic
 - **Composable Infrastructure**: `CommandRunner`, `DatabaseScope`, and `FileEnumerator` are static helpers freely composed by command classes, no inheritance hierarchy
-- **Shared Collections**: `ConcurrentBag<string>` for file names, `ConcurrentDictionary<string, byte>` for unknown extensions with case-insensitive comparison
-- **Parallel Processing**: Files processed using `Parallel.ForEachAsync` with `MaxDegreeOfParallelism`
+- **Shared Collections**: `ConcurrentDictionary<string, byte>` for unknown extensions and for reserved output names, both with case-insensitive comparison
+- **Parallel Processing**: Files, or in `process` groups of files sharing a stem, processed using `Parallel.ForEachAsync` with `MaxDegreeOfParallelism`
 - **External Tool Integration**: `ToolRunner` runs every external command (exiftool, ffmpeg, ffprobe, docker) over `CliWrap`
 - **FrozenSet Collections**: All static readonly extension collections use `FrozenSet<string>` with `StringComparer.OrdinalIgnoreCase` for O(1) lookups
 
@@ -1292,12 +1308,12 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 ### Video Conversion Logic
 
 - **Three-tier approach**: Remux (.m2t, .mkv) -> Re-encode (.asf, .wmv, .avi, .3gp, .gif) -> Audio-only re-encode (.mov/.mp4 with PCM audio)
-- **Still GIF**: A GIF with one frame, no duration at all, or one no longer than `--duration` skips the re-encode tier. Its first frame becomes a PNG. As an MP4 it would meet the short clip rule in the next round and be deleted, the original with it under `--skipbackup`.
+- **Still GIF**: A GIF with one frame, no duration at all, or one no longer than `--duration` skips the re-encode tier. Its first frame becomes a PNG. As an MP4 it would meet the short clip rule in the next pass and be deleted, the original with it under `--skipbackup`.
 - **Even Dimensions**: The re-encode tier pads with `pad=ceil(iw/2)*2:ceil(ih/2)*2`, because libx264 at `yuv420p` rejects an odd width or height. Nothing is scaled. A GIF keeps every pixel and gains one edge row or column. An odd-sized subsampled source, such as a `yuv420p` AVI, loses its last odd row or column to the pad color instead.
-- **Rename Collisions**: The mixed-case and MIME extension renames go through `RenameToFreeName`. A file already holding the target name is never deleted or backed up. The renamed file takes the next free `_N` name from `MediaUtilities.GetUniqueFileName`, and a warning names both files. This holds with and without `--skipbackup`. A case-only rename on a case-insensitive filesystem is not a collision with itself. `ProcessCommand`'s extension-conflict deferral only keeps same-stem files out of one parallel pass, and it reserves no name on disk.
+- **Rename Collisions**: The mixed-case and MIME extension renames go through `RenameToFreeName`. A file already holding the target name is never deleted or backed up. The renamed file takes the next free `_N` name from `ProcessRunState.ReserveFreeName`, and a warning names both files. This holds with and without `--skipbackup`. A case-only rename on a case-insensitive filesystem is not a collision with itself. A `_N` name belongs to another stem, whose own flow can want the same name. So `ReserveFreeName` also reserves the name inside the run until the file is in place. Nothing is reserved on disk against another process.
 - **Backup Strategy**: Original files renamed to `.bak` extension after successful conversion, and `BackupFile()` returns the backup path. A `{backup}.out` companion file (e.g. `img.gif.bak.out`) beside the backup holds the full output path, which may carry a `GetUniqueFileName` counter suffix (e.g. `img_1.mp4`). It is the only record undo has of a converted output. An output that this run converted and then culls is deleted with its marker, with no backup of its own. A second conversion of it deletes the intermediate and points the original's marker at the new output. When `options.SkipBackup` is true, the original still moves to its `.bak` name first, so a same-name output such as a PCM `.mp4` keeps its name. No `.bak.out` is written, and the `.bak` is deleted once the metadata copy and the created-date write have both landed.
 - **Metadata Preservation**: After every ffmpeg conversion, `exiftool -TagsFromFile <source> <output> -all:all -overwrite_original` copies all source metadata to the output file. The source is the `.bak` file in both modes. A failed copy or date write removes the output, returns the `.bak` to the original name, and fails the file. When the output cannot be removed, both stay and an error names them. So `--skipbackup` never deletes an original after a failed exiftool write. Tags the MP4 cannot hold are skipped with exit 0, which counts as landed. `ffmpeg -map_metadata` is not used, it is unreliable for Apple QuickTime-specific tags (e.g. `ContentIdentifier` in the `mdta`/`keys` atom). `TagsFromFile` does not reliably set the output's create date across every format pairing. So a separate `TrySetCreateDateAsync` call follows it, writing the date from the already-parsed `ExifToolJson` to the output. When that holds no date and `--datepath` is set, `ProcessTask.InferCreatedDate()` takes one from the source's name or its folders below `--path` through `DateFromPath`.
-- **Re-queue Pattern**: Converted files are added back to processing queue for validation
+- **Re-queue Pattern**: `ProcessDispatcher` runs a converted file again from the top, for validation
 
 ### Live Photo Detection
 
@@ -1329,7 +1345,7 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 
 - Console output uses structured prefixes: `WARNING:`, `INFORMATION:`
 - `ToolRunner.RunCheckedAsync` throws `InvalidOperationException` when an external command fails. `ToolRunner.RunAsync` returns the exit code for its caller to judge
-- Methods return `false` to skip file processing rather than throwing exceptions
+- A `ProcessTask` step returns its outcome to end a file's pass rather than throwing an exception
 
 ## File Processing Extensions
 

@@ -1,5 +1,3 @@
-using System.Collections.Concurrent;
-
 namespace PhotoCleaner;
 
 internal sealed class ProcessCommand(
@@ -8,18 +6,9 @@ internal sealed class ProcessCommand(
     CancellationToken cancellationToken
 )
 {
-    private ConcurrentBag<string> _fileNames = [];
-    private readonly SkippedExtensionTracker _skippedExtensions = new();
-
-    // Outputs this run converted, each with the marker its original's backup carries.
-    private readonly ConcurrentDictionary<string, string> _convertedOutputs = new(
-        StringComparer.Ordinal
-    );
-    private int _failedCount;
-    private int _invalidCount;
-    private int _deletedCount;
-    private int _modifiedCount;
-    private int _skippedCount;
+    private IReadOnlyList<string> _fileNames = [];
+    private readonly ProcessRunState _runState = new();
+    private ProcessTotals _totals = new(0, 0, 0, 0, 0);
     private int _totalCount;
 
     internal async Task<int> ExecuteAsync() =>
@@ -44,13 +33,11 @@ internal sealed class ProcessCommand(
                                         bool foundConflicts = true;
                                         while (foundConflicts)
                                         {
-                                            (IReadOnlyList<string> files, _totalCount) =
-                                                FileEnumerator.Enumerate(
-                                                    options.Path,
-                                                    options.Threads,
-                                                    cancellationToken
-                                                );
-                                            _fileNames = [.. files];
+                                            (_fileNames, _totalCount) = FileEnumerator.Enumerate(
+                                                options.Path,
+                                                options.Threads,
+                                                cancellationToken
+                                            );
                                             foundConflicts = FixCaseConflicts() && !options.DryRun;
                                         }
 
@@ -62,11 +49,21 @@ internal sealed class ProcessCommand(
                                         }
 
                                         // Phase two processes the files
-                                        while (!_fileNames.IsEmpty)
-                                        {
-                                            await ExecuteProcessAsync(database, trashDatabase)
-                                                .ConfigureAwait(false);
-                                        }
+                                        _totals = await new ProcessDispatcher(
+                                            options.Threads,
+                                            (fileName, ct) =>
+                                                ProcessTask.ExecuteAsync(
+                                                    options,
+                                                    new FileInfo(fileName),
+                                                    database,
+                                                    trashDatabase,
+                                                    _runState,
+                                                    killToken,
+                                                    ct
+                                                )
+                                        )
+                                            .ExecuteAsync(_fileNames, cancellationToken)
+                                            .ConfigureAwait(false);
                                     },
                                     dryRun: options.DryRun,
                                     killToken: killToken,
@@ -80,7 +77,7 @@ internal sealed class ProcessCommand(
 
                 Log.Information("Total {TotalCount} files", _totalCount);
 
-                _skippedExtensions.LogWarnings();
+                _runState.SkippedExtensions.LogWarnings();
 
                 if (options.DeleteEmpty)
                 {
@@ -91,125 +88,17 @@ internal sealed class ProcessCommand(
                     Log.Information("Deleted {DeletedDirCount} empty directories", deletedDirs);
                 }
 
-                Log.Information("Skipped {SkippedCount} already processed files", _skippedCount);
-                Log.Information("Modified {ModifiedCount} files", _modifiedCount);
-                Log.Information("Deleted {DeletedCount} files", _deletedCount);
-                Log.Information("Invalid {InvalidCount} files", _invalidCount);
-                Log.Information("Failed {FailedCount} files", _failedCount);
+                Log.Information("Skipped {SkippedCount} already processed files", _totals.Skipped);
+                Log.Information("Modified {ModifiedCount} files", _totals.Modified);
+                Log.Information("Deleted {DeletedCount} files", _totals.Deleted);
+                Log.Information("Invalid {InvalidCount} files", _totals.Invalid);
+                Log.Information("Failed {FailedCount} files", _totals.Failed);
 
-                return _failedCount > 0 || _invalidCount > 0 ? ExitCode.Failed : ExitCode.Success;
+                return _totals.Failed > 0 || _totals.Invalid > 0
+                    ? ExitCode.Failed
+                    : ExitCode.Success;
             })
             .ConfigureAwait(false);
-
-    [System.Diagnostics.CodeAnalysis.SuppressMessage(
-        "Design",
-        "CA1031:Do not catch general exception types",
-        Justification = "Per-file catch-all logs the file path and continues processing remaining files"
-    )]
-    private async Task ExecuteProcessAsync(Database? database, TrashDatabase? trashDatabase)
-    {
-        // Files sharing a stem are never processed in parallel.
-        // Otherwise one thread could delete or rename a file another thread is reading.
-        ConcurrentBag<string> deferred = FixExtensionConflicts();
-
-        ConcurrentBag<string> reProcessNames = [];
-        Log.Information("Processing {FileCount} files", _fileNames.Count);
-        await Parallel
-            .ForEachAsync(
-                _fileNames,
-                new ParallelOptions
-                {
-                    MaxDegreeOfParallelism = options.Threads,
-                    CancellationToken = cancellationToken,
-                },
-                async (fileName, ct) =>
-                {
-                    Log.Information("Processing '{FilePath}'", fileName);
-                    try
-                    {
-                        switch (
-                            await ProcessTask
-                                .ExecuteAsync(
-                                    options,
-                                    new FileInfo(fileName),
-                                    database,
-                                    trashDatabase,
-                                    reProcessNames,
-                                    _skippedExtensions,
-                                    _convertedOutputs,
-                                    killToken,
-                                    ct
-                                )
-                                .ConfigureAwait(false)
-                        )
-                        {
-                            case ProcessTask.ProcessResult.Failure:
-                                _ = Interlocked.Increment(ref _failedCount);
-                                break;
-                            case ProcessTask.ProcessResult.Invalid:
-                                _ = Interlocked.Increment(ref _invalidCount);
-                                break;
-                            case ProcessTask.ProcessResult.Deleted:
-                                _ = Interlocked.Increment(ref _deletedCount);
-                                break;
-                            case ProcessTask.ProcessResult.Modified:
-                            case ProcessTask.ProcessResult.Reprocess:
-                                _ = Interlocked.Increment(ref _modifiedCount);
-                                break;
-                            case ProcessTask.ProcessResult.Skipped:
-                                _ = Interlocked.Increment(ref _skippedCount);
-                                break;
-                            case ProcessTask.ProcessResult.UnknownExtension:
-                            case ProcessTask.ProcessResult.Success:
-                            default:
-                                break;
-                        }
-                    }
-                    catch (Exception ex)
-                        when (ex is FileNotFoundException or DirectoryNotFoundException)
-                    {
-                        // Process is the only command that rewrites the tree it walks as it goes.
-                        // A missing name is usually its own earlier rename rather than a fault.
-                        // It could equally be an external deletion, and the two are not cheaply told apart.
-                        // So this neither fails the run nor claims to know which one happened.
-                        // Import and verify both count a missing file as failed instead.
-                        // Neither modifies its input, so there a vanished file can only be external.
-                        // Matching the exception alone keeps a permission error out of this branch.
-                        // Information rather than debug, so the run records why the file is gone.
-                        Log.Information(
-                            "File no longer exists during processing: '{FilePath}'",
-                            fileName
-                        );
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Error(ex, "Failed to process '{FilePath}'", fileName);
-                        _ = Interlocked.Increment(ref _failedCount);
-                    }
-                }
-            )
-            .ConfigureAwait(false);
-
-        // Merge deferred extension-conflict files for the next iteration
-        foreach (string deferredFile in deferred)
-        {
-            reProcessNames.Add(deferredFile);
-        }
-
-        if (reProcessNames.IsEmpty)
-        {
-            _fileNames.Clear();
-        }
-        else
-        {
-            Log.Information("Adding {ReprocessCount} files for reprocessing", reProcessNames.Count);
-            _fileNames = reProcessNames;
-        }
-    }
 
     private async Task CatalogAsync(Database database)
     {
@@ -220,7 +109,12 @@ internal sealed class ProcessCommand(
             ),
         ];
         Log.Information("Cataloging {FileCount} files", mediaFiles.Count);
-        IndexTask indexTask = new(options, database, _skippedExtensions, killToken: killToken);
+        IndexTask indexTask = new(
+            options,
+            database,
+            _runState.SkippedExtensions,
+            killToken: killToken
+        );
         (int inserted, int updated, int unchanged, _, int failed) = await indexTask
             .ExecuteAsync(mediaFiles, cancellationToken)
             .ConfigureAwait(false);
@@ -259,69 +153,6 @@ internal sealed class ProcessCommand(
         }
 
         return foundConflicts;
-    }
-
-    private ConcurrentBag<string> FixExtensionConflicts()
-    {
-        (ConcurrentBag<string> filtered, ConcurrentBag<string> deferred) = SplitExtensionConflicts(
-            _fileNames
-        );
-        _fileNames = filtered;
-        return deferred;
-    }
-
-    internal static (
-        ConcurrentBag<string> kept,
-        ConcurrentBag<string> deferred
-    ) SplitExtensionConflicts(ConcurrentBag<string> fileNames)
-    {
-        // Media files are grouped by directory and stem, keeping one per group and deferring the rest.
-        // Non-media files bypass conflict detection, since ProcessTask skips them and they cannot race.
-        ConcurrentBag<string> filtered = [];
-        ConcurrentBag<string> deferred = [];
-        Dictionary<string, List<string>> stemMap = new(
-            fileNames.Count,
-            StringComparer.OrdinalIgnoreCase
-        );
-        foreach (string fileName in fileNames)
-        {
-            if (!MediaUtilities.SupportedExtensions.Contains(Path.GetExtension(fileName)))
-            {
-                filtered.Add(fileName);
-                continue;
-            }
-            string stem = Path.Combine(
-                Path.GetDirectoryName(fileName) ?? string.Empty,
-                Path.GetFileNameWithoutExtension(fileName)
-            );
-            if (!stemMap.TryGetValue(stem, out List<string>? group))
-            {
-                stemMap[stem] = [fileName];
-            }
-            else
-            {
-                group.Add(fileName);
-            }
-        }
-
-        foreach (KeyValuePair<string, List<string>> entry in stemMap)
-        {
-            filtered.Add(entry.Value[0]);
-            if (entry.Value.Count > 1)
-            {
-                Log.Information(
-                    "Deferring {DeferCount} extension conflict(s) for stem '{Stem}'",
-                    entry.Value.Count - 1,
-                    entry.Key
-                );
-                for (int i = 1; i < entry.Value.Count; i++)
-                {
-                    deferred.Add(entry.Value[i]);
-                }
-            }
-        }
-
-        return (filtered, deferred);
     }
 
     private void RenamedMixedCaseFiles(List<string> files)

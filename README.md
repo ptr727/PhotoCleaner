@@ -513,7 +513,8 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
 3. **Catalog** (with `--db` only): Reads every media file once, in parallel, and records its
    hashes, `ContentIdentifier` and image data hash in the database. The next step then reuses
    the cache, so a video is never judged before its still has been seen.
-4. **Per-file validation pipeline** (runs in parallel, stops on first action per file). The steps are:
+4. **Per-file validation pipeline** (stops on the first action per file). Files run in parallel, except
+   that files sharing a name run one after another, stills before `.mov` and `.mp4`. The steps are:
    0. Act on the exiftool `-validate` verdict, which rides along with the metadata read that
       `process` already performs and so costs nothing extra. A file exiftool reports **errors**
       on is marked invalid and no further step touches it. **Warnings are logged at debug level
@@ -535,12 +536,13 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
       - Still image: a GIF with one frame, no duration, or no longer than `--duration` takes its
         first frame to PNG. As an MP4 the short clip rule would delete it
       - Re-encode PCM audio: MOV, MP4 with PCM audio (AAC 128k, video stream copied)
-      - A short clip converted from M2T, MKV, WMV, ASF, AVI, or 3GP is deleted by the next
-        round. Under `--skipbackup` nothing of it is kept
+      - A short clip converted from M2T, MKV, WMV, ASF, AVI, or 3GP is deleted by its next
+        pass. Under `--skipbackup` nothing of it is kept
       - After every conversion: all source metadata copied to output via `exiftool -TagsFromFile`.
         With `--datepath`, a source with no date takes one from its name or folder
    5. Warn on DNG version > v1.4.
-5. **Reprocess loop**: Any file that was renamed or converted is re-queued until stable.
+5. **Reprocess loop**: Any file that was renamed or converted runs through the steps again until stable.
+   A file still changing after 10 passes is reported as failed.
 6. **Results summary**: Reports counts of failed, invalid, modified, and successfully processed
    files, and lists any unrecognized file extensions. Exits `2` if anything failed or was invalid.
 
