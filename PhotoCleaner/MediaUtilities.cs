@@ -50,6 +50,23 @@ internal static class MediaUtilities
         ".mp4",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
+    // A name without a group clears the tag in every group exiftool can write.
+    private static readonly string[] s_clearDateArguments =
+    [
+        "-DateTimeOriginal=",
+        "-OffsetTimeOriginal=",
+        "-SubSecTimeOriginal=",
+        "-CreateDate=",
+        "-OffsetTimeDigitized=",
+        "-SubSecTimeDigitized=",
+        "-CreationDate=",
+        "-ContentCreateDate=",
+        "-DateCreated=",
+        "-TimeCreated=",
+        "-DigitalCreationDate=",
+        "-DigitalCreationTime=",
+    ];
+
     // Follows each platform's default file system, where Windows and macOS ignore case.
     internal static StringComparer PathComparer { get; } =
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
@@ -263,7 +280,8 @@ internal static class MediaUtilities
         bool failUnchanged,
         CancellationToken killToken,
         CancellationToken cancellationToken,
-        string? extension = null
+        string? extension = null,
+        bool replace = false
     )
     {
         Log.Debug(
@@ -273,7 +291,7 @@ internal static class MediaUtilities
         );
         return WriteExifToolAsync(
             exifTool,
-            CreateDateArguments(createdDate, outputFile, extension),
+            CreateDateArguments(createdDate, outputFile, extension, replace),
             failUnchanged,
             killToken,
             cancellationToken
@@ -394,12 +412,15 @@ internal static class MediaUtilities
     // QuickTime dates are UTC with no offset, so a date that records an offset is converted.
     // EXIF keeps the offset in tags of its own.
     // A file under a temporary name passes the extension it will have.
+    // A replaced date can sit in tags the new one does not overwrite, and a reader may prefer those.
     internal static string[] CreateDateArguments(
         string createdDate,
         string outputFile,
-        string? extension = null
+        string? extension = null,
+        bool replace = false
     )
     {
+        string[] clearArguments = replace ? s_clearDateArguments : [];
         extension ??= Path.GetExtension(outputFile);
         DateTimeOffset? zoned = ExifToolJson.HasOffset(createdDate)
             ? ExifToolJson.ParseDate(createdDate)
@@ -413,6 +434,7 @@ internal static class MediaUtilities
             return
             [
                 "-overwrite_original",
+                .. clearArguments,
                 $"-QuickTime:CreateDate={createdDate}",
                 $"-QuickTime:ModifyDate={createdDate}",
                 outputFile,
@@ -428,6 +450,7 @@ internal static class MediaUtilities
         return
         [
             "-overwrite_original",
+            .. clearArguments,
             $"-{group}:CreateDate={createdDate}",
             $"-{group}:DateTimeOriginal={createdDate}",
             .. offsetArguments,

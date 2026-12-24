@@ -39,7 +39,8 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         int threads = 1,
         string? path = null,
         FileInfo? dbFile = null,
-        bool failUnwritable = false
+        bool failUnwritable = false,
+        DateTime? date = null
     ) =>
         new()
         {
@@ -65,6 +66,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             SkipDbFile = null,
             ImageHash = imageHash,
             FailUnwritable = failUnwritable,
+            Date = date,
             LogOptions = new LoggerFactory.Options
             {
                 Level = LogEventLevel.Information,
@@ -2356,6 +2358,192 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    // -- date: one creation date for every file -------------------------------
+
+    // Every tag a reader could take a creation date from, in each group that can hold it.
+    private static readonly string[] s_otherDates =
+    [
+        "-EXIF:DateTimeOriginal=2026:03:04 10:11:12",
+        "-EXIF:CreateDate=2026:03:04 10:11:12",
+        "-EXIF:OffsetTimeOriginal=+02:00",
+        "-EXIF:OffsetTimeDigitized=+02:00",
+        "-EXIF:SubSecTimeOriginal=55",
+        "-EXIF:SubSecTimeDigitized=55",
+        "-XMP:DateTimeOriginal=2026:03:04 10:11:12",
+        "-XMP:CreateDate=2026:03:04 10:11:12",
+        "-XMP:DateCreated=2026:03:04 10:11:12",
+    ];
+
+    private static readonly string[] s_otherIptcDates =
+    [
+        "-IPTC:DateCreated=2026:03:04",
+        "-IPTC:TimeCreated=10:11:12+02:00",
+        "-IPTC:DigitalCreationDate=2026:03:04",
+        "-IPTC:DigitalCreationTime=10:11:12+02:00",
+    ];
+
+    private static readonly string[] s_otherVideoDates =
+    [
+        "-QuickTime:CreateDate=2026:03:04 10:11:12",
+        "-Keys:CreationDate=2026:03:04 10:11:12+02:00",
+        "-ItemList:ContentCreateDate=2026:03:04 10:11:12+02:00",
+        "-UserData:DateTimeOriginal=2026:03:04 10:11:12+02:00",
+        "-XMP:DateTimeOriginal=2026:03:04 10:11:12",
+        "-XMP:CreateDate=2026:03:04 10:11:12",
+    ];
+
+    [Theory]
+    [InlineData(TempDirectoryFixture.SmallJpegFile, false, "EXIF")]
+    [InlineData(TempDirectoryFixture.SmallJpegFile, true, "EXIF")]
+    [InlineData(TempDirectoryFixture.SmallPngFile, false, "EXIF")]
+    [InlineData(TempDirectoryFixture.SmallPngFile, true, "EXIF")]
+    [InlineData(TempDirectoryFixture.DngV14File, true, "EXIF")]
+    [InlineData(TempDirectoryFixture.GifFile, false, "XMP")]
+    [InlineData(TempDirectoryFixture.GifFile, true, "XMP")]
+    [InlineData(TempDirectoryFixture.AacMovFile, false, "QuickTime")]
+    [InlineData(TempDirectoryFixture.AacMovFile, true, "QuickTime")]
+    [InlineData(TempDirectoryFixture.AacMp4File, true, "QuickTime")]
+    public async Task ExecuteAsync_Date_IsTheOnlyCreationDateLeft(
+        string sourceName,
+        bool dated,
+        string group
+    )
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            // The name and the folder hold other dates, and neither may be used.
+            string name = "WhatsApp Image 2026-03-04 at 10.11.12" + Path.GetExtension(sourceName);
+            string file = Path.Combine(
+                Directory.CreateDirectory(Path.Combine(srcDir, "2025-02-03")).FullName,
+                name
+            );
+            File.Copy(fixture.SourceFile(sourceName), file);
+            if (dated)
+            {
+                string[] dates =
+                    group == "QuickTime" ? s_otherVideoDates
+                    : sourceName == TempDirectoryFixture.SmallJpegFile
+                        ? [.. s_otherDates, .. s_otherIptcDates]
+                    : group == "XMP"
+                        ?
+                        [
+                            .. s_otherDates.Where(tag =>
+                                tag.StartsWith("-XMP", StringComparison.Ordinal)
+                            ),
+                        ]
+                    : s_otherDates;
+                BufferedCommandResult written = await Cli.Wrap("exiftool")
+                    .WithArguments(["-overwrite_original", .. dates, file])
+                    .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+                written.StandardError.Should().BeEmpty();
+            }
+
+            ImportTask task = new(
+                CreateOptions(outDir, date: new DateTime(1995, 7, 14), tags: "album"),
+                database: null,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            (int organized, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
+                [file],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            organized.Should().Be(1);
+            failed.Should().Be(0);
+            string dest = Path.Combine(outDir, "1995-07", name);
+            BufferedCommandResult read = await Cli.Wrap("exiftool")
+                .WithArguments([
+                    "-G0",
+                    "-a",
+                    "-s",
+                    "-e",
+                    "-DateTimeOriginal",
+                    "-CreateDate",
+                    "-CreationDate",
+                    "-ContentCreateDate",
+                    "-DateCreated",
+                    "-TimeCreated",
+                    "-DigitalCreationDate",
+                    "-DigitalCreationTime",
+                    "-OffsetTime*",
+                    "-SubSecTime*",
+                    dest,
+                ])
+                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+            string[] expected =
+                group == "QuickTime" ? ["CreateDate"] : ["DateTimeOriginal", "CreateDate"];
+            read.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(line =>
+                    string.Join(' ', line.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Trim()
+                )
+                .Should()
+                .BeEquivalentTo(expected.Select(tag => $"[{group}] {tag} : 1995:07:14 00:00:00"));
+
+            // The source keeps its own dates.
+            ExifToolJson? source = await MediaUtilities.GetExifToolJsonAsync(
+                file,
+                killToken: CancellationToken.None,
+                cancellationToken: TestContext.Current.CancellationToken
+            );
+            source!.GetDate().Should().NotBe(new DateTime(1995, 7, 14));
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    public async Task ExecuteAsync_DateForATypeExifToolCannotWrite_FollowsFailUnwritable(
+        bool failUnwritable,
+        int expectedImported
+    )
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            string avi = Path.Combine(srcDir, "clip.avi");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.AviFile), avi);
+
+            ImportTask task = new(
+                CreateOptions(
+                    outDir,
+                    date: new DateTime(1995, 7, 14),
+                    failUnwritable: failUnwritable
+                ),
+                database: null,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            (int organized, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
+                [avi],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            organized.Should().Be(expectedImported);
+            failed.Should().Be(1 - expectedImported);
+            File.Exists(Path.Combine(outDir, "1995-07", "clip.avi"))
+                .Should()
+                .Be(expectedImported == 1);
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
     // -- UnknownExtension: non-media extensions tracked in returned dictionary --
 
     [Fact]
@@ -4274,6 +4462,81 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
             Directory.Delete(srcDir, recursive: true);
             Directory.Delete(outDir, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_DateDryRun_LogsTheDatesAndTagsAndWritesNothing()
+    {
+        string srcDir = ImportTaskTests.TempDir();
+        string outDir = ImportTaskTests.TempDir();
+        CapturingSink sink = new();
+        ILogger savedLogger = Log.Logger;
+        try
+        {
+            Log.Logger = new LoggerConfiguration()
+                .MinimumLevel.Information()
+                .WriteTo.Sink(sink)
+                .CreateLogger();
+            string dated = Path.Combine(srcDir, "dated.jpg");
+            string undated = Path.Combine(srcDir, "undated.jpg");
+            File.Copy(media.SourceFile(TempDirectoryFixture.SmallJpegFile), dated);
+            File.Copy(media.SourceFile(TempDirectoryFixture.SmallJpegFile), undated);
+            _ = await Cli.Wrap("exiftool")
+                .WithArguments([
+                    "-overwrite_original",
+                    "-EXIF:DateTimeOriginal=2026:03:04 10:11:12",
+                    dated,
+                ])
+                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+
+            ImportTask task = new(
+                ImportTaskTests.CreateOptions(
+                    outDir,
+                    dryRun: true,
+                    tags: "album",
+                    date: new DateTime(1995, 1, 1)
+                ),
+                database: null,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            (int organized, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
+                [dated, undated],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            organized.Should().Be(2);
+            failed.Should().Be(0);
+            Directory.GetFiles(outDir, "*", SearchOption.AllDirectories).Should().BeEmpty();
+            sink.Events.Where(e => e.Properties.ContainsKey("CreatedDate"))
+                .Select(e =>
+                    (
+                        Text(e, "FilePath"),
+                        Text(e, "CreatedDate"),
+                        e.Properties.ContainsKey("ReplacedDate") ? Text(e, "ReplacedDate") : ""
+                    )
+                )
+                .Should()
+                .BeEquivalentTo([
+                    (dated, "1995:01:01 00:00:00", "2026:03:04 10:11:12"),
+                    (undated, "1995:01:01 00:00:00", ""),
+                ]);
+            sink.Events.Where(e => e.Properties.ContainsKey("Tags"))
+                .Select(e => Text(e, "Tags"))
+                .Should()
+                .Equal("album", "album");
+        }
+        finally
+        {
+            Log.Logger = savedLogger;
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+
+        static string Text(LogEvent logEvent, string property) =>
+            logEvent.Properties[property].ToString().Trim('"');
     }
 
     [Fact]

@@ -90,7 +90,8 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   EXIF (XMP for a GIF) or QuickTime creation dates from filenames or directory path
   structures when metadata is absent. It is opt-in, and it applies before the file is moved
   to a date-based directory so the source path is still available.
-  A failed `--tagpath`, `--tags`, or `--datepath` write, including one exiftool reports as
+  `--date` sets one creation date on every file instead, replacing any date a file has.
+  A failed `--tagpath`, `--tags`, `--datepath`, or `--date` write, including one exiftool reports as
   unchanged, counts the file as failed, so `import` exits non-zero. So does a failed mtime
   restore or database write. A copy is removed after any
   such failure, so the next run imports it again. A copy that cannot be removed stays with no
@@ -195,7 +196,8 @@ Options:
   --tagpath                      Apply path sub-directory components as XMP Subject tags to the organized file
   --tags <tags>                  Comma-separated XMP Subject tags to apply to every organized file (e.g. "vacation,family")
   --datepath                     Set missing creation date from file path
-  --failunwritable               Count a file as failed when its type cannot take a requested --tags, --tagpath or --datepath write (default: warn)
+  --date <date>                  Set this creation date on every file, replacing any date it has (yyyy, yyyy-MM or yyyy-MM-dd)
+  --failunwritable               Count a file as failed when its type cannot take a requested --tags, --tagpath, --datepath or --date write (default: warn)
   --db <db>                      SQLite database file for file state tracking
   --rehash                       Force rehashing of all files, ignoring size/mtime cache
   --trashdb <trashdb>            SQLite database with Immich trash hashes (read-only)
@@ -294,9 +296,21 @@ Options:
 
     So an `.avi` that `import --datepath` filed under its default folder format gets that day in
     the `.mp4`. A video date is read as UTC, so a time with no known zone is stored as it stands.
+- `--date <date>`: optional (`import` only). Sets one creation date on every file in the run. Use it
+  for photos of old prints, where the file holds the day it was photographed or sent.
+  - It takes `yyyy`, `yyyy-MM`, or `yyyy-MM-dd`. A missing month or day becomes 1, so `1995` is
+    1995-01-01. Any other value, or a date in the future, is refused before a file is touched.
+  - It wins over the date in the file name and over any date the file holds. The log names the date
+    it replaces. The other creation date tags are cleared, so no reader finds the old date.
+  - The output directory uses the given date.
+  - It cannot be combined with `--datepath`.
+  - A type outside that write list imports without the date, as with `--datepath`. Its output
+    directory still uses the given date.
+  - With `--db`, a file imported before is skipped, so its date does not change.
+  - An MP4, MOV, or 3GP file cannot hold 1904-01-01 or an earlier date, and is left undated by one.
 - `--failunwritable`: optional (`import` only). A type outside that write list counts as
-  failed when given a `--tagpath`, `--tags`, or `--datepath` write it cannot take. It is not
-  copied or moved, where by default it imports with a warning.
+  failed when given a `--tagpath`, `--tags`, `--datepath`, or `--date` write it cannot take. It is
+  not copied or moved, where by default it imports with a warning.
 - `--db <path>`: optional for `import` and `process`, **required** for `index`. Path to a
   SQLite database file. Uses a single `files` table (`path` PRIMARY KEY, `sha256`, `sha1`,
   `file_size`, `mtime_ticks`, `is_processed`, `content_identifier`, `image_hash`,
@@ -325,7 +339,7 @@ Options:
     the user trashed > 30 days ago can come back the next time the downloader re-fetches it, because
     Immich no longer has the hash to deduplicate against on re-upload.
     Limitation: `import` compares the **source-file** SHA-1 against the trash DB. When
-    `import` rewrites the destination via `--tags`, `--tagpath`, or `--datepath`, the dest file's
+    `import` rewrites the destination via `--tags`, `--tagpath`, `--datepath`, or `--date`, the dest file's
     SHA-1 differs from the source SHA-1. The hash Immich stored on a prior upload (and therefore
     the hash that ends up in the trash DB) is the rewritten dest SHA-1, so the source-side trash
     check will not match. Those files are caught by `process --trashdb` instead, which hashes the
@@ -478,6 +492,9 @@ PhotoCleaner import --path "${HOME}/Photos" --outpath "${HOME}/Organized" --tagp
 # Import inferring missing creation dates from the source path
 PhotoCleaner import --path "${HOME}/Photos" --outpath "${HOME}/Organized" --datepath
 
+# Import photos of old prints with one creation date for all of them
+PhotoCleaner import --path "${HOME}/Prints" --outpath "${HOME}/Organized" --date 1995
+
 # Import with explicit XMP:Subject tags applied to every file
 PhotoCleaner import --path "${HOME}/Photos" --outpath "${HOME}/Organized" --tags "vacation,family trip"
 
@@ -605,7 +622,8 @@ directories to `outpath/date/filename`:
    infers one from the source file path below `--path` using `DateFromPath`. It reads filename
    patterns like `20210502_200152.jpg` and directory structures like `2021/05/02/`. The inferred date is
    written to the destination file (for supported types) and used for subdirectory placement.
-   Applied before the file is moved so the original path is still available.
+   Applied before the file is moved so the original path is still available. `--date` skips the
+   inference and gives every file the same date, whether or not it holds one.
 2. **Skip checks** (opt-in): before any file operation, the source file is hashed (SHA-256;
    SHA-1 is also computed when `--trashdb` is provided) and checked against up to three
    databases in order:

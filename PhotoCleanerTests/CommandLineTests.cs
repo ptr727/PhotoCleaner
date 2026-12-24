@@ -805,6 +805,92 @@ public sealed class CommandLineTests
         options.DatePath.Should().Be(given);
     }
 
+    // -- --date ----------------------------------------------------------------
+
+    [Theory]
+    [InlineData("1995", "1995-01-01")]
+    [InlineData("1995-07", "1995-07-01")]
+    [InlineData("1995-07-14", "1995-07-14")]
+    [InlineData("1890", "1890-01-01")]
+    public void DateOption_AcceptedForm_FillsAMissingMonthAndDay(string value, string expected)
+    {
+        CommandLine cli = new([
+            "import",
+            "--path",
+            ExistingDir,
+            "--outpath",
+            ExistingDir,
+            "--date",
+            value,
+        ]);
+
+        CommandLine.Options options = cli.CreateOptions(cli.Result);
+
+        cli.Result.Errors.Should().BeEmpty();
+        options.Date.Should().Be(DateTime.Parse(expected, CultureInfo.InvariantCulture));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("95")]
+    [InlineData("1995-7")]
+    [InlineData("1995-13")]
+    [InlineData("1995-02-30")]
+    [InlineData("1995/07/14")]
+    [InlineData("14-07-1995")]
+    [InlineData("1995-07-14 10:00")]
+    [InlineData("9995")]
+    public void DateOption_AnyOtherValue_ParseError(string value)
+    {
+        CommandLine cli = new([
+            "import",
+            "--path",
+            ExistingDir,
+            "--outpath",
+            ExistingDir,
+            "--date",
+            value,
+        ]);
+
+        cli.Result.Errors.Should().ContainSingle().Which.Message.Should().Contain($"'{value}'");
+    }
+
+    [Fact]
+    public void DateOption_NotGiven_IsNull()
+    {
+        CommandLine cli = new(["import", "--path", ExistingDir, "--outpath", ExistingDir]);
+
+        cli.CreateOptions(cli.Result).Date.Should().BeNull();
+    }
+
+    [Fact]
+    public void DateOption_WithDatePath_ParseError()
+    {
+        CommandLine cli = new([
+            "import",
+            "--path",
+            ExistingDir,
+            "--outpath",
+            ExistingDir,
+            "--date",
+            "1995",
+            "--datepath",
+        ]);
+
+        cli.Result.Errors.Should()
+            .ContainSingle()
+            .Which.Message.Should()
+            .Contain("--date or --datepath");
+    }
+
+    [Fact]
+    public void DateOption_Process_ParseError()
+    {
+        CommandLine cli = new(["process", "--path", ExistingDir, "--date", "1995"]);
+
+        cli.Result.Errors.Should().NotBeEmpty();
+    }
+
     // -- --imagehash and trash --processdb -------------------------------------
 
     [Fact]

@@ -17,6 +17,7 @@ internal sealed class CommandLine
     private readonly Option<bool> _processDatePathOption = CreateDatePathOption(
         "Set missing creation date of a converted file from its file path"
     );
+    private readonly Option<DateTime?> _dateOption = CreateDateOption();
     private readonly Option<bool> _skipBackupOption = CreateSkipBackupOption();
     private readonly Option<DirectoryInfo> _outPathOption = CreateOutPathOption();
     private readonly Option<string> _formatOption = CreateFormatOption();
@@ -158,6 +159,7 @@ internal sealed class CommandLine
             _tagPathOption,
             _tagsOption,
             _datePathOption,
+            _dateOption,
             _failUnwritableOption,
             _dbFileOption,
             _rehashOption,
@@ -174,6 +176,11 @@ internal sealed class CommandLine
             )
             {
                 result.AddError("--imagehash requires --db or --trashdb.");
+            }
+
+            if (result.GetResult(_dateOption) is not null && result.GetValue(_datePathOption))
+            {
+                result.AddError("Specify only one of --date or --datepath, not both.");
             }
         });
         command.SetAction(
@@ -341,6 +348,7 @@ internal sealed class CommandLine
             DatePath =
                 parseResult.GetValue(_datePathOption)
                 || parseResult.GetValue(_processDatePathOption),
+            Date = parseResult.GetValue(_dateOption),
             SkipBackup = parseResult.GetValue(_skipBackupOption),
             OutPath = outPathOverride ?? parseResult.GetValue(_outPathOption),
             Format = parseResult.GetValue(_formatOption) ?? "yyyy/MM/dd",
@@ -382,6 +390,39 @@ internal sealed class CommandLine
 
     private static Option<bool> CreateDatePathOption(string description) =>
         new("--datepath") { Description = description };
+
+    private static Option<DateTime?> CreateDateOption() =>
+        new("--date")
+        {
+            Description =
+                "Set this creation date on every file, replacing any date it has (yyyy, yyyy-MM or yyyy-MM-dd)",
+            CustomParser = result =>
+            {
+                string value = result.Tokens[0].Value;
+                if (
+                    !DateTime.TryParseExact(
+                        value,
+                        ["yyyy", "yyyy-MM", "yyyy-MM-dd"],
+                        CultureInfo.InvariantCulture,
+                        DateTimeStyles.None,
+                        out DateTime date
+                    )
+                )
+                {
+                    result.AddError($"'{value}' is not a date as yyyy, yyyy-MM or yyyy-MM-dd");
+                    return null;
+                }
+
+                // The extra day allows for a zone ahead of UTC.
+                if (date > DateTime.UtcNow.AddDays(1))
+                {
+                    result.AddError($"Date '{value}' is in the future");
+                    return null;
+                }
+
+                return date;
+            },
+        };
 
     private static Option<bool> CreateSkipBackupOption() =>
         new("--skipbackup") { Description = "Skip creating backup files (disables undo)" };
@@ -433,7 +474,7 @@ internal sealed class CommandLine
         new("--failunwritable")
         {
             Description =
-                "Count a file as failed when its type cannot take a requested --tags, --tagpath or --datepath write (default: warn)",
+                "Count a file as failed when its type cannot take a requested --tags, --tagpath, --datepath or --date write (default: warn)",
         };
 
     private static Option<string?> CreateTagsOption() =>
@@ -608,6 +649,9 @@ internal sealed class CommandLine
         public required string? ImmichApiKey { get; init; }
         public required FileInfo? TrashDbFile { get; init; }
         public required FileInfo? SkipDbFile { get; init; }
+
+        // Not required, so an Options built without it keeps each file's own date.
+        public DateTime? Date { get; init; }
 
         // Not required, so an Options built without it keeps whole-file matching only.
         public bool ImageHash { get; init; }
