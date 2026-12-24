@@ -6,6 +6,18 @@ internal static partial class DateFromPath
 {
     private const string DateFormat = "yyyy:MM:dd HH:mm:ss";
 
+    // Reads the path below rootPath alone, since a date in a folder above it says nothing about the file.
+    internal static bool InferCreatedDateBelow(
+        string rootPath,
+        string filePath,
+        ref string createdDate
+    ) =>
+        // A folder name counts only between separators, so the first one needs its own.
+        InferCreatedDate(
+            Path.DirectorySeparatorChar + Path.GetRelativePath(rootPath, filePath),
+            ref createdDate
+        );
+
     // A date known to be UTC carries a +00:00 offset.
     // Any other date carries none, since its zone is unknown.
     internal static bool InferCreatedDate(string fullPath, ref string createdDate)
