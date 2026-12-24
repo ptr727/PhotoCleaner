@@ -3094,6 +3094,40 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    [Fact]
+    public async Task ExecuteAsync_PcmBesideACodecMp4CannotHold_EncodesBoth()
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string source = Path.Combine(workDir, "clip.mov");
+            await MakeClipAsync(
+                source,
+                "-map",
+                "0:v",
+                "-map",
+                "1:a",
+                "-map",
+                "1:a",
+                "-c:a:0",
+                "pcm_s16le",
+                "-c:a:1",
+                "adpcm_ima_qt"
+            );
+
+            (ProcessTask.ProcessResult result, _) = await CreateContext(source);
+
+            result.Should().Be(ProcessTask.ProcessResult.Reprocess);
+            (await ReadStreamsAsync(Path.Combine(workDir, "clip.mp4")))
+                .Should()
+                .Equal("h264,video", "aac,audio", "aac,audio");
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
     [Theory]
     [InlineData("clip.mov")]
     [InlineData("clip.mp4")]

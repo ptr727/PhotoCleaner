@@ -585,12 +585,13 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
       - Re-encode: WMV, ASF, AVI, 3GP, GIF (H.264 CRF 21 / AAC 128k, padded to even dimensions)
       - Still image: a GIF with one frame, no duration, or no longer than `--duration` takes its
         first frame to PNG. As an MP4 the short clip rule would delete it
-      - Re-encode PCM audio: MOV, MP4 with any PCM audio stream (each to AAC 128k, video and other audio copied)
+      - Re-encode PCM audio: MOV, MP4 with any PCM audio stream (PCM and audio that MP4 cannot hold to AAC 128k, the rest copied)
       - A short clip converted from MTS, M2TS, M2T, WMV, ASF, AVI, or 3GP is deleted by its next
         pass. Under `--skipbackup` nothing of it is kept
       - After a conversion to MP4 or PNG, source metadata is copied to the output via
         `exiftool -TagsFromFile`. An MKV output gets only the creation date and the camera make
-        and model. An MP4 from a transport stream gets the make and model too. The keywords of an MKV become `XMP:Subject` tags in an MP4.
+        and model. An MP4 from a transport stream gets the make and model too. The keywords of an
+        MKV become `XMP:Subject` tags in an MP4.
         With `--datepath`, a source with no date takes one from its name or folder
    5. Warn on DNG version > v1.4.
 5. **Reprocess loop**: Any file that was renamed or converted runs through the steps again until stable.
@@ -614,7 +615,7 @@ Any other codec, such as PCM, Vorbis, or SRT subtitles, keeps a file out of MP4,
 A re-encode keeps every video, audio, and subtitle stream too:
 
 - WMV, ASF, AVI, 3GP, and a GIF that becomes an MP4 get H.264 video and AAC audio. A cover picture is left out, and the log names it.
-- A MOV or MP4 with PCM audio gets AAC for each PCM stream. The video and the other audio streams are copied.
+- A MOV or MP4 with PCM audio gets AAC for each PCM stream, and for audio in a codec outside the list above. The video and the other audio streams are copied.
 - Subtitles become `mov_text`. A bitmap subtitle cannot become text, so that file fails.
 
 A conversion to MP4 or MKV takes no data stream from its source, and the log names each one. An MP4 can still hold the chapters or timecode of the source, which `ffprobe` lists as data streams. A conversion whose output lost a video, audio, or subtitle stream fails, apart from the cover picture above. A failed conversion leaves the source in place.

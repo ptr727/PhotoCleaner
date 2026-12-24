@@ -746,7 +746,8 @@ internal sealed class ProcessTask(
                     .CodecSubtitle("mov_text");
                 for (int index = 0; index < audio.Length; index++)
                 {
-                    if (MediaStreams.IsPcm(audio[index]))
+                    // MP4 takes no PCM here, and a copy of another codec it cannot hold would fail.
+                    if (!MediaStreams.FitsMp4(audio[index]))
                     {
                         _ = output.CodecAudio(index, "aac").BitrateAudio(index, "128k");
                     }

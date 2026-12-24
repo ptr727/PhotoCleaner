@@ -39,15 +39,15 @@ Utility to prepare photos and videos for import into photo managers.
   - MP4 is used when it can hold every stream. Otherwise a transport stream becomes MKV, and an MKV stays as it is.
   - The MP4 remux keeps every video, audio, and subtitle stream. Before, it kept one of each type, so an MKV lost its other audio tracks and its SRT subtitles.
   - A remux whose output has fewer streams fails, and the source stays.
-- A conversion that re-encodes keeps every video, audio, and subtitle stream. Before, it kept one of each type:
-  - PCM audio in any stream of a MOV or MP4 starts its conversion, and only the PCM streams become AAC.
-  - Subtitles become `mov_text`. A file with a bitmap subtitle fails, and the source stays.
-  - A cover picture is left out of a re-encode from WMV, ASF, AVI, 3GP, or GIF.
-  - An output with fewer streams fails the file.
   - A converted MKV gets the creation date and the camera make and model, and no other tag.
   - A converted MP4 from a transport stream now gets the camera make and model too.
   - The keywords of an MKV become `XMP:Subject` tags in its MP4.
   - An MTS or M2TS clip at or under `--duration` is now deleted too, once it is converted. A `.bak` file keeps it unless `--skipbackup` is set.
+- A conversion that re-encodes keeps every video, audio, and subtitle stream. Before, it kept one of each type:
+  - PCM audio in any stream of a MOV or MP4 starts its conversion. The PCM streams become AAC, and so does audio that MP4 cannot hold.
+  - Subtitles become `mov_text`. A file with a bitmap subtitle fails, and the source stays.
+  - A cover picture is left out of a re-encode from WMV, ASF, AVI, 3GP, or GIF.
+  - An output with fewer streams fails the file.
 - A camera date with a daylight saving flag is now read.
 - `process --datepath` gives a converted video the date in its name or folder when the source holds none, where the output was left undated before.
 - A date held only in `XMP:DateTimeOriginal`, `XMP:DateCreated`, or the IPTC date counts as an embedded date. A day with no time counts too, and reads as midnight.

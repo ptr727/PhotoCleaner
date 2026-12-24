@@ -561,7 +561,7 @@ The temporary output is the source path with its extension changed to .temp. A f
 
 A .mts, .m2ts, .m2t, or .mkv source is remuxed, and its codecs choose the container. MP4 is used when the table in MediaStreams takes every stream. Otherwise mkvmerge writes MKV, and a source that is already MKV stays. A data stream fits neither container, so it takes no part in the choice. Both remux tools can leave a stream out and still report success, so the output is probed again.
 
-A re-encode maps every video, audio, and subtitle stream, since ffmpeg otherwise keeps one of each type. It maps `0:V`, which leaves out cover pictures that libx264 would encode as a second video. A .mov or .mp4 is converted when any audio stream is PCM, and only the PCM streams are encoded. Subtitles become `mov_text`, so a bitmap subtitle makes ffmpeg fail instead of being dropped. The output is probed again here too.
+A re-encode maps every video, audio, and subtitle stream, since ffmpeg otherwise keeps one of each type. It maps `0:V`, which leaves out cover pictures that libx264 would encode as a second video. A .mov or .mp4 is converted when any audio stream is PCM, and the PCM streams are encoded. So is audio in a codec that `MediaStreams.FitsMp4()` rejects, and the other audio is copied. Subtitles become `mov_text`, so a bitmap subtitle makes ffmpeg fail instead of being dropped. The output is probed again here too.
 
 ```mermaid
 flowchart TD
@@ -581,7 +581,7 @@ flowchart TD
   pass(["Step passes, next step runs"])
   remux["Remux every video, audio and subtitle stream into MP4"]
   reenc["Re-encode every stream to H.264, AAC and mov_text in MP4"]
-  aac["Re-encode each PCM audio stream to AAC, copy video and other audio"]
+  aac["Re-encode PCM audio and audio MP4 cannot hold to AAC, copy the rest"]
   dry{"--dryrun?"}
   dryEnd(["Return Modified, counted Modified, nothing converted"])
   src["ProcessTask.ProbeStreamsAsync(): list the streams of a re-encode source, none for a still"]

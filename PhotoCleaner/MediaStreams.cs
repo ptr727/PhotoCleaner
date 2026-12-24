@@ -94,7 +94,7 @@ internal static class MediaStreams
     internal static bool IsPcm(MediaStream stream) =>
         stream.CodecName?.StartsWith("pcm", StringComparison.Ordinal) == true;
 
-    private static bool FitsMp4(MediaStream stream) =>
+    internal static bool FitsMp4(MediaStream stream) =>
         stream.CodecType switch
         {
             Video => s_mp4VideoCodecs.Contains(stream.CodecName ?? string.Empty),
