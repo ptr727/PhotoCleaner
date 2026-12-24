@@ -1019,16 +1019,6 @@ internal sealed class ImportTask(
         CancellationToken cancellationToken
     )
     {
-        List<string> args = [with((tags.Length * 2) + 2)];
-        foreach (string tag in tags)
-        {
-            args.Add($"-XMP:Subject-={tag}");
-            args.Add($"-XMP:Subject+={tag}");
-        }
-
-        args.Add("-overwrite_original");
-        args.Add(destFile);
-
         Log.Information(
             "Applying path tags [{Tags}] to '{FilePath}'",
             string.Join(", ", tags),
@@ -1037,7 +1027,15 @@ internal sealed class ImportTask(
         Log.Debug("exiftool: Setting XMP:Subject on '{FilePath}'", destFile);
         return MediaUtilities.WriteExifToolAsync(
             ExifToolCommand,
-            [.. args],
+            destFile,
+            options =>
+            {
+                foreach (string tag in tags)
+                {
+                    _ = options.RemoveTagValue("XMP:Subject", tag).AddTagValue("XMP:Subject", tag);
+                }
+                _ = options.OverwriteOriginal();
+            },
             true,
             killToken,
             cancellationToken

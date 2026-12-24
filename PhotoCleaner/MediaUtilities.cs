@@ -1,5 +1,4 @@
 using System.Text.Json;
-using CliWrap;
 using CliWrap.Buffered;
 
 namespace PhotoCleaner;
@@ -51,22 +50,22 @@ internal static class MediaUtilities
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     // A name without a group clears the tag in every group exiftool can write.
-    private static readonly string[] s_clearDateArguments =
+    private static readonly string[] s_clearDateTags =
     [
-        "-DateTimeOriginal=",
-        "-OffsetTimeOriginal=",
-        "-SubSecTimeOriginal=",
-        "-CreateDate=",
-        "-OffsetTimeDigitized=",
-        "-SubSecTimeDigitized=",
-        "-DateTimeDigitized=",
-        "-CreationDate=",
-        "-CreationTime=",
-        "-ContentCreateDate=",
-        "-DateCreated=",
-        "-TimeCreated=",
-        "-DigitalCreationDate=",
-        "-DigitalCreationTime=",
+        "DateTimeOriginal",
+        "OffsetTimeOriginal",
+        "SubSecTimeOriginal",
+        "CreateDate",
+        "OffsetTimeDigitized",
+        "SubSecTimeDigitized",
+        "DateTimeDigitized",
+        "CreationDate",
+        "CreationTime",
+        "ContentCreateDate",
+        "DateCreated",
+        "TimeCreated",
+        "DigitalCreationDate",
+        "DigitalCreationTime",
     ];
 
     // Follows each platform's default file system, where Windows and macOS ignore case.
@@ -175,7 +174,7 @@ internal static class MediaUtilities
     )
     {
         BufferedCommandResult result = await ToolRunner
-            .RunAsync(Cli.Wrap("exiftool").WithArguments(["-ver"]), killToken, cancellationToken)
+            .RunAsync(ExifTool.Builder.Version("exiftool"), killToken, cancellationToken)
             .ConfigureAwait(false);
         string minimum = MinimumImageHashExifToolVersion.ToString(CultureInfo.InvariantCulture);
         return !double.TryParse(
@@ -229,22 +228,18 @@ internal static class MediaUtilities
         // The parsed output decides, not the exit code.
         BufferedCommandResult result = await ToolRunner
             .RunAsync(
-                Cli.Wrap("exiftool")
-                    .WithArguments(
-                        imageHash
-                            ?
-                            [
-                                "-groupNames",
-                                "-json",
-                                "-validate",
-                                "-all",
-                                "-ImageDataHash",
-                                "-api",
-                                "ImageHashType=SHA256",
-                                filePath,
-                            ]
-                            : ["-groupNames", "-json", "-validate", "-all", filePath]
-                    ),
+                ExifTool
+                    .Builder.Create("exiftool")
+                    .Options(options =>
+                    {
+                        _ = options.GroupNames().Json().Validate().All();
+                        if (imageHash)
+                        {
+                            _ = options.ImageDataHash().Api("ImageHashType=SHA256");
+                        }
+                    })
+                    .TargetFile(filePath)
+                    .Build(),
                 killToken,
                 cancellationToken
             )
@@ -293,7 +288,8 @@ internal static class MediaUtilities
         );
         return WriteExifToolAsync(
             exifTool,
-            CreateDateArguments(createdDate, outputFile, extension, replace),
+            outputFile,
+            CreateDateOptions(createdDate, outputFile, extension, replace),
             failUnchanged,
             killToken,
             cancellationToken
@@ -302,10 +298,10 @@ internal static class MediaUtilities
 
     // Returns exiftool's exit code and output for a failed write, or null for a successful one.
     // Only import passes failUnchanged, so process keeps an unchanged write as a success.
-    // The last argument is the file exiftool writes.
     internal static async Task<string?> WriteExifToolAsync(
         string exifTool,
-        string[] arguments,
+        string filePath,
+        Action<ExifTool.Options> options,
         bool failUnchanged,
         CancellationToken killToken,
         CancellationToken cancellationToken
@@ -314,7 +310,11 @@ internal static class MediaUtilities
         try
         {
             BufferedCommandResult result = await ToolRunner
-                .RunAsync(Cli.Wrap(exifTool).WithArguments(arguments), killToken, cancellationToken)
+                .RunAsync(
+                    ExifTool.Builder.Create(exifTool).Options(options).TargetFile(filePath).Build(),
+                    killToken,
+                    cancellationToken
+                )
                 .ConfigureAwait(false);
             return
                 IsWriteFailure(result.ExitCode, result.StandardOutput, result.StandardError)
@@ -324,7 +324,7 @@ internal static class MediaUtilities
         }
         finally
         {
-            WarnExifToolLeftover(arguments[^1]);
+            WarnExifToolLeftover(filePath);
         }
     }
 
@@ -415,56 +415,61 @@ internal static class MediaUtilities
     // EXIF keeps the offset in tags of its own.
     // A file under a temporary name passes the extension it will have.
     // A replaced date can sit in tags the new one does not overwrite, and a reader may prefer those.
-    internal static string[] CreateDateArguments(
+    internal static Action<ExifTool.Options> CreateDateOptions(
         string createdDate,
         string outputFile,
         string? extension = null,
         bool replace = false
     )
     {
-        string[] clearArguments = replace ? s_clearDateArguments : [];
+        string[] clearTags = replace ? s_clearDateTags : [];
         extension ??= Path.GetExtension(outputFile);
         DateTimeOffset? zoned = ExifToolJson.HasOffset(createdDate)
             ? ExifToolJson.ParseDate(createdDate)
             : null;
-        if (s_quicktimeExtensions.Contains(extension))
+        bool isQuickTime = s_quicktimeExtensions.Contains(extension);
+        if (isQuickTime)
         {
             createdDate = zoned?.UtcDateTime.ToString(
                 DateFromPath.DateFormat,
                 CultureInfo.InvariantCulture
             ) ?? createdDate;
-            string[] trackArguments = replace
-                ?
-                [
-                    $"-QuickTime:TrackCreateDate={createdDate}",
-                    $"-QuickTime:MediaCreateDate={createdDate}",
-                ]
-                : [];
-            return
-            [
-                "-overwrite_original",
-                .. clearArguments,
-                $"-QuickTime:CreateDate={createdDate}",
-                $"-QuickTime:ModifyDate={createdDate}",
-                .. trackArguments,
-                outputFile,
-            ];
         }
-
         bool isGif = string.Equals(extension, ".gif", StringComparison.OrdinalIgnoreCase);
         string group = isGif ? "XMP" : "EXIF";
         string? offset = isGif ? null : zoned?.ToString("zzz", CultureInfo.InvariantCulture);
-        string[] offsetArguments = offset is null
-            ? []
-            : [$"-EXIF:OffsetTimeDigitized={offset}", $"-EXIF:OffsetTimeOriginal={offset}"];
-        return
-        [
-            "-overwrite_original",
-            .. clearArguments,
-            $"-{group}:CreateDate={createdDate}",
-            $"-{group}:DateTimeOriginal={createdDate}",
-            .. offsetArguments,
-            outputFile,
-        ];
+
+        return options =>
+        {
+            _ = options.OverwriteOriginal();
+            foreach (string tag in clearTags)
+            {
+                _ = options.SetTag(tag, string.Empty);
+            }
+
+            if (isQuickTime)
+            {
+                _ = options
+                    .SetTag("QuickTime:CreateDate", createdDate)
+                    .SetTag("QuickTime:ModifyDate", createdDate);
+                if (replace)
+                {
+                    _ = options
+                        .SetTag("QuickTime:TrackCreateDate", createdDate)
+                        .SetTag("QuickTime:MediaCreateDate", createdDate);
+                }
+                return;
+            }
+
+            _ = options
+                .SetTag($"{group}:CreateDate", createdDate)
+                .SetTag($"{group}:DateTimeOriginal", createdDate);
+            if (offset is not null)
+            {
+                _ = options
+                    .SetTag("EXIF:OffsetTimeDigitized", offset)
+                    .SetTag("EXIF:OffsetTimeOriginal", offset);
+            }
+        };
     }
 }

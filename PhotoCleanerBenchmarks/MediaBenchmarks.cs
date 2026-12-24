@@ -19,30 +19,26 @@ public class MediaBenchmarks : IAsyncDisposable
         _ = Directory.CreateDirectory(_tempDir);
 
         _jpegPath = Path.Combine(_tempDir, "sample.jpg");
-        _ = await Cli.Wrap("ffmpeg")
-            .WithArguments([
-                "-f",
-                "lavfi",
-                "-i",
-                "color=red:size=100x100:duration=1",
-                "-frames:v",
-                "1",
-                _jpegPath,
-            ])
+        _ = await FfMpeg
+            .Builder.Create("ffmpeg")
+            .GlobalOptions(_ => { })
+            .InputOptions(input =>
+                input.Format("lavfi").InputFile("color=red:size=100x100:duration=1")
+            )
+            .OutputOptions(output => output.VideoFrames("1").OutputFile(_jpegPath))
+            .Build()
             .WithStandardErrorPipe(PipeTarget.Null)
             .ExecuteAsync();
 
         _movPath = Path.Combine(_tempDir, "sample.mov");
-        _ = await Cli.Wrap("ffmpeg")
-            .WithArguments([
-                "-f",
-                "lavfi",
-                "-i",
-                "color=blue:size=100x100:duration=3",
-                "-c:v",
-                "libx264",
-                _movPath,
-            ])
+        _ = await FfMpeg
+            .Builder.Create("ffmpeg")
+            .GlobalOptions(_ => { })
+            .InputOptions(input =>
+                input.Format("lavfi").InputFile("color=blue:size=100x100:duration=3")
+            )
+            .OutputOptions(output => output.CodecVideo("libx264").OutputFile(_movPath))
+            .Build()
             .WithStandardErrorPipe(PipeTarget.Null)
             .ExecuteAsync();
 
@@ -102,18 +98,17 @@ public class MediaBenchmarks : IAsyncDisposable
     [Benchmark]
     public async Task<double> FfprobeGetDuration()
     {
-        BufferedCommandResult result = await Cli.Wrap("ffprobe")
-            .WithArguments([
-                "-loglevel",
-                "error",
-                "-select_streams",
-                "v:0",
-                "-show_entries",
-                "format=duration",
-                "-of",
-                "default=nw=1:nk=1",
-                _movPath,
-            ])
+        BufferedCommandResult result = await FfProbe
+            .Builder.Create("ffprobe")
+            .GlobalOptions(options => options.LogLevelError())
+            .InputOptions(options =>
+                options
+                    .SelectStreams("v:0")
+                    .ShowEntries("format=duration")
+                    .OutputFormat("default=nw=1:nk=1")
+                    .InputFile(_movPath)
+            )
+            .Build()
             .ExecuteBufferedAsync();
         return double.Parse(result.StandardOutput.Trim(), CultureInfo.InvariantCulture);
     }

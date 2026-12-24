@@ -10,6 +10,7 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `Program.cs`: Entry point with logger setup and the one catch for a failure outside a command
   - `Lifetime.cs`: Owner of every stop, holding the signal handlers, the stop and kill tokens, the unhandled exception handler, and the exit by signal
   - `ToolRunner.cs`: The one place that starts a child tool, being exiftool, ffprobe, ffmpeg, and docker
+  - `FfMpegBuilder.cs`, `FfProbeBuilder.cs`, `ExifToolBuilder.cs`: Fluent builders for the media tool command lines, escaping every argument
   - `CommandLine.cs`: System.CommandLine implementation for CLI parsing (`process`, `undo`, `import`, `index`, `trash`, and `verify` subcommands)
   - `MediaUtilities.cs`: Shared static utilities, `SupportedExtensions` (FrozenSet), `GetUniqueFileName`, `GetExifToolJsonAsync`, `TrySetCreateDateAsync`, `WriteExifToolAsync`, video/duration constants
   - `CommandRunner.cs`: Thin wrapper for command start/complete/error logging, taking `Func<Task<int>>` and returning the command's exit code
@@ -59,6 +60,7 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `CatalogSchemaTests.cs`: In-place schema upgrade and metadata mapping tests, need no external tools
   - `LifetimeTests.cs`: Signals the built app while a stub tool runs, and as PID 1 in the locally built image
   - `ToolRunnerTests.cs`: How a child tool's exit reads with and without a stop
+  - `ToolBuilderTests.cs`: The exact argument string each tool builder yields
   - `ArchitectureDiagramTests.cs`: Checks that each `Type.Method()` a Command Logic diagram names exists, and that the suspect marks match the Suspect Branches list
 
 ## Core Processing Pipeline
@@ -796,7 +798,7 @@ The destination name is one of the file's claims, so a parallel file with the sa
 
 #### Import Copy and Writes
 
-A `--date` write replaces the date the file holds. `MediaUtilities.CreateDateArguments()` first clears the tags in `s_clearDateArguments`, with their offsets and sub-seconds, in every group exiftool can write. Otherwise an XMP, IPTC, or Apple `CreationDate` tag could keep the old date, and a reader may prefer that tag. In a video, `ModifyDate`, `TrackCreateDate`, and `MediaCreateDate` are set to the new date. The modified dates of an image, the `TrackModifyDate` and `MediaModifyDate` of a video, and the GPS times stay. Import picks the tags by the detected type, since exiftool writes image tags to a video named `.heic` without an error. A `--datepath` write clears nothing, since it runs only where no date parses.
+A `--date` write replaces the date the file holds. `MediaUtilities.CreateDateOptions()` first clears the tags in `s_clearDateTags`, with their offsets and sub-seconds, in every group exiftool can write. Otherwise an XMP, IPTC, or Apple `CreationDate` tag could keep the old date, and a reader may prefer that tag. In a video, `ModifyDate`, `TrackCreateDate`, and `MediaCreateDate` are set to the new date. The modified dates of an image, the `TrackModifyDate` and `MediaModifyDate` of a video, and the GPS times stay. Import picks the tags by the detected type, since exiftool writes image tags to a video named `.heic` without an error. A `--datepath` write clears nothing, since it runs only where no date parses.
 
 The created-date write runs before the tag write, and the mtime restore runs after both. The database row describes the source path and its hashes, not the destination.
 
@@ -1235,8 +1237,11 @@ Each entry describes a branch the diagrams mark, as the code behaves today, and 
 ```csharp
 BufferedCommandResult result = await ToolRunner
     .RunAsync(
-        Cli.Wrap("exiftool")
-            .WithArguments(["-groupNames", "-json", "-validate", "-all", filePath]),
+        ExifTool
+            .Builder.Create("exiftool")
+            .Options(options => options.GroupNames().Json().Validate().All())
+            .TargetFile(filePath)
+            .Build(),
         killToken,
         cancellationToken
     )
@@ -1245,7 +1250,8 @@ BufferedCommandResult result = await ToolRunner
 
 - Always start a tool through `ToolRunner`, which passes a stop on to it. `RunAsync` returns any exit code, and `RunCheckedAsync` throws on a failure.
 - Always write metadata through `MediaUtilities.WriteExifToolAsync()`. After each write, a killed one included, it warns about an `_exiftool_tmp` file beside the output. It never deletes that file, which can be the only copy of a moved photo.
-- Always use array syntax for arguments: `["-arg1", "value"]`
+- Always build an exiftool, ffmpeg, or ffprobe command line with its fluent builder. The builder escapes each argument once, so never put quotes around a value or pass a built string back through it
+- Always use array syntax for the arguments of docker: `["-arg1", "value"]`
 - JSON trimming pattern: `result.StandardOutput.AsSpan().Trim([' ', '\n', '\r', '[', ']'])`
 
 ### Media File Processing Conventions
@@ -1279,7 +1285,7 @@ BufferedCommandResult result = await ToolRunner
 - **UTC times**: The time in an `_iOS` name is UTC, so `InferCreatedDate()` returns it with a `+00:00` offset. No other name says which zone its time is in, so those dates carry no offset. No zone is ever assumed
 - **DateFromPath.ExtractDateFromPath()**: Extracts from directory structures. The nearest directory that holds a full date wins. A year directory gives January 1 of that year, and only when no directory holds a full date
 - **DateFromPath.IsDateValid()**: Accepts dates from 1900 to one day ahead of now
-- **Offsets on write**: `MediaUtilities.CreateDateArguments()` writes a date's offset to `EXIF:OffsetTimeOriginal` and `EXIF:OffsetTimeDigitized`. QuickTime dates are UTC with no offset, so a date with an offset is converted to UTC for a video
+- **Offsets on write**: `MediaUtilities.CreateDateOptions()` writes a date's offset to `EXIF:OffsetTimeOriginal` and `EXIF:OffsetTimeDigitized`. QuickTime dates are UTC with no offset, so a date with an offset is converted to UTC for a video
 
 ### Command Line Interface (CommandLine.cs)
 
