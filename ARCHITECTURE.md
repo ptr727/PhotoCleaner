@@ -1,17 +1,19 @@
 # Architecture
 
-PhotoCleaner is a .NET 10 console application that processes media files in preparation for import into photo management systems (Lightroom, Immich, PhotoPrism). It analyzes and transforms media files through validation, modification, and verification phases.
+PhotoCleaner is a .NET 11 console application that processes media files in preparation for import into photo management systems (Lightroom, Immich, PhotoPrism). It analyzes and transforms media files through validation, modification, and verification phases.
 
 ## Project Structure
 
 - **Docker/**: Docker configuration
   - `Dockerfile`: Two-stage build (SDK Alpine build -> runtime Alpine final) that installs `exiftool` and `ffmpeg` in the final stage
 - **PhotoCleaner/**: Main console application
-  - `Program.cs`: Entry point with logger setup, signal handling, and the exit by signal
+  - `Program.cs`: Entry point with logger setup and the one catch for a failure outside a command
+  - `Lifetime.cs`: Owner of every stop, holding the signal handlers, the stop and kill tokens, the unhandled exception handler, and the exit by signal
+  - `ToolRunner.cs`: The one place that starts a child tool, being exiftool, ffprobe, ffmpeg, and docker
   - `CommandLine.cs`: System.CommandLine implementation for CLI parsing (`process`, `undo`, `import`, `index`, `trash`, and `verify` subcommands)
   - `MediaUtilities.cs`: Shared static utilities, `SupportedExtensions` (FrozenSet), `GetUniqueFileName`, `GetExifToolJsonAsync`, `TrySetCreateDateAsync`, `WriteExifToolAsync`, video/duration constants
   - `CommandRunner.cs`: Thin wrapper for command start/complete/error logging, taking `Func<Task<int>>` and returning the command's exit code
-  - `ExitCode.cs`: The shared exit-code contract, being `Success` (0), `Error` (1, command could not run), and `Failed` (2, ran to completion with per-file failures). `Interrupted` (130) and `Terminated` (143) report a signal that could not end the process
+  - `ExitCode.cs`: The shared exit-code contract, being `Success` (0), `Error` (1, command could not run), and `Failed` (2, ran to completion with per-file failures). `SignalBase` (128) plus the signal number reports a signal that could not end the process
   - `DatabaseScope.cs`: Generic async DB lifecycle helper (create, init, dispose)
   - `TrashDatabaseScope.cs`: Same lifecycle helper pattern for `TrashDatabase`
   - `FileEnumerator.cs`: Parallel file enumeration returning `(IReadOnlyList<string>, int)`
@@ -52,6 +54,8 @@ PhotoCleaner is a .NET 10 console application that processes media files in prep
   - `VerifyTaskTests.cs`: Verify protocol parsing and script-contract tests
   - `LivePhotoCatalogTests.cs`: Live Photo pairing through the catalog and the catalog columns, needs exiftool and ffmpeg
   - `CatalogSchemaTests.cs`: In-place schema upgrade and metadata mapping tests, need no external tools
+  - `LifetimeTests.cs`: Signals the built app while a stub tool runs, and as PID 1 in the locally built image
+  - `ToolRunnerTests.cs`: How a child tool's exit reads with and without a stop
   - `ArchitectureDiagramTests.cs`: Checks that each `Type.Method()` a Command Logic diagram names exists, and that the suspect marks match the Suspect Branches list
 
 ## Core Processing Pipeline
@@ -113,11 +117,11 @@ Conventions used in every diagram:
 
 ### Run Flow
 
-Program.Main parses the arguments before anything else. A parse error, `--help`, or `--version` skips logger setup and returns the System.CommandLine exit code.
+Program.Main creates the Lifetime first, then a console logger, then parses the arguments. A parse error, `--help`, or `--version` skips the options' logger and returns the System.CommandLine exit code.
 
 ```mermaid
 flowchart TD
-  main["Program.Main(): parse the arguments with System.CommandLine"]
+  main["Program.Main(): create the Lifetime and a console logger, then parse the arguments with System.CommandLine"]
   bypass{"CommandLine.BypassStartup(): parse error, --help or --version?"}
   scl["System.CommandLine prints help, version, or the parse errors"]
   sclEnd(["Exit 0 for help or version, exit 1 for a parse error"])
@@ -137,12 +141,13 @@ flowchart TD
   ok(["ExitCode.Success 0, logged complete"])
   failed(["ExitCode.Failed 2, logged complete with failures"])
   other(["Other code returned as is, logged as not complete"])
-  mainCatch(["Exit 1 from the catch in Program.Main, not logged since Log.Logger is not set yet"])
-  signal["Program.OnTerminationSignal(): the first SIGINT or SIGTERM at any point records it and cancels the token"]
+  mainCatch(["Exit 1 from the catch in Program.RunAsync, logged to the console"])
+  signal["Lifetime.OnSignal(): the first SIGINT, SIGTERM, or SIGHUP records it, cancels the stop token, and arms the kill token"]
+  kill["The kill token ends the child tools, and cleanup still runs"]
   killed(["Process ends at once by the signal's default action, no cleanup"])
-  reraise["Program.ExitBySignal(): after the log is flushed and the handlers are disposed, re-send the recorded signal with its default action"]
+  reraise["Lifetime.Exit(): after the log is flushed, re-send the recorded signal with its default action"]
   died(["Process dies by the signal, so a calling shell loop stops"])
-  signalCode(["Exit 130 for SIGINT or 143 for SIGTERM"])
+  signalCode(["Exit 128 plus the signal number"])
 
   main --> bypass
   bypass -->|"yes"| scl --> sclEnd
@@ -169,7 +174,8 @@ flowchart TD
   code -->|"2"| failed
   code -->|"anything else"| other
   signal -->|"the work throws OperationCanceledException"| how
-  signal -->|"a second signal, unless the process is PID 1"| killed
+  signal -->|"5 seconds later, or a second signal"| kill --> how
+  signal -->|"a third signal, unless the process is PID 1"| killed
   cancelled --> reraise
   signal -->|"whatever the run returned"| reraise
   reraise --> died
@@ -177,7 +183,18 @@ flowchart TD
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
-An exception outside CommandRunner.RunAsync, such as one while building the options, reaches the catch in Program.Main and exits 1. Program.Main registers its own SIGINT and SIGTERM handler and sets ProcessTerminationTimeout to null. That keeps System.CommandLine's own handler off. With a timeout set, that handler returns 130 or 143 once it expires, even while the cancel path still runs. The first signal cancels the token the command runs with, so CliWrap kills the child tool and the command's cleanup runs before the exit. Program.Main then re-sends that signal, so the process dies by it and a calling shell's loop stops. Where it cannot die by it, as PID 1 or on Windows, it exits 128 plus the signal number. A second signal takes the default action and ends the process at once, for a cancel path that hangs. Run as PID 1, as the container image's exec-form entrypoint runs it, the kernel drops that default action. There only a SIGKILL ends a hung cancel path, such as the one `docker kill` sends or the one `docker stop` sends after its timeout.
+An exception outside CommandRunner.RunAsync, such as one while building the options, reaches the catch in Program.RunAsync, is logged, and exits 1. An exception on another thread reaches Lifetime's unhandled exception handler. That handler prints it to standard error, ends the child tools, and flushes the log. The runtime then aborts.
+
+Lifetime handles SIGINT, SIGTERM, and SIGHUP, and Program sets ProcessTerminationTimeout to null to keep System.CommandLine's own handler off. A SIGHUP ignored at start, as `nohup` leaves it, stays ignored. A stop goes through these steps:
+
+- The first signal cancels the stop token. Each child tool then gets one SIGINT, and the command's cleanup runs once the tools end.
+- Five seconds later, or on a second signal, the kill token kills any tool still running. Cleanup still runs.
+- A third signal takes its default action and ends the process at once.
+- Lifetime.Exit re-sends the first signal, so the process dies by it and a calling shell's loop stops. Where it cannot die by it, as PID 1 or on Windows, it exits 128 plus the signal number.
+
+As PID 1, as the container image's entrypoint runs it, the kernel drops a signal's default action. The third signal then does nothing, and only SIGKILL ends the process at once. The five seconds stay below the ten that `docker stop` waits before it sends one.
+
+ToolRunner starts each tool in a session of its own on Linux and macOS. A terminal's Ctrl+C then reaches only the app, which passes it on once. On Linux and Windows a tool also ends when the app is killed. A tool that dies by a signal nobody asked for is a tool failure, never a cancel. Ending the docker client does not end its container. So `verify` names each container and, on a stop, removes it with `docker rm --force` under a three second bound.
 
 ### Process
 
@@ -594,6 +611,7 @@ flowchart TD
   rb3["MediaUtilities.TryDeleteFile(): remove name.bak.out, warn on failure"]
   failEnd(["Failure, counted Failed"])
   sb{"--skipbackup?"}
+  flush["MediaUtilities.FlushToDisk(): flush the output"]
   delOrig["File.Delete name.bak, the original"]
   rec["ProcessTask.RecordConvertedOutputAsync(): record the output; when this run converted the source, point the original's marker at it and delete the intermediate and its marker"]
   stamp["File.SetLastWriteTimeUtc on the output from the original time"]
@@ -614,7 +632,8 @@ flowchart TD
   rb1 -->|"no"| rbKeep --> failEnd
   rb1 -->|"yes"| rb2 --> rb3 --> failEnd
   rb2 -->|"exception"| wxEnd
-  sb -->|"yes"| delOrig --> stamp
+  sb -->|"yes"| flush --> delOrig --> stamp
+  flush -->|"exception"| wx
   sb -->|"no"| rec --> stamp
   rec -->|"exception"| wxEnd
   delOrig -->|"exception"| wxEnd
@@ -764,7 +783,7 @@ flowchart TD
   start["ImportTask.ImportFileAsync(): read source size and mtime, create the date folder"]
   start --> mvQ{"--move?"}
   mvQ -->|"yes"| move["Move the source to the destination"]
-  mvQ -->|"no"| copy["Copy the source to the destination"]
+  mvQ -->|"no"| copy["ImportTask.CopyIntoPlace(): copy to a temporary name, then rename to the destination"]
   move -->|"IOException or access denied"| ioCatch["Log failed to copy or move"]
   copy -->|"IOException or access denied"| ioCatch
   ioCatch --> failed(["Counted Failed"])
@@ -1165,12 +1184,12 @@ Each entry describes a branch the diagrams mark, as the code behaves today, and 
 
 ## State Management Pattern
 
-- **Primary Constructor Parameters**: Command and task classes use C# 12 primary constructors. All task classes take `CommandLine.Options options` as their first parameter, plus any non-option runtime params (e.g., `Database`, shared collections). Command classes take `(CommandLine.Options options, CancellationToken cancellationToken)` and pass `options` directly to task constructors.
+- **Primary Constructor Parameters**: Command and task classes use C# 12 primary constructors. All task classes take `CommandLine.Options options` as their first parameter, plus any non-option runtime params (e.g., `Database`, shared collections). Command classes take `CommandLine.Options options`, then a kill token where they run child tools, then the stop token. They pass `options` directly to task constructors.
 - **Command/Task Separation**: Command classes (e.g., `ProcessCommand`) handle orchestration (file enumeration, DB lifecycle, result logging), while task classes (e.g., `ProcessTask`) handle per-file business logic
 - **Composable Infrastructure**: `CommandRunner`, `DatabaseScope`, and `FileEnumerator` are static helpers freely composed by command classes, no inheritance hierarchy
 - **Shared Collections**: `ConcurrentBag<string>` for file names, `ConcurrentDictionary<string, byte>` for unknown extensions with case-insensitive comparison
 - **Parallel Processing**: Files processed using `Parallel.ForEachAsync` with `MaxDegreeOfParallelism`
-- **External Tool Integration**: Uses `CliWrap` for all external command execution (exiftool, ffmpeg, ffprobe)
+- **External Tool Integration**: `ToolRunner` runs every external command (exiftool, ffmpeg, ffprobe, docker) over `CliWrap`
 - **FrozenSet Collections**: All static readonly extension collections use `FrozenSet<string>` with `StringComparer.OrdinalIgnoreCase` for O(1) lookups
 
 ## Key Patterns & Conventions
@@ -1178,13 +1197,18 @@ Each entry describes a branch the diagrams mark, as the code behaves today, and 
 ### External Tool Execution Pattern
 
 ```csharp
-BufferedCommandResult result = await Cli.Wrap("exiftool")
-    .WithArguments(["-groupNames", "-json", "-validate", "-all", filePath])
-    .ExecuteBufferedAsync();
+BufferedCommandResult result = await ToolRunner
+    .RunAsync(
+        Cli.Wrap("exiftool")
+            .WithArguments(["-groupNames", "-json", "-validate", "-all", filePath]),
+        killToken,
+        cancellationToken
+    )
+    .ConfigureAwait(false);
 ```
 
+- Always start a tool through `ToolRunner`, which passes a stop on to it. `RunAsync` returns any exit code, and `RunCheckedAsync` throws on a failure.
 - Always use array syntax for arguments: `["-arg1", "value"]`
-- Use `BufferedCommandResult` for output capture, `CommandResult` for fire-and-forget
 - JSON trimming pattern: `result.StandardOutput.AsSpan().Trim([' ', '\n', '\r', '[', ']'])`
 
 ### Media File Processing Conventions
@@ -1240,7 +1264,7 @@ BufferedCommandResult result = await Cli.Wrap("exiftool")
 - **Optional `--rehash` Flag** (process, import, index, verify): Forces SHA-256 recomputation for every file, ignoring the size/mtime cache. SHA-1 is also recomputed when `--trashdb` is in use. Useful after filesystem operations that preserve mtime but change content.
 - **Optional `--duration` Flag** (process only): Overrides `ShortVideoDuration` (default `1.0`s). Videos in a live-photo-compatible format whose duration is <= this value are always deleted, and a GIF at or under it becomes a PNG. Must be `> 0`. Stored in `CommandLine.Options.ShortVideoDuration` and read by `DeleteLivePhotosAsync` and `IsStillOrShortGifAsync`.
 - **Optional `--reprocess` Flag** (process, verify): When set, ignores `is_processed` in the DB and forces every file to be processed again. Stored in `CommandLine.Options.Reprocess`, it disables the `IndexStatus.Unchanged && wasProcessed` early-return in `ProcessTask.ExecuteAsync`. `VerifyTask.ShouldVerifyAsync` instead clears `is_processed` before it looks at the file, so only a passing verdict sets it again.
-- **Command Construction**: `CommandLine.SetAction` handlers create the appropriate command class (e.g., `ProcessCommand`, `ImportCommand`) with `CommandLine.Options` and `CancellationToken`
+- **Command Construction**: `CommandLine.SetAction` handlers create the appropriate command class (e.g., `ProcessCommand`, `ImportCommand`) with `CommandLine.Options` and the stop token. A command that runs child tools also takes the kill token
 - **Built-in Help System**: Automatic help generation and validation
 
 ## Development Workflow
@@ -1277,7 +1301,7 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 
 ### Live Photo Detection
 
-- **Short videos** (duration <= `options.ShortVideoDuration`, default `1.0s`, overridable via `--duration`): always deleted regardless of companion file
+- **Short videos** (duration <= `options.ShortVideoDuration`, default `1.0s`, overridable via `--duration`): deleted regardless of companion file. A camera `.mts` is kept, since only `.mov` and `.mp4` reach this rule and nothing converts it
 - **Pairing with `--db`**: the still is the catalog row of a HEIC/HEIF/JPG/JPEG file whose `content_identifier` equals the video's, whatever its file name or folder. This covers a still with a different stem, in another date folder, or no longer on disk. The video's own `ContentIdentifier` is read from its metadata. If it is missing or no image row matches, the video is kept. A row never counts as the still when its `sha256` or `image_hash` equals the video's own, since the same media data is the same video. A differently encoded video with an image extension and a shared ContentIdentifier can still pair. That residual risk is accepted, since the loss is one short clip.
 - **Companion file search without `--db`** (`FindCompanionImagePath()`): looks for a HEIC/HEIF/JPG/JPEG file in the same folder by:
   1. Direct basename match (`IMG_1234.mov` -> `IMG_1234.heic`)
@@ -1304,7 +1328,7 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 ### Error Handling Strategy
 
 - Console output uses structured prefixes: `WARNING:`, `INFORMATION:`
-- External command failures throw `CommandExecutionException`
+- `ToolRunner.RunCheckedAsync` throws `InvalidOperationException` when an external command fails. `ToolRunner.RunAsync` returns the exit code for its caller to judge
 - Methods return `false` to skip file processing rather than throwing exceptions
 
 ## File Processing Extensions

@@ -11,7 +11,8 @@ internal sealed class IndexTask(
     CommandLine.Options options,
     Database database,
     SkippedExtensionTracker skippedExtensions,
-    bool readMetadata = true
+    bool readMetadata = true,
+    CancellationToken killToken = default
 )
 {
     internal async Task<(
@@ -110,7 +111,7 @@ internal sealed class IndexTask(
 
     // A file exiftool cannot parse stays unread and is retried on the next catalog.
     // A missing or too old exiftool is not caught, so the run fails instead of storing nothing.
-    private static async Task<FileMetadata?> ReadMetadataAsync(
+    private async Task<FileMetadata?> ReadMetadataAsync(
         string filePath,
         CancellationToken cancellationToken
     )
@@ -118,7 +119,7 @@ internal sealed class IndexTask(
         try
         {
             ExifToolJson? json = await MediaUtilities
-                .GetCatalogExifToolJsonAsync(filePath, cancellationToken)
+                .GetCatalogExifToolJsonAsync(filePath, killToken, cancellationToken)
                 .ConfigureAwait(false);
             FileMetadata? metadata = FileMetadata.FromExifTool(json);
             if (metadata is null)

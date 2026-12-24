@@ -5,7 +5,7 @@
 #   docker buildx build --load --platform linux/amd64 --tag photocleaner:local --file ./Docker/Dockerfile .
 
 # Stage 1 - build
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0-alpine AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0-alpine AS build
 ARG TARGETARCH
 ARG BUILD_CONFIGURATION="Release"
 ARG BUILD_VERSION="1.0.0.0"
@@ -31,7 +31,7 @@ RUN dotnet publish PhotoCleaner/PhotoCleaner.csproj \
         -property:PackageVersion="$BUILD_PACKAGE_VERSION"
 
 # Stage 2 - runtime
-FROM mcr.microsoft.com/dotnet/runtime:10.0-alpine AS final
+FROM mcr.microsoft.com/dotnet/runtime:11.0-alpine AS final
 ARG LABEL_VERSION="1.0.0.0"
 LABEL name="PhotoCleaner" \
       version="${LABEL_VERSION}" \

@@ -1,6 +1,10 @@
 namespace PhotoCleaner;
 
-internal sealed class IndexCommand(CommandLine.Options options, CancellationToken cancellationToken)
+internal sealed class IndexCommand(
+    CommandLine.Options options,
+    CancellationToken killToken,
+    CancellationToken cancellationToken
+)
 {
     private readonly SkippedExtensionTracker _skippedExtensions = new();
 
@@ -20,11 +24,17 @@ internal sealed class IndexCommand(CommandLine.Options options, CancellationToke
                             options.DbFile,
                             async database =>
                             {
-                                IndexTask task = new(options, database!, _skippedExtensions);
+                                IndexTask task = new(
+                                    options,
+                                    database!,
+                                    _skippedExtensions,
+                                    killToken: killToken
+                                );
                                 Log.Information("Indexing {FileCount} files", files.Count);
                                 return await task.ExecuteAsync(files, cancellationToken)
                                     .ConfigureAwait(false);
                             },
+                            killToken: killToken,
                             cancellationToken: cancellationToken
                         )
                         .ConfigureAwait(false);

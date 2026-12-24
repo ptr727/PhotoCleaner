@@ -17,11 +17,11 @@ internal sealed partial class UndoTask(CommandLine.Options options, StringCompar
     internal const string MarkerExtension = ".out";
 
     // Files removed and names taken so far, so a dry run picks the same free names a live run would.
-    private readonly HashSet<string> _removed = new(pathComparer);
-    private readonly HashSet<string> _taken = new(pathComparer);
+    private readonly HashSet<string> _removed = [with(pathComparer)];
+    private readonly HashSet<string> _taken = [with(pathComparer)];
 
     // Base names of originals still to restore, which a free name for another original never takes.
-    private readonly HashSet<string> _pending = new(pathComparer);
+    private readonly HashSet<string> _pending = [with(pathComparer)];
 
     private readonly StringComparer _pathComparer = pathComparer;
 
@@ -47,8 +47,8 @@ internal sealed partial class UndoTask(CommandLine.Options options, StringCompar
     internal static string ResolveMarkerOutput(string backup, string markerText)
     {
         string text = markerText.Trim();
-        int separator = text.StartsWith('/')
-            ? text.LastIndexOf('/')
+        int separator = text.StartsWith('/', StringComparison.Ordinal)
+            ? text.LastIndexOf('/', StringComparison.Ordinal)
             : text.LastIndexOfAny(['/', '\\']);
         return Path.Combine(Path.GetDirectoryName(backup) ?? string.Empty, text[(separator + 1)..]);
     }

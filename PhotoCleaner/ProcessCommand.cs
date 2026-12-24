@@ -4,6 +4,7 @@ namespace PhotoCleaner;
 
 internal sealed class ProcessCommand(
     CommandLine.Options options,
+    CancellationToken killToken,
     CancellationToken cancellationToken
 )
 {
@@ -68,6 +69,7 @@ internal sealed class ProcessCommand(
                                         }
                                     },
                                     dryRun: options.DryRun,
+                                    killToken: killToken,
                                     cancellationToken: cancellationToken
                                 )
                                 .ConfigureAwait(false),
@@ -135,6 +137,7 @@ internal sealed class ProcessCommand(
                                     reProcessNames,
                                     _skippedExtensions,
                                     _convertedOutputs,
+                                    killToken,
                                     ct
                                 )
                                 .ConfigureAwait(false)
@@ -217,7 +220,7 @@ internal sealed class ProcessCommand(
             ),
         ];
         Log.Information("Cataloging {FileCount} files", mediaFiles.Count);
-        IndexTask indexTask = new(options, database, _skippedExtensions);
+        IndexTask indexTask = new(options, database, _skippedExtensions, killToken: killToken);
         (int inserted, int updated, int unchanged, _, int failed) = await indexTask
             .ExecuteAsync(mediaFiles, cancellationToken)
             .ConfigureAwait(false);

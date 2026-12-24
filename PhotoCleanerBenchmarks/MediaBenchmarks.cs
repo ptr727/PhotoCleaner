@@ -93,7 +93,11 @@ public class MediaBenchmarks : IAsyncDisposable
 
     [Benchmark]
     public async Task<ExifToolJson?> ExifToolLoad() =>
-        await MediaUtilities.GetExifToolJsonAsync(_jpegPath);
+        await MediaUtilities.GetExifToolJsonAsync(
+            _jpegPath,
+            CancellationToken.None,
+            CancellationToken.None
+        );
 
     [Benchmark]
     public async Task<double> FfprobeGetDuration()

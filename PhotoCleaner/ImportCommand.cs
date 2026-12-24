@@ -2,6 +2,7 @@ namespace PhotoCleaner;
 
 internal sealed class ImportCommand(
     CommandLine.Options options,
+    CancellationToken killToken,
     CancellationToken cancellationToken
 )
 {
@@ -43,7 +44,10 @@ internal sealed class ImportCommand(
                                                     {
                                                         trashDatabase?.WarnIfImageHashMissing();
                                                         await MediaUtilities
-                                                            .EnsureImageHashSupportAsync()
+                                                            .EnsureImageHashSupportAsync(
+                                                                killToken,
+                                                                cancellationToken
+                                                            )
                                                             .ConfigureAwait(false);
                                                     }
 
@@ -52,7 +56,8 @@ internal sealed class ImportCommand(
                                                         database,
                                                         skipDatabase,
                                                         trashDatabase,
-                                                        _skippedExtensions
+                                                        _skippedExtensions,
+                                                        killToken
                                                     );
                                                     return await task.ExecuteAsync(
                                                             files,
@@ -62,6 +67,7 @@ internal sealed class ImportCommand(
                                                         .ConfigureAwait(false);
                                                 },
                                                 dryRun: options.DryRun,
+                                                killToken: killToken,
                                                 cancellationToken: cancellationToken
                                             )
                                             .ConfigureAwait(false),

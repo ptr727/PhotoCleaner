@@ -57,6 +57,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             Func<Task> act = async () =>
                 await MediaUtilities.GetExifToolJsonAsync(
                     locked,
+                    CancellationToken.None,
                     TestContext.Current.CancellationToken
                 );
 
@@ -351,6 +352,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 [],
                 new SkippedExtensionTracker(),
                 converted,
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
 
@@ -930,6 +932,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             [],
             new SkippedExtensionTracker(),
             converted,
+            CancellationToken.None,
             TestContext.Current.CancellationToken
         );
 
@@ -1191,6 +1194,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 [],
                 new SkippedExtensionTracker(),
                 new ConcurrentDictionary<string, string>(),
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             )
             {
@@ -1260,6 +1264,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 [],
                 new SkippedExtensionTracker(),
                 new ConcurrentDictionary<string, string>(),
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             )
             {
@@ -1941,6 +1946,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 [],
                 new SkippedExtensionTracker(),
                 converted,
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
 
@@ -2018,6 +2024,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             string? originalImageHash = (
                 await MediaUtilities.GetCatalogExifToolJsonAsync(
                     original,
+                    CancellationToken.None,
                     TestContext.Current.CancellationToken
                 )
             )?.ImageDataHash;
@@ -2233,6 +2240,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
 
             int exitCode = await new ProcessCommand(
                 CreateOptions(dryRun: true, path: workDir),
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             ).ExecuteAsync();
 
@@ -2272,6 +2280,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
 
             int exitCode = await new ProcessCommand(
                 CreateOptions(dryRun: true, path: workDir),
+                CancellationToken.None,
                 timeout.Token
             ).ExecuteAsync();
 
@@ -2330,6 +2339,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
 
             int exitCode = await new ProcessCommand(
                 CreateOptions(dryRun: true, path: workDir, dbFile: new FileInfo(dbPath)),
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             ).ExecuteAsync();
 
@@ -2379,6 +2389,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         (
             await MediaUtilities.GetExifToolJsonAsync(
                 filePath,
+                killToken: CancellationToken.None,
                 cancellationToken: TestContext.Current.CancellationToken
             )
         )!.QuickTimeCreateDate;

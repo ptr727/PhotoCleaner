@@ -165,7 +165,7 @@ internal sealed class Database(string dbPath, bool readOnly = false, bool inMemo
         CancellationToken cancellationToken
     )
     {
-        HashSet<string> columns = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> columns = [with(StringComparer.OrdinalIgnoreCase)];
         using SqliteCommand cmd = connection.CreateCommand();
         cmd.CommandText = "SELECT name FROM pragma_table_info(@table)";
         _ = cmd.Parameters.AddWithValue("@table", table);

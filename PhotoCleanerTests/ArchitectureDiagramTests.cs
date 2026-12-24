@@ -105,7 +105,7 @@ public partial class ArchitectureDiagramTests
             {
                 inFence = !inFence;
             }
-            else if (!inFence && line.StartsWith('#'))
+            else if (!inFence && line.StartsWith('#', StringComparison.Ordinal))
             {
                 int lineLevel = line.IndexOf(' ', StringComparison.Ordinal);
                 if (line == heading)

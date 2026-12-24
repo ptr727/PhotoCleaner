@@ -8,7 +8,8 @@ namespace PhotoCleaner;
 internal sealed class VerifyTask(
     CommandLine.Options options,
     Database? database,
-    SkippedExtensionTracker skippedExtensions
+    SkippedExtensionTracker skippedExtensions,
+    CancellationToken killToken = default
 )
 {
     private const string ImmichRepository = "ghcr.io/immich-app/immich-server";
@@ -24,7 +25,7 @@ internal sealed class VerifyTask(
     // Stateless and shared across the parallel loop, rather than rebuilt for every file.
     private readonly IndexTask? _indexTask = database is null
         ? null
-        : new IndexTask(options, database, skippedExtensions, readMetadata: false);
+        : new IndexTask(options, database, skippedExtensions, readMetadata: false, killToken);
 
     // A host path is not a valid container path on every platform.
     // The tree is mounted here and paths are translated across the boundary.
@@ -36,6 +37,9 @@ internal sealed class VerifyTask(
     // The size is set for the cheap end, where it still outruns startup sevenfold.
     // Going higher risks fewer batches than threads on a small tree, which costs more than it saves.
     private const int BatchSize = 1024;
+
+    // With Lifetime.KillBound this stays under the 10 second container stop grace.
+    private static readonly TimeSpan s_removeBound = TimeSpan.FromSeconds(3);
 
     internal sealed record Counts(int Verified, int Invalid, int Skipped, int Ignored, int Failed);
 
@@ -106,7 +110,7 @@ internal sealed class VerifyTask(
         await Parallel
             .ForEachAsync(batches, CreateParallelOptions(cancellationToken), async (batch, token) =>
             {
-                List<string> candidates = new(batch.Length);
+                List<string> candidates = [with(batch.Length)];
                 foreach (string file in batch)
                 {
                     try
@@ -199,7 +203,7 @@ internal sealed class VerifyTask(
         CancellationToken cancellationToken
     )
     {
-        List<(string Host, string Container)> mapped = new(batch.Count);
+        List<(string Host, string Container)> mapped = [with(batch.Count)];
         foreach (string file in batch)
         {
             // Paths reach the container one per line, so a line break cannot be expressed here.
@@ -268,7 +272,7 @@ internal sealed class VerifyTask(
             );
         }
 
-        Dictionary<string, ImmichVerifyLine> results = new(StringComparer.Ordinal);
+        Dictionary<string, ImmichVerifyLine> results = [with(StringComparer.Ordinal)];
         foreach (string line in result.StandardOutput.Split('\n'))
         {
             ImmichVerifyLine? parsed = ParseLine(line);
@@ -389,11 +393,16 @@ internal sealed class VerifyTask(
         CancellationToken cancellationToken
     )
     {
+        string name = $"{ContainerLabel}-{Guid.NewGuid():N}";
         List<string> arguments =
         [
             "run",
             "--rm",
             "-i",
+            "--name",
+            name,
+            // As PID 1 node ignores the SIGINT a stop sends, and Docker's init passes it on.
+            "--init",
             // The image's healthcheck cannot pass when the entrypoint is node.
             // Without this every container reports unhealthy and alerts whatever watches Docker.
             "--no-healthcheck",
@@ -422,15 +431,58 @@ internal sealed class VerifyTask(
 
         // Paired start and stop lines, so the log timestamps carry the duration.
         Log.Debug("docker: Starting Immich {Label}", label);
-        BufferedCommandResult result = await Cli.Wrap("docker")
-            .WithArguments(arguments)
-            .WithStandardInputPipe(
-                standardInput is null ? PipeSource.Null : PipeSource.FromString(standardInput)
-            )
-            .WithValidation(CommandResultValidation.None)
-            .ExecuteBufferedAsync(cancellationToken);
-        Log.Debug("docker: Stopped Immich {Label}", label);
-        return result;
+        try
+        {
+            return await ToolRunner
+                .RunAsync(
+                    Cli.Wrap("docker")
+                        .WithArguments(arguments)
+                        .WithStandardInputPipe(
+                            standardInput is null
+                                ? PipeSource.Null
+                                : PipeSource.FromString(standardInput)
+                        ),
+                    killToken,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            await RemoveContainerAsync(name).ConfigureAwait(false);
+            throw;
+        }
+        finally
+        {
+            Log.Debug("docker: Stopped Immich {Label}", label);
+        }
+    }
+
+    // Ending the docker client does not end its container, so a stop removes the container by name.
+    // The run is already stopping, so the removal has a bound of its own rather than the run's tokens.
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "A failed removal is logged with the container name, and the stop goes on"
+    )]
+    private static async Task RemoveContainerAsync(string name)
+    {
+        using CancellationTokenSource bound = new(s_removeBound);
+        try
+        {
+            _ = await ToolRunner
+                .RunCheckedAsync(
+                    Cli.Wrap("docker").WithArguments(["rm", "--force", name]),
+                    bound.Token,
+                    CancellationToken.None
+                )
+                .ConfigureAwait(false);
+            Log.Debug("docker: Removed container '{Name}'", name);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to remove container '{Name}'", name);
+        }
     }
 
     // Fails rather than mapping a file outside the mount.

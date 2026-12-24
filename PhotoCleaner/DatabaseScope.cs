@@ -14,6 +14,7 @@ internal static class DatabaseScope
         string label = "database",
         bool catalogsMetadata = true,
         bool dryRun = false,
+        CancellationToken killToken = default,
         CancellationToken cancellationToken = default
     )
     {
@@ -42,7 +43,9 @@ internal static class DatabaseScope
             if (!readOnly && catalogsMetadata)
             {
                 // A command that catalogs files stops here on an unsupported exiftool.
-                await MediaUtilities.EnsureImageHashSupportAsync().ConfigureAwait(false);
+                await MediaUtilities
+                    .EnsureImageHashSupportAsync(killToken, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             return await work(database).ConfigureAwait(false);
@@ -60,6 +63,7 @@ internal static class DatabaseScope
         string label = "database",
         bool catalogsMetadata = true,
         bool dryRun = false,
+        CancellationToken killToken = default,
         CancellationToken cancellationToken = default
     ) =>
         await RunAsync<object?>(
@@ -73,6 +77,7 @@ internal static class DatabaseScope
                 label,
                 catalogsMetadata,
                 dryRun,
+                killToken,
                 cancellationToken
             )
             .ConfigureAwait(false);

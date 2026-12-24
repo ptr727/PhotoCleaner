@@ -7,7 +7,8 @@ internal sealed class ImportTask(
     Database? database,
     Database? skipDatabase,
     TrashDatabase? trashDatabase,
-    SkippedExtensionTracker skippedExtensions
+    SkippedExtensionTracker skippedExtensions,
+    CancellationToken killToken = default
 )
 {
     private const string DestinationPrefix = "dest:";
@@ -479,7 +480,7 @@ internal sealed class ImportTask(
             }
             else
             {
-                File.Copy(file, finalDest);
+                CopyIntoPlace(file, finalDest);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -581,6 +582,23 @@ internal sealed class ImportTask(
         }
     }
 
+    // A kill mid-copy then leaves no truncated file under a library name.
+    internal static void CopyIntoPlace(string sourceFile, string destFile)
+    {
+        string tempFile = MediaUtilities.GetUniqueFileName(destFile + ".temp");
+        try
+        {
+            File.Copy(sourceFile, tempFile);
+            MediaUtilities.FlushToDisk(tempFile);
+            File.Move(tempFile, destFile);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _ = MediaUtilities.TryDeleteFile(tempFile);
+            throw;
+        }
+    }
+
     // The outer release then frees nothing.
     private void KeepClaims(List<(string Key, Claim Claim)> claimed)
     {
@@ -607,6 +625,7 @@ internal sealed class ImportTask(
                         destFile,
                         ExifToolCommand,
                         true,
+                        killToken,
                         cancellationToken
                     )
                     .ConfigureAwait(false),
@@ -802,7 +821,7 @@ internal sealed class ImportTask(
     }
 
     // Only a run holding a database or matching by image hash asks for the image hash.
-    private static async Task<ExifToolJson?> GetFileMetaAsync(
+    private async Task<ExifToolJson?> GetFileMetaAsync(
         string filePath,
         bool imageHash,
         CancellationToken cancellationToken = default
@@ -812,10 +831,10 @@ internal sealed class ImportTask(
         {
             return imageHash
                 ? await MediaUtilities
-                    .GetCatalogExifToolJsonAsync(filePath, cancellationToken)
+                    .GetCatalogExifToolJsonAsync(filePath, killToken, cancellationToken)
                     .ConfigureAwait(false)
                 : await MediaUtilities
-                    .GetExifToolJsonAsync(filePath, cancellationToken)
+                    .GetExifToolJsonAsync(filePath, killToken, cancellationToken)
                     .ConfigureAwait(false);
         }
         catch (IOException ex)
@@ -847,7 +866,7 @@ internal sealed class ImportTask(
         CancellationToken cancellationToken
     )
     {
-        List<string> args = new((tags.Length * 2) + 2);
+        List<string> args = [with((tags.Length * 2) + 2)];
         foreach (string tag in tags)
         {
             args.Add($"-XMP:Subject-={tag}");
@@ -867,6 +886,7 @@ internal sealed class ImportTask(
             ExifToolCommand,
             [.. args],
             true,
+            killToken,
             cancellationToken
         );
     }

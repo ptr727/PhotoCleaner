@@ -249,7 +249,8 @@ public sealed class ExifToolJson
 
     // True for a date that ends in Z or in an offset such as +02:00.
     internal static bool HasOffset(string dateStr) =>
-        dateStr.EndsWith('Z') || (dateStr.Length > 6 && dateStr[^6] is '+' or '-');
+        dateStr.EndsWith('Z', StringComparison.Ordinal)
+        || (dateStr.Length > 6 && dateStr[^6] is '+' or '-');
 
     private static string TrimFraction(string dateStr)
     {

@@ -1814,12 +1814,39 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             string file = Path.Combine(stubDir, "photo.jpg");
             CancellationToken ct = TestContext.Current.CancellationToken;
 
-            // Process takes the overloads without the flag, so an unchanged write succeeds there.
-            (await MediaUtilities.WriteExifToolAsync(stub, [file], ct)).Should().BeNull();
-            (await MediaUtilities.TrySetCreateDateAsync("2021:05:02 00:00:00", file, stub, ct))
+            // Process leaves the flag off, so an unchanged write succeeds there.
+            (
+                await MediaUtilities.WriteExifToolAsync(
+                    stub,
+                    [file],
+                    false,
+                    CancellationToken.None,
+                    ct
+                )
+            )
                 .Should()
                 .BeNull();
-            (await MediaUtilities.WriteExifToolAsync(stub, [file], true, ct))
+            (
+                await MediaUtilities.TrySetCreateDateAsync(
+                    "2021:05:02 00:00:00",
+                    file,
+                    stub,
+                    false,
+                    CancellationToken.None,
+                    ct
+                )
+            )
+                .Should()
+                .BeNull();
+            (
+                await MediaUtilities.WriteExifToolAsync(
+                    stub,
+                    [file],
+                    true,
+                    CancellationToken.None,
+                    ct
+                )
+            )
                 .Should()
                 .Contain("1 image files unchanged");
             (
@@ -1828,6 +1855,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
                     file,
                     stub,
                     true,
+                    CancellationToken.None,
                     ct
                 )
             )
@@ -2001,6 +2029,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             File.Exists(dest).Should().BeTrue();
             ExifToolJson? meta = await MediaUtilities.GetExifToolJsonAsync(
                 dest,
+                killToken: CancellationToken.None,
                 cancellationToken: TestContext.Current.CancellationToken
             );
             meta!.IsDateSet().Should().BeTrue();
@@ -2077,6 +2106,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.ThreeGpFile), clip);
             ExifToolJson? source = await MediaUtilities.GetExifToolJsonAsync(
                 clip,
+                killToken: CancellationToken.None,
                 cancellationToken: TestContext.Current.CancellationToken
             );
             source!.IsDateSet().Should().BeFalse();
@@ -2099,6 +2129,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             string dest = Path.Combine(outDir, "2021-05", "clip.3gp");
             ExifToolJson? meta = await MediaUtilities.GetExifToolJsonAsync(
                 dest,
+                killToken: CancellationToken.None,
                 cancellationToken: TestContext.Current.CancellationToken
             );
             meta!.QuickTimeCreateDate.Should().Be("2021:05:02 00:00:00");
@@ -2168,6 +2199,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.GifFile), gif);
             ExifToolJson? source = await MediaUtilities.GetExifToolJsonAsync(
                 gif,
+                killToken: CancellationToken.None,
                 cancellationToken: TestContext.Current.CancellationToken
             );
             source!.IsDateSet().Should().BeFalse();
@@ -2190,6 +2222,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             string dest = Path.Combine(outDir, "2021-05", "anim.gif");
             ExifToolJson? meta = await MediaUtilities.GetExifToolJsonAsync(
                 dest,
+                killToken: CancellationToken.None,
                 cancellationToken: TestContext.Current.CancellationToken
             );
             meta!.XMPCreateDate.Should().Be("2021:05:02 00:00:00");
@@ -2632,6 +2665,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         (
             await MediaUtilities.GetCatalogExifToolJsonAsync(
                 filePath,
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             )
         )?.ImageDataHash;
@@ -2881,6 +2915,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
 
             int exitCode = await new ImportCommand(
                 CreateOptions(outDir, dryRun: true, path: srcDir, dbFile: new FileInfo(dbPath)),
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             ).ExecuteAsync();
 
@@ -3822,6 +3857,88 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
             Directory.Delete(srcDir, recursive: true);
             Directory.Delete(outDir, recursive: true);
         }
+    }
+}
+
+public sealed class CopyIntoPlaceTests : IDisposable
+{
+    private readonly string _workDir = TempDirectoryFixture.CreateWorkDir();
+
+    private string Source => Path.Combine(_workDir, "source.mp4");
+
+    private string Dest => Path.Combine(_workDir, "library.mp4");
+
+    public void Dispose() => TempDirectoryFixture.DeleteWorkDir(_workDir);
+
+    [Fact]
+    public async Task CopyIntoPlace_InProgress_HoldsOnlyTheTemporaryName()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Requires mkfifo");
+        await MakePipeAsync();
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(60));
+
+        Task copy = Task.Run(
+            () => ImportTask.CopyIntoPlace(Source, Dest),
+            TestContext.Current.CancellationToken
+        );
+        await using (await WriteToPipeAsync())
+        {
+            while (!File.Exists(Dest + ".temp"))
+            {
+                await Task.Delay(20, timeout.Token);
+            }
+            File.Exists(Dest).Should().BeFalse();
+        }
+        await copy.WaitAsync(timeout.Token);
+
+        (await File.ReadAllTextAsync(Dest, TestContext.Current.CancellationToken))
+            .Should()
+            .Be("media");
+        File.Exists(Dest + ".temp").Should().BeFalse();
+    }
+
+    [Fact]
+    public void CopyIntoPlace_ReadFailsMidCopy_RemovesTheTemporaryFile()
+    {
+        // This file opens, and then fails its first read.
+        const string unreadable = "/proc/self/mem";
+        Assert.SkipUnless(OperatingSystem.IsLinux(), $"Requires {unreadable}");
+
+        Action copy = () => ImportTask.CopyIntoPlace(unreadable, Dest);
+
+        copy.Should().Throw<IOException>();
+        Directory.GetFiles(_workDir).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void CopyIntoPlace_NameTaken_KeepsBothFiles()
+    {
+        File.WriteAllText(Source, "new");
+        File.WriteAllText(Dest, "old");
+
+        Action copy = () => ImportTask.CopyIntoPlace(Source, Dest);
+
+        copy.Should().Throw<IOException>();
+        File.ReadAllText(Dest).Should().Be("old");
+        File.ReadAllText(Source).Should().Be("new");
+        Directory.GetFiles(_workDir).Should().HaveCount(2);
+    }
+
+    private async Task MakePipeAsync()
+    {
+        using System.Diagnostics.Process pipe = System.Diagnostics.Process.Start("mkfifo", Source);
+        await pipe.WaitForExitAsync(TestContext.Current.CancellationToken);
+        pipe.ExitCode.Should().Be(0);
+    }
+
+    // The copy stays open until the caller disposes the writer.
+    private async Task<FileStream> WriteToPipeAsync()
+    {
+        // Opening a pipe only to write waits for a reader, with no time limit.
+        FileStream writer = new(Source, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+        await writer.WriteAsync("media"u8.ToArray(), TestContext.Current.CancellationToken);
+        await writer.FlushAsync(TestContext.Current.CancellationToken);
+        return writer;
     }
 }
 
