@@ -206,6 +206,7 @@
     "subsetting",
     "tagpath",
     "thumbhash",
+    "timecode",
     "tomlkit",
     "trashdb",
     "Triaging",

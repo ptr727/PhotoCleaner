@@ -13,6 +13,12 @@ internal static class ExifTool
 
         public Options Json() => Add("-json");
 
+        public Options Duplicates() => Add("-duplicates");
+
+        public Options ValuesOnly() => Add("-s3");
+
+        public Options Tag(string tag) => Add($"-{tag}");
+
         public Options Validate() => Add("-validate");
 
         public Options All() => Add("-all");

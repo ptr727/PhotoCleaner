@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using System.Xml.Linq;
 using CliWrap;
 using CliWrap.Buffered;
 using Microsoft.Data.Sqlite;
@@ -3020,12 +3021,12 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             .Should()
             .Be(fewer);
 
-    // ExifTool shows several keywords as a list, and one as a string or a number.
     [Theory]
     [InlineData("old,trip", "old", "trip")]
     [InlineData("trip", "trip")]
     [InlineData("2020", "2020")]
     [InlineData("2024.10", "2024.10")]
+    [InlineData("old, trip|family|trip", "old", "trip", "family")]
     public async Task ExecuteAsync_MkvWithKeywords_WritesThemAsSubjects(
         string keywords,
         params string[] expected
@@ -3036,16 +3037,25 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         {
             string source = Path.Combine(workDir, "clip.mkv");
             await MakeClipAsync(source, "-c:a", "aac");
-            await MkvMetadata.WriteAsync(
-                source,
-                null,
-                keywords.Split(','),
-                null,
-                null,
-                false,
-                CancellationToken.None,
-                TestContext.Current.CancellationToken
-            );
+            string tags = Path.Combine(workDir, "tags.xml");
+            new XDocument(
+                new XElement(
+                    "Tags",
+                    new XElement(
+                        "Tag",
+                        keywords
+                            .Split('|')
+                            .Select(value => new XElement(
+                                "Simple",
+                                new XElement("Name", "KEYWORDS"),
+                                new XElement("String", value)
+                            ))
+                    )
+                )
+            ).Save(tags);
+            _ = await Cli.Wrap("mkvpropedit")
+                .WithArguments([source, "--tags", $"global:{tags}"])
+                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
 
             (ProcessTask.ProcessResult result, _) = await CreateContext(source);
 

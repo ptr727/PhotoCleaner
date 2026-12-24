@@ -1,4 +1,5 @@
 using System.Xml.Linq;
+using CliWrap.Buffered;
 
 namespace PhotoCleaner;
 
@@ -127,6 +128,38 @@ internal static class MkvMetadata
             .ConfigureAwait(false);
     }
 
+    private static IEnumerable<string> SplitKeywords(IEnumerable<string> values) =>
+        values.SelectMany(value =>
+            value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        );
+
+    // The JSON read shows one KEYWORDS tag alone, and a file can hold several.
+    internal static async Task<string[]> ReadKeywordsAsync(
+        string filePath,
+        CancellationToken killToken,
+        CancellationToken cancellationToken
+    )
+    {
+        BufferedCommandResult result = await ToolRunner
+            .RunCheckedAsync(
+                ExifTool
+                    .Builder.Create("exiftool")
+                    .Options(options => options.Duplicates().ValuesOnly().Tag("Matroska:Keywords"))
+                    .TargetFile(filePath)
+                    .Build(),
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        return
+        [
+            .. SplitKeywords(
+                    result.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+                )
+                .Distinct(StringComparer.Ordinal),
+        ];
+    }
+
     private static void MergeTags(
         XElement tags,
         string? recordedDate,
@@ -171,14 +204,7 @@ internal static class MkvMetadata
                 ? null
                 : string.Join(
                     ',',
-                    Values(globalTags, KeywordsName)
-                        .SelectMany(value =>
-                            value.Split(
-                                ',',
-                                StringSplitOptions.RemoveEmptyEntries
-                                    | StringSplitOptions.TrimEntries
-                            )
-                        )
+                    SplitKeywords(Values(globalTags, KeywordsName))
                         .Concat(keywords)
                         .Distinct(StringComparer.Ordinal)
                 );

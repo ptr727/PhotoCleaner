@@ -614,7 +614,7 @@ Any other codec, such as PCM, Vorbis, or SRT subtitles, keeps a file out of MP4,
 
 A re-encode keeps every video, audio, and subtitle stream too:
 
-- WMV, ASF, AVI, 3GP, and a GIF that becomes an MP4 get H.264 video and AAC audio. A cover picture is left out, and the log names it.
+- WMV, ASF, AVI, 3GP, and a GIF that becomes an MP4 get H.264 video and AAC audio. The log names a cover picture as left out. The metadata copy puts the one of a 3GP back.
 - A MOV or MP4 with PCM audio gets AAC for each PCM stream, and for audio in a codec outside the list above. The video and the other audio streams are copied.
 - Subtitles become `mov_text`. A bitmap subtitle cannot become text, so that file fails.
 

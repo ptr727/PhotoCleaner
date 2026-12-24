@@ -46,7 +46,7 @@ Utility to prepare photos and videos for import into photo managers.
 - A conversion that re-encodes keeps every video, audio, and subtitle stream. Before, it kept one of each type:
   - PCM audio in any stream of a MOV or MP4 starts its conversion. The PCM streams become AAC, and so does audio that MP4 cannot hold.
   - Subtitles become `mov_text`. A file with a bitmap subtitle fails, and the source stays.
-  - A cover picture is left out of a re-encode from WMV, ASF, AVI, 3GP, or GIF.
+  - A re-encode leaves out a cover picture. The metadata copy puts the one of a 3GP back.
   - An output with fewer streams fails the file.
 - A camera date with a daylight saving flag is now read.
 - `process --datepath` gives a converted video the date in its name or folder when the source holds none, where the output was left undated before.

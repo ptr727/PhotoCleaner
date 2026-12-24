@@ -1040,7 +1040,11 @@ internal sealed class ProcessTask(
         bool isVideo = outputExtension == MediaUtilities.VideoOutputExtension;
         bool setCamera = isVideo && (!string.IsNullOrEmpty(make) || !string.IsNullOrEmpty(model));
         // The remux writes MKV keywords as a tag that no other converted file holds.
-        string[] subjects = isVideo ? metadata.MatroskaKeywords ?? [] : [];
+        string[] subjects = MediaUtilities.IsMkv(fileInfo.Extension)
+            ? await MkvMetadata
+                .ReadKeywordsAsync(fileInfo.FullName, killToken, cancellationToken)
+                .ConfigureAwait(false)
+            : [];
         if (setDate is null && !setCamera && subjects.Length == 0)
         {
             return null;

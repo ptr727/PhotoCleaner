@@ -184,15 +184,6 @@ public sealed class ExifToolJson
     [JsonPropertyName("XMP:Subject")]
     public string[]? XMPSubject { get; set; }
 
-    [SuppressMessage(
-        "Performance",
-        "CA1819:Properties should not return arrays",
-        Justification = "Required for JSON deserialization"
-    )]
-    [JsonConverter(typeof(StringOrStringArrayConverter))]
-    [JsonPropertyName("Matroska:Keywords")]
-    public string[]? MatroskaKeywords { get; set; }
-
     [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("XMP:DateTimeOriginal")]
     public string? XMPDateTimeOriginal { get; set; }
