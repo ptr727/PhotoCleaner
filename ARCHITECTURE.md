@@ -1372,7 +1372,7 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 
 ### Live Photo Detection
 
-- **Short videos** (duration <= `options.ShortVideoDuration`, default `1.0s`, overridable via `--duration`): deleted regardless of companion file. `.mov`, `.mp4`, and `.mkv` reach this rule, and an `.mkv` with no duration is kept. A camera `.mts` is converted first and deleted by its next pass
+- **Short videos** (duration <= `options.ShortVideoDuration`, default `1.0s`, overridable via `--duration`): deleted regardless of companion file. `.mov`, `.mp4`, and `.mkv` reach this rule. An `.mkv` with no duration passes it, and is checked again if it becomes an MP4. A camera `.mts` is converted first and deleted by its next pass
 - **Pairing with `--db`**: the still is the catalog row of a HEIC/HEIF/JPG/JPEG file whose `content_identifier` equals the video's, whatever its file name or folder. This covers a still with a different stem, in another date folder, or no longer on disk. The video's own `ContentIdentifier` is read from its metadata. If it is missing or no image row matches, the video is kept. A row never counts as the still when its `sha256` or `image_hash` equals the video's own, since the same media data is the same video. A differently encoded video with an image extension and a shared ContentIdentifier can still pair. That residual risk is accepted, since the loss is one short clip.
 - **Companion file search without `--db`** (`FindCompanionImagePath()`): looks for a HEIC/HEIF/JPG/JPEG file in the same folder by:
   1. Direct basename match (`IMG_1234.mov` -> `IMG_1234.heic`)

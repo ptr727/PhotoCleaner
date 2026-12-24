@@ -70,7 +70,7 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   (e.g. `.Jpg` -> `.jpg`). An all-uppercase extension such as `.JPG` is kept, except `.MTS`,
   `.M2TS`, and `.M2T`, which are lowercased.
 - **Handles Live Photos**: Removes Apple Live Photo video components. MOV, MP4, and MKV
-  videos <= 1s are removed. An MKV that records no duration is kept. MOV and MP4 videos <= 4s with a companion image are removed when both files share the same
+  videos <= 1s are removed. An MKV that records no duration is checked only once it becomes an MP4. MOV and MP4 videos <= 4s with a companion image are removed when both files share the same
   `ContentIdentifier` EXIF tag. With `--db` the image is found by that tag in the database,
   whatever its name or folder. Without `--db` it is the same-folder file with the same basename,
   or the basename with the `_hevc` suffix stripped.
@@ -570,7 +570,7 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
    1. Rename to canonical MIME extension, correcting mismatches and stripping compound extensions.
    2. Rename mixed-case extension to lowercase.
    3. Delete short or Live Photo video clips. MOV, MP4, and MKV videos <= 1s are deleted.
-      An MKV that records no duration is kept. MOV and MP4 videos <= 4s are deleted when a companion image shares a matching `ContentIdentifier` tag. With `--db`
+      An MKV that records no duration is checked only once it becomes an MP4. MOV and MP4 videos <= 4s are deleted when a companion image shares a matching `ContentIdentifier` tag. With `--db`
       the image is found in the database by that tag. Without it, a direct name match or
       `_hevc`-suffix match in the same folder is used.
    4. Convert legacy or incompatible video formats:
@@ -969,7 +969,7 @@ docker run --rm \
 process database knows a HEIC, HEIF, JPG, or JPEG still with the same Apple `ContentIdentifier`. The video
 is under the Live Photo length bound. File names and date folders do not matter. It also removes a
 video at or under the `--duration` threshold. That covers a clip in any supported video format
-except GIF, which becomes a PNG. An MKV that records no duration is kept. A clip that needs conversion is deleted after `process` converts
+except GIF, which becomes a PNG. An MKV that records no duration is checked only once it becomes an MP4. A clip that needs conversion is deleted after `process` converts
 it. `import` keeps the original and the
 edited rendition. The `-edited` name tells them apart.
 

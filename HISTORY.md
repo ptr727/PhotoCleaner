@@ -31,12 +31,12 @@ Utility to prepare photos and videos for import into photo managers.
   - A remux whose output has fewer streams fails, and the source stays.
   - A converted MKV gets the creation date and no other tag. ExifTool 12.76 shows that date only with `-ee`.
   - `.MTS`, `.M2TS`, and `.M2T` in capitals are lowercased.
-  - A clip at or under `--duration` is now deleted when it is MKV, MTS, or M2TS too. A `.bak` file keeps it unless `--skipbackup` is set.
+  - An MTS or M2TS clip at or under `--duration` is now deleted too, once it is converted. A `.bak` file keeps it unless `--skipbackup` is set.
 - A camera date with a daylight saving flag is now read.
 - `process --datepath` gives a converted video the date in its name or folder when the source holds none, where the output was left undated before.
 - A date held only in `XMP:DateTimeOriginal`, `XMP:DateCreated`, or the IPTC date counts as an embedded date. A day with no time counts too, and reads as midnight.
 - An XMP date that holds a year alone no longer fails the import.
-- A converted video keeps the right moment and the local time when its source date has a time zone offset. An MP4 or MOV from `import` keeps both too.
+- A converted video keeps the right moment and the local time when its source date has a time zone offset.
 - Ctrl+C and SIGTERM stop a run cleanly, and closing the terminal now runs the same cleanup:
   - Each running tool is asked to stop once, and is killed if it has not ended after five seconds. Before, a tool could get the signal twice, or keep running after PhotoCleaner ended.
   - A stopped `verify` removes its Immich container.
