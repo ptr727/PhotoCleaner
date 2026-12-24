@@ -1143,7 +1143,11 @@ flowchart TD
   B14 -->|"no"| B15{"host file still exists?"}
   B15 -->|"no"| B2
   B15 -->|"yes"| B16["Log Immich cannot render, also for a symlink leaving the mount"]
-  B16 --> B17(["Counted Invalid"])
+  B16 --> B22{"--db given?"}
+  B22 -->|"yes"| B23["Database.SetProcessedAsync(): set is_processed to 0"]
+  B23 -->|"exception"| B20
+  B23 --> B17(["Counted Invalid"])
+  B22 -->|"no"| B17
   B14 -->|"yes"| B18{"--db given?"}
   B18 -->|"yes"| B19["Database.SetProcessedAsync(): set is_processed to 1"]
   B19 -->|"exception"| B20(["Exit 1, Error, the run aborts"])

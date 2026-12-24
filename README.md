@@ -690,7 +690,8 @@ that changes the decode or transcode calls also exits `1`, rather than reporting
 `verify` works with Immich 3.4.2 or later, 4.x included. It uses the latest Immich release unless
 `--immichtag` names another image tag. Docker keeps using its local copy of a tag, so run
 `docker pull` on the image to pick up a newer one. A file already verified in `--db` is not checked
-again when the tag changes, so add `--reprocess` after moving to a new Immich version.
+again when the tag changes, so add `--reprocess` after moving to a new Immich version. A file the
+new version cannot render loses its verified state, so later runs check it again.
 
 ## Supported File Types
 

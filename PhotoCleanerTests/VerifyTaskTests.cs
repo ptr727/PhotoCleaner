@@ -1,4 +1,3 @@
-using CliWrap;
 using PhotoCleaner;
 using Serilog.Events;
 
@@ -379,19 +378,10 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
         try
         {
             string image = Path.Combine(workDir, "good.jpg");
-            string video = Path.Combine(workDir, "good.mp4");
             string damaged = Path.Combine(workDir, "damaged.jpg");
-            await CreateMediaAsync("testsrc=s=640x480", ["-frames:v", "1"], image);
-            await CreateMediaAsync("testsrc=s=64x64:r=5:d=1", ["-pix_fmt", "yuv420p"], video);
-            byte[] bytes = await File.ReadAllBytesAsync(
-                image,
-                TestContext.Current.CancellationToken
-            );
-            await File.WriteAllBytesAsync(
-                damaged,
-                bytes[..(bytes.Length / 2)],
-                TestContext.Current.CancellationToken
-            );
+            string video = Path.Combine(workDir, "good.mp4");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.LiveVideoFile), video);
+            await CreateGoodAndDamagedJpegAsync(image, damaged);
 
             VerifyTask task = new(CreateOptions(workDir, tag), null, new SkippedExtensionTracker());
 
@@ -410,10 +400,67 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
         }
     }
 
-    private static async Task CreateMediaAsync(string source, string[] arguments, string output) =>
-        _ = await Cli.Wrap("ffmpeg")
-            .WithArguments(["-v", "error", "-f", "lavfi", "-i", source, .. arguments, output])
-            .ExecuteAsync(TestContext.Current.CancellationToken);
+    [Fact]
+    public async Task ExecuteAsync_ReprocessRejectsVerifiedFile_ClearsVerified()
+    {
+        if (!ImmichImageAvailable())
+        {
+            Assert.Skip(ImageSkipReason);
+            return;
+        }
+
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string damaged = Path.Combine(workDir, "damaged.jpg");
+            await CreateGoodAndDamagedJpegAsync(Path.Combine(workDir, "good.jpg"), damaged);
+            await using Database database = new(Path.Combine(workDir, "Verify.db"));
+            await database.InitializeAsync(TestContext.Current.CancellationToken);
+            IndexTask index = new(CreateOptions(workDir), database, new SkippedExtensionTracker());
+            _ = await index.IndexFileAsync(damaged, TestContext.Current.CancellationToken);
+            await database.SetProcessedAsync(damaged, true, TestContext.Current.CancellationToken);
+
+            VerifyTask task = new(
+                CreateOptions(workDir, reprocess: true),
+                database,
+                new SkippedExtensionTracker()
+            );
+            VerifyTask.Counts counts = await task.ExecuteAsync(
+                [damaged],
+                TestContext.Current.CancellationToken
+            );
+
+            counts.Invalid.Should().Be(1);
+            FileRecord? record = await database.GetByPathAsync(
+                damaged,
+                TestContext.Current.CancellationToken
+            );
+            record!.IsProcessed.Should().BeFalse();
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    private static async Task CreateGoodAndDamagedJpegAsync(string good, string damaged)
+    {
+        await TempDirectoryFixture.RunFfmpegAsync([
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=s=640x480",
+            "-frames:v",
+            "1",
+            good,
+        ]);
+        byte[] bytes = await File.ReadAllBytesAsync(good, TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(
+            damaged,
+            bytes[..(bytes.Length / 2)],
+            TestContext.Current.CancellationToken
+        );
+    }
 
     // Verify only reads, so a file that vanished mid-run means the tree changed underneath it.
     [Fact]
@@ -596,7 +643,8 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
 
     private static CommandLine.Options CreateOptions(
         string path,
-        string tag = VerifyTask.DefaultImmichTag
+        string tag = VerifyTask.DefaultImmichTag,
+        bool reprocess = false
     ) =>
         new()
         {
@@ -614,7 +662,7 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
             DbFile = null,
             Rehash = false,
             ShortVideoDuration = MediaUtilities.ShortVideoDuration,
-            Reprocess = false,
+            Reprocess = reprocess,
             MarkProcessed = false,
             ImmichUrl = null,
             ImmichApiKey = null,

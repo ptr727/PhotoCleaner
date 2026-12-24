@@ -298,6 +298,12 @@ internal sealed class VerifyTask(
 
                 Log.Error("Immich cannot render '{FilePath}': {Error}", host, line.Error);
                 tally.Invalid();
+                if (database is not null)
+                {
+                    await database
+                        .SetProcessedAsync(host, false, cancellationToken)
+                        .ConfigureAwait(false);
+                }
                 continue;
             }
 
@@ -305,7 +311,9 @@ internal sealed class VerifyTask(
             tally.Verified();
             if (database is not null)
             {
-                await database.SetProcessedAsync(host, cancellationToken).ConfigureAwait(false);
+                await database
+                    .SetProcessedAsync(host, true, cancellationToken)
+                    .ConfigureAwait(false);
             }
         }
     }
