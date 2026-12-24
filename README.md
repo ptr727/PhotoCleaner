@@ -407,11 +407,11 @@ that has reached the library stays there, and what was still to be written stays
 
 When PhotoCleaner itself is killed, no cleanup runs. A copied or converted file gets its final name
 only once it is whole and has its date and tags. So the next run starts again from the original.
+Only a kill between the two renames that end a conversion leaves that original as a `.bak` file.
 A kill of `import --db` right after a copy got its name can leave the copy out of the database. When
 the source needs no date or tags written, the next run compares it with the library files that hold
 its name. It skips the source when one is an exact copy. A source that needs them is added again
 with a `_1` suffix.
-Only a kill between the two renames that end a conversion leaves that original as a `.bak` file.
 `import` can leave a copy whose name ends in `.temp` or starts with `.photocleaner-`, and every
 command skips both. With `--move` the date and the tags are written after the move, so a kill can
 leave the file without them. A source on another volume is deleted only once its whole copy has its
