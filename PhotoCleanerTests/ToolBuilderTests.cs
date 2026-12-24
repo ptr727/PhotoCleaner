@@ -361,6 +361,7 @@ public sealed class ToolBuilderTests
             "-DigitalCreationTime=",
             "-QuickTime:CreateDate=2021:05:02 18:01:52",
             "-QuickTime:ModifyDate=2021:05:02 18:01:52",
+            "-Keys:CreationDate=2021:05:02 20:01:52+02:00",
             "-QuickTime:TrackCreateDate=2021:05:02 18:01:52",
             "-QuickTime:MediaCreateDate=2021:05:02 18:01:52",
             SpacedPath

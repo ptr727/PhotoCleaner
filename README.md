@@ -303,6 +303,8 @@ Options:
 
     So an `.avi` that `import --datepath` filed under its default folder format gets that day in
     the `.mp4`. A video date is read as UTC, so a time with no known zone is stored as it stands.
+    When the source date has a time zone offset, the `.mp4` also gets a `Keys:CreationDate` tag that
+    keeps it, so Immich shows the local time.
     An MKV output stores the date as a `DATE_RECORDED` tag, with its offset only when the source date has one.
 - `--date <date>`: optional (`import` only). Sets one creation date on every file in the run. Use it
   for photos of old prints, where the file holds the day it was photographed or sent.

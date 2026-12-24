@@ -2325,9 +2325,11 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
 
     // A camera writes its date in the video stream, with a flag for daylight saving time.
     [Theory]
-    [InlineData('\u0004')]
-    [InlineData('D')]
-    public async Task ExecuteAsync_MtsWithCameraDate_KeepsTheDateAndOffsetInMkv(char zone)
+    [InlineData('\u0004', false)]
+    [InlineData('D', false)]
+    [InlineData('\u0004', true)]
+    [InlineData('D', true)]
+    public async Task ExecuteAsync_MtsWithCameraDate_KeepsTheDateAndOffset(char zone, bool toMp4)
     {
         string workDir = TempDirectoryFixture.CreateWorkDir();
         try
@@ -2337,7 +2339,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             await MakeClipAsync(
                 source,
                 [
-                    .. s_lpcmSound,
+                    .. toMp4 ? s_ac3Sound : s_lpcmSound,
                     "-bsf:v",
                     $"filter_units=remove_types=6,h264_metadata=sei_user_data=17ee8c60f84d11d98cd60800200c9a66+{cameraDate}",
                     .. s_cameraStream,
@@ -2347,9 +2349,26 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             (ProcessTask.ProcessResult result, _) = await CreateContext(source);
 
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
-            (await ReadMkvDateAsync(Path.Combine(workDir, "clip.mkv")))
+            if (!toMp4)
+            {
+                (await ReadMkvDateAsync(Path.Combine(workDir, "clip.mkv")))
+                    .Should()
+                    .Be("2024:08:07 10:11:12+02:00");
+                return;
+            }
+            BufferedCommandResult dates = await Cli.Wrap("exiftool")
+                .WithArguments([
+                    "-s3",
+                    "-QuickTime:CreateDate",
+                    "-Keys:CreationDate",
+                    Path.Combine(workDir, "clip.mp4"),
+                ])
+                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+            dates
+                .StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => line.Trim())
                 .Should()
-                .Be("2024:08:07 10:11:12+02:00");
+                .Equal("2024:08:07 08:11:12", "2024:08:07 10:11:12+02:00");
         }
         finally
         {
