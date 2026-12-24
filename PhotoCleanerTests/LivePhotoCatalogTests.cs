@@ -131,13 +131,13 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             );
             File.Move(heifPath, heicPath);
 
-            ProcessTask.ProcessResult result = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(videoPath),
                 db,
                 null,
-                [],
-                new SkippedExtensionTracker(),
+                new ProcessRunState(),
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
 
@@ -326,13 +326,13 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             File.Move(stalePath, videoPath);
 
             // Act
-            ProcessTask.ProcessResult result = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(videoPath),
                 db,
                 null,
-                [],
-                new SkippedExtensionTracker(),
+                new ProcessRunState(),
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
 
@@ -372,22 +372,22 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             );
 
             // Act
-            ProcessTask.ProcessResult stillResult = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult stillResult, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(stillPath),
                 db,
                 trashDb,
-                [],
-                new SkippedExtensionTracker(),
+                new ProcessRunState(),
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
-            ProcessTask.ProcessResult videoResult = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult videoResult, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(videoPath),
                 db,
                 trashDb,
-                [],
-                new SkippedExtensionTracker(),
+                new ProcessRunState(),
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
 
@@ -421,26 +421,26 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             await cataloged.InitializeAsync(TestContext.Current.CancellationToken);
 
             // Act - judged with no still row, then after the catalog batch phase one runs
-            ProcessTask.ProcessResult before = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult before, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(videoPath),
                 uncataloged,
                 null,
-                [],
-                new SkippedExtensionTracker(),
+                new ProcessRunState(),
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
             _ = await new IndexTask(options, cataloged, new SkippedExtensionTracker()).ExecuteAsync(
                 [videoPath, stillPath],
                 TestContext.Current.CancellationToken
             );
-            ProcessTask.ProcessResult after = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult after, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(videoPath),
                 cataloged,
                 null,
-                [],
-                new SkippedExtensionTracker(),
+                new ProcessRunState(),
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
 
@@ -474,13 +474,13 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             );
 
             // Act
-            ProcessTask.ProcessResult result = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(videoPath),
                 db,
                 null,
-                [],
-                new SkippedExtensionTracker(),
+                new ProcessRunState(),
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
 
@@ -536,6 +536,53 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             exitCode.Should().Be(0);
             File.Exists(videoPath).Should().BeFalse();
             File.Exists(videoPath + ".bak").Should().BeTrue();
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Theory]
+    [InlineData("IMG_1234.mp4", "IMG_1234.png")]
+    [InlineData("IMG_1234_HEVC.mp4", "IMG_1234.png")]
+    [InlineData("IMG_1234.mp4", "IMG_1234.png.dng")]
+    public async Task ProcessCommand_NoDatabaseStillHasWrongExtension_DeletesTheLiveVideo(
+        string videoName,
+        string stillName
+    )
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            // The still pairs only under its real extension, so its rename has to come before the video
+            string videoPath = Path.Combine(workDir, videoName);
+            await CreateVideoAsync(videoPath, "uuid-order");
+            string taggedPath = Path.Combine(workDir, "tagged.mp4");
+            await CreateStillAsync(taggedPath, "uuid-order");
+            byte[] still = await File.ReadAllBytesAsync(
+                taggedPath,
+                TestContext.Current.CancellationToken
+            );
+            File.Delete(taggedPath);
+            // The major brand at offset 8 is what makes exiftool report HEIC
+            "heic"u8.CopyTo(still.AsSpan(8));
+            await File.WriteAllBytesAsync(
+                Path.Combine(workDir, stillName),
+                still,
+                TestContext.Current.CancellationToken
+            );
+
+            int exitCode = await new ProcessCommand(
+                CreateOptions(workDir, null),
+                CancellationToken.None,
+                TestContext.Current.CancellationToken
+            ).ExecuteAsync();
+
+            exitCode.Should().Be(ExitCode.Success);
+            File.Exists(videoPath).Should().BeFalse();
+            File.Exists(videoPath + ".bak").Should().BeTrue();
+            File.Exists(Path.Combine(workDir, "IMG_1234.heic")).Should().BeTrue();
         }
         finally
         {
@@ -618,13 +665,13 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
                 }
 
                 // Act
-                ProcessTask.ProcessResult result = await ProcessTask.ExecuteAsync(
+                (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
                     options,
                     new FileInfo(videoPath),
                     useDatabase ? db : null,
                     null,
-                    [],
-                    new SkippedExtensionTracker(),
+                    new ProcessRunState(),
+                    CancellationToken.None,
                     TestContext.Current.CancellationToken
                 );
 

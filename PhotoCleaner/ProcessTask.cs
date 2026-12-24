@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using CliWrap;
 using CliWrap.Buffered;
 
@@ -9,9 +8,7 @@ internal sealed class ProcessTask(
     FileInfo fileInfo,
     Database? database,
     TrashDatabase? trashDatabase,
-    ConcurrentBag<string> reProcessNames,
-    SkippedExtensionTracker skippedExtensions,
-    ConcurrentDictionary<string, string> convertedOutputs,
+    ProcessRunState runState,
     CancellationToken killToken,
     CancellationToken cancellationToken
 )
@@ -28,14 +25,16 @@ internal sealed class ProcessTask(
         Invalid,
     }
 
-    internal string ExifToolCommand { get; init; } = "exiftool";
+    // The rerun path is set only for a reprocess, and names the file the next pass starts from.
+    internal sealed record ProcessOutcome(ProcessResult Result, string? RerunPath = null);
 
-    private ExifToolJson? _exifToolJson;
-    private string? _preProcessSha256;
-    private bool _modified;
-    private bool _reprocess;
-    private bool _deleted;
-    private bool _wouldModify;
+    // The open database and the file's row key travel together, so a step cannot hold one without the other.
+    private sealed record CatalogEntry(Database Database, string Sha256);
+
+    // A live video named with this suffix pairs with the still that has the rest of its name.
+    internal const string HevcSuffix = "_hevc";
+
+    internal string ExifToolCommand { get; init; } = "exiftool";
 
     private static readonly FrozenSet<string> s_remuxExtensions = new[]
     {
@@ -55,7 +54,7 @@ internal sealed class ProcessTask(
         ".mov",
         ".mp4",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-    private static readonly FrozenSet<string> s_liveVideoExtensions = new[]
+    internal static readonly FrozenSet<string> s_liveVideoExtensions = new[]
     {
         ".mp4",
         ".mov",
@@ -68,36 +67,12 @@ internal sealed class ProcessTask(
         ".jpeg", // Non-canonical version required, matching file may not yet have been normalized
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    public static Task<ProcessResult> ExecuteAsync(
+    public static Task<ProcessOutcome> ExecuteAsync(
         CommandLine.Options options,
         FileInfo fileInfo,
         Database? database,
         TrashDatabase? trashDatabase,
-        ConcurrentBag<string> reProcessNames,
-        SkippedExtensionTracker skippedExtensions,
-        CancellationToken cancellationToken = default
-    ) =>
-        ExecuteAsync(
-            options,
-            fileInfo,
-            database,
-            trashDatabase,
-            reProcessNames,
-            skippedExtensions,
-            new ConcurrentDictionary<string, string>(),
-            CancellationToken.None,
-            cancellationToken
-        );
-
-    // The converted outputs are this run's record, which lets a cull delete its own output without a backup.
-    public static Task<ProcessResult> ExecuteAsync(
-        CommandLine.Options options,
-        FileInfo fileInfo,
-        Database? database,
-        TrashDatabase? trashDatabase,
-        ConcurrentBag<string> reProcessNames,
-        SkippedExtensionTracker skippedExtensions,
-        ConcurrentDictionary<string, string> convertedOutputs,
+        ProcessRunState runState,
         CancellationToken killToken,
         CancellationToken cancellationToken
     )
@@ -107,46 +82,48 @@ internal sealed class ProcessTask(
             fileInfo,
             database,
             trashDatabase,
-            reProcessNames,
-            skippedExtensions,
-            convertedOutputs,
+            runState,
             killToken,
             cancellationToken
         );
         return processTask.ExecuteAsync();
     }
 
-    internal async Task<ProcessResult> ExecuteAsync()
+    internal async Task<ProcessOutcome> ExecuteAsync()
     {
         // Skip files that no longer exist
         if (!fileInfo.Exists)
         {
             Log.Warning("Skipping file that no longer exists: '{FilePath}'", fileInfo.FullName);
-            return ProcessResult.Success;
+            return new(ProcessResult.Success);
         }
 
         // Skip non-media files
         if (!MediaUtilities.SupportedExtensions.Contains(fileInfo.Extension))
         {
             Log.Warning("Skipping non-media file: '{FilePath}'", fileInfo.FullName);
-            skippedExtensions.Track(fileInfo.Extension);
-            return ProcessResult.UnknownExtension;
+            runState.SkippedExtensions.Track(fileInfo.Extension);
+            return new(ProcessResult.UnknownExtension);
         }
 
         // Hash file before any modification for DB deduplication
-        string? preProcessHash = null;
+        CatalogEntry? catalogEntry = null;
         if (database is not null)
         {
-            IndexTask indexTask = new(options, database, skippedExtensions, killToken: killToken);
+            IndexTask indexTask = new(
+                options,
+                database,
+                runState.SkippedExtensions,
+                killToken: killToken
+            );
             (IndexStatus status, string sha256, string sha1, bool wasProcessed) = await indexTask
                 .IndexFileAsync(fileInfo.FullName, cancellationToken)
                 .ConfigureAwait(false);
-            preProcessHash = sha256;
-            _preProcessSha256 = sha256;
+            catalogEntry = new(database, sha256);
             Log.Debug(
                 "File '{FilePath}' has pre-process SHA-256 '{Sha256}'",
                 fileInfo.FullName,
-                preProcessHash
+                sha256
             );
 
             // Deletes files whose SHA-1 matches an asset already trashed in Immich.
@@ -175,58 +152,54 @@ internal sealed class ProcessTask(
                 Log.Information(
                     "Skipping already processed '{FilePath}' with SHA-256 '{Sha256}'",
                     fileInfo.FullName,
-                    preProcessHash
+                    sha256
                 );
-                return ProcessResult.Skipped;
+                return new(ProcessResult.Skipped);
             }
         }
 
         // Get exiftool info
-        _exifToolJson = await MediaUtilities
+        ExifToolJson metadata = await MediaUtilities
             .GetExifToolJsonAsync(fileInfo.FullName, killToken, cancellationToken)
-            .ConfigureAwait(false);
+            .ConfigureAwait(false)
+            ?? throw new InvalidOperationException(
+                $"exiftool returned no metadata for '{fileInfo.FullName}'"
+            );
 
-        if (!CheckExifToolValidation())
+        if (!CheckExifToolValidation(metadata))
         {
-            return ProcessResult.Invalid;
+            return new(ProcessResult.Invalid);
         }
 
-        // Process files
-        bool completed =
-            RenameMismatchedMimeExtensions()
-            && RenameMixedCaseExtensions()
-            && await DeleteLivePhotosAsync().ConfigureAwait(false)
-            && await ConvertVideoAsync().ConfigureAwait(false)
-            && WarnDngVersion();
-        ProcessResult result = completed
-            ? _modified
-                ? ProcessResult.Modified
-                : ProcessResult.Success
-            : _reprocess
-                ? ProcessResult.Reprocess
-                : _deleted
-                    ? ProcessResult.Deleted
-                    : _wouldModify
-                        ? ProcessResult.Modified
-                        : ProcessResult.Failure;
+        // Each step returns null to pass the file on, and the first outcome ends the pass.
+        ProcessOutcome? outcome = RenameMismatchedMimeExtensions(metadata)
+            ?? RenameMixedCaseExtensions()
+            ?? await DeleteLivePhotosAsync(metadata, catalogEntry).ConfigureAwait(false)
+            ?? await ConvertVideoAsync(metadata).ConfigureAwait(false);
+        if (outcome is not null)
+        {
+            return outcome;
+        }
+
+        WarnDngVersion(metadata);
 
         // Record terminal results in DB so re-runs skip already processed files
-        if (preProcessHash is not null && completed)
+        if (catalogEntry is not null)
         {
             Log.Debug(
                 "Recording processed file in database: '{FilePath}' with SHA-256 '{Sha256}'",
                 fileInfo.FullName,
-                preProcessHash
+                catalogEntry.Sha256
             );
-            await database!
-                .SetProcessedAsync(fileInfo.FullName, true, cancellationToken)
+            await catalogEntry
+                .Database.SetProcessedAsync(fileInfo.FullName, true, cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        return result;
+        return new(ProcessResult.Success);
     }
 
-    private async Task<ProcessResult?> TryDeleteIfTrashedAsync(string sha1, string? imageHash)
+    private async Task<ProcessOutcome?> TryDeleteIfTrashedAsync(string sha1, string? imageHash)
     {
         if (await trashDatabase!.Sha1ExistsAsync(sha1, cancellationToken).ConfigureAwait(false))
         {
@@ -255,27 +228,27 @@ internal sealed class ProcessTask(
 
         if (options.DryRun)
         {
-            return ProcessResult.Deleted;
+            return new(ProcessResult.Deleted);
         }
 
         if (MediaUtilities.TryDeleteFile(fileInfo.FullName) is { } failure)
         {
             Log.Error(failure, "Failed to delete trashed file: '{FilePath}'", fileInfo.FullName);
-            return ProcessResult.Failure;
+            return new(ProcessResult.Failure);
         }
 
         // A later file taking this name must not read as this run's converted output.
-        _ = convertedOutputs.TryRemove(fileInfo.FullName, out _);
+        _ = runState.ConvertedOutputs.TryRemove(fileInfo.FullName, out _);
 
         // The row stays, since a Live video pairs against the cataloged ContentIdentifier of a deleted still.
-        return ProcessResult.Deleted;
+        return new(ProcessResult.Deleted);
     }
 
-    private bool RenameMixedCaseExtensions()
+    private ProcessOutcome? RenameMixedCaseExtensions()
     {
         if (!IsMixedCaseExtension(fileInfo.Extension.AsSpan()))
         {
-            return true;
+            return null;
         }
 
         Log.Warning(
@@ -285,12 +258,10 @@ internal sealed class ProcessTask(
         );
         if (options.DryRun)
         {
-            _wouldModify = true;
-            return false;
+            return new(ProcessResult.Modified);
         }
 
         // Rename using lowercase extensions
-        _modified = true;
         string outputFile = Path.ChangeExtension(
             fileInfo.FullName,
             fileInfo.Extension.ToLowerInvariant()
@@ -301,25 +272,25 @@ internal sealed class ProcessTask(
         return ReProcess(outputFile);
     }
 
-    private bool RenameMismatchedMimeExtensions()
+    private ProcessOutcome? RenameMismatchedMimeExtensions(ExifToolJson metadata)
     {
         // Use the canonical extension reported by exiftool for this file's actual content
-        if (string.IsNullOrEmpty(_exifToolJson!.FileTypeExtension))
+        if (string.IsNullOrEmpty(metadata.FileTypeExtension))
         {
             Log.Warning(
                 "No FileTypeExtension returned by exiftool for '{FilePath}'; skipping extension check",
                 fileInfo.FullName
             );
-            return true;
+            return null;
         }
         Log.Debug(
             "Exiftool MIME details for '{FilePath}': '{FileDetails}'",
             fileInfo.FullName,
-            _exifToolJson.FileDetails
+            metadata.FileDetails
         );
 
         // Only rename if extensions is in process list
-        string expectedExtension = "." + _exifToolJson!.FileTypeExtension.ToLowerInvariant();
+        string expectedExtension = "." + metadata.FileTypeExtension.ToLowerInvariant();
         if (!MediaUtilities.SupportedExtensions.Contains(expectedExtension))
         {
             Log.Warning(
@@ -327,14 +298,14 @@ internal sealed class ProcessTask(
                 expectedExtension,
                 fileInfo.FullName
             );
-            return true;
+            return null;
         }
 
         // Get the normalized media extension for the file
         GetFileMediaExtension(fileInfo.FullName, out string baseName, out string mediaExtension);
         if (string.Equals(mediaExtension, expectedExtension, StringComparison.OrdinalIgnoreCase))
         {
-            return true;
+            return null;
         }
 
         Log.Warning(
@@ -345,13 +316,11 @@ internal sealed class ProcessTask(
         );
         if (options.DryRun)
         {
-            _wouldModify = true;
-            return false;
+            return new(ProcessResult.Modified);
         }
 
         // Rename extension to match exiftool's canonical extension
         // Note; no backup is taken, undo cannot restore
-        _modified = true;
         string outputFile = RenameToFreeName(fileInfo.FullName, baseName + expectedExtension);
 
         // Queue renamed file for further processing
@@ -454,12 +423,15 @@ internal sealed class ProcessTask(
             || duration <= options.ShortVideoDuration;
     }
 
-    private async Task<bool> DeleteLivePhotosAsync()
+    private async Task<ProcessOutcome?> DeleteLivePhotosAsync(
+        ExifToolJson metadata,
+        CatalogEntry? catalogEntry
+    )
     {
         // Live photos are MOV or MP4 about ~3s long with a matching HEIC, HEIF, or JPEG file
         if (!s_liveVideoExtensions.Contains(fileInfo.Extension))
         {
-            return true;
+            return null;
         }
 
         // Short videos, always delete
@@ -471,29 +443,21 @@ internal sealed class ProcessTask(
                 duration,
                 fileInfo.FullName
             );
-            if (options.DryRun)
-            {
-                _deleted = true;
-                return false;
-            }
-
-            _modified = true;
-            _deleted = true;
-            CullFile();
-            return false;
+            return DeleteVideo();
         }
 
         // With a database the still is found by ContentIdentifier, whatever its name or folder
-        if (database is not null)
+        if (catalogEntry is not null)
         {
-            return await DeleteLiveVideoByCatalogAsync(duration).ConfigureAwait(false);
+            return await DeleteLiveVideoByCatalogAsync(metadata, catalogEntry, duration)
+                .ConfigureAwait(false);
         }
 
         // No matching image candidate then skip
         string? companionPath = FindCompanionImagePath();
         if (companionPath == null)
         {
-            return true;
+            return null;
         }
 
         // Long videos
@@ -505,11 +469,11 @@ internal sealed class ProcessTask(
                 duration,
                 fileInfo.FullName
             );
-            return true;
+            return null;
         }
 
         // Verify ContentIdentifier tags match to confirm this is a live photo pair
-        string? videoContentId = _exifToolJson?.ContentIdentifier;
+        string? videoContentId = metadata.ContentIdentifier;
         string? imageContentId = (
             await MediaUtilities
                 .GetExifToolJsonAsync(companionPath, killToken, cancellationToken)
@@ -532,7 +496,7 @@ internal sealed class ProcessTask(
                 "Cannot confirm live photo pair, ContentIdentifier missing: '{FilePath}'",
                 fileInfo.FullName
             );
-            return true;
+            return null;
         }
 
         if (!string.Equals(videoContentId, imageContentId, StringComparison.Ordinal))
@@ -541,7 +505,7 @@ internal sealed class ProcessTask(
                 "ContentIdentifier mismatch, not a live photo pair: '{FilePath}'",
                 fileInfo.FullName
             );
-            return true;
+            return null;
         }
 
         // Delete live video with confirmed matching image
@@ -550,30 +514,34 @@ internal sealed class ProcessTask(
             duration,
             fileInfo.FullName
         );
-        return DeleteLiveVideo();
+        return DeleteVideo();
     }
 
-    private async Task<bool> DeleteLiveVideoByCatalogAsync(double duration)
+    private async Task<ProcessOutcome?> DeleteLiveVideoByCatalogAsync(
+        ExifToolJson metadata,
+        CatalogEntry catalogEntry,
+        double duration
+    )
     {
         // The row of a still whose file is gone still pairs, since the catalog outlives the file
-        string? videoContentId = _exifToolJson?.ContentIdentifier;
+        string? videoContentId = metadata.ContentIdentifier;
         if (string.IsNullOrEmpty(videoContentId))
         {
             Log.Debug(
                 "No ContentIdentifier, not a live photo video: '{FilePath}'",
                 fileInfo.FullName
             );
-            return true;
+            return null;
         }
 
-        FileRecord? videoRecord = await database!
-            .GetByPathAsync(fileInfo.FullName, cancellationToken)
+        FileRecord? videoRecord = await catalogEntry
+            .Database.GetByPathAsync(fileInfo.FullName, cancellationToken)
             .ConfigureAwait(false);
-        string? imagePath = await database
-            .FindImagePathByContentIdentifierAsync(
+        string? imagePath = await catalogEntry
+            .Database.FindImagePathByContentIdentifierAsync(
                 videoContentId,
                 s_liveVideoImageExtensions,
-                _preProcessSha256,
+                catalogEntry.Sha256,
                 videoRecord?.ImageHash,
                 cancellationToken
             )
@@ -585,7 +553,7 @@ internal sealed class ProcessTask(
                 videoContentId,
                 fileInfo.FullName
             );
-            return true;
+            return null;
         }
 
         if (duration >= MediaUtilities.LiveVideoDuration)
@@ -597,7 +565,7 @@ internal sealed class ProcessTask(
                 imagePath,
                 fileInfo.FullName
             );
-            return true;
+            return null;
         }
 
         Log.Warning(
@@ -606,21 +574,17 @@ internal sealed class ProcessTask(
             imagePath,
             fileInfo.FullName
         );
-        return DeleteLiveVideo();
+        return DeleteVideo();
     }
 
-    private bool DeleteLiveVideo()
+    private ProcessOutcome DeleteVideo()
     {
-        if (options.DryRun)
+        if (!options.DryRun)
         {
-            _deleted = true;
-            return false;
+            CullFile();
         }
 
-        _modified = true;
-        _deleted = true;
-        CullFile();
-        return false;
+        return new(ProcessResult.Deleted);
     }
 
     // An output converted earlier in this run keeps its original in a backup, so it needs no backup of its own.
@@ -632,7 +596,7 @@ internal sealed class ProcessTask(
             return;
         }
 
-        if (convertedOutputs.TryRemove(fileInfo.FullName, out string? marker))
+        if (runState.ConvertedOutputs.TryRemove(fileInfo.FullName, out string? marker))
         {
             Log.Information(
                 "Deleting converted output '{FilePath}', its original stays in '{BackupPath}'",
@@ -650,7 +614,7 @@ internal sealed class ProcessTask(
         _ = BackupFile(fileInfo.FullName, false);
     }
 
-    private async Task<bool> ConvertVideoAsync()
+    private async Task<ProcessOutcome?> ConvertVideoAsync(ExifToolJson metadata)
     {
         // Output to temp file
         string tempFile = Path.ChangeExtension(fileInfo.FullName, ".temp");
@@ -740,7 +704,7 @@ internal sealed class ProcessTask(
             // Only if audio is PCM
             if (!await IsPcmAudioAsync().ConfigureAwait(false))
             {
-                return true;
+                return null;
             }
 
             // Reencode audio and remux video
@@ -770,12 +734,11 @@ internal sealed class ProcessTask(
         else
         {
             // Nothing to do
-            return true;
+            return null;
         }
         if (options.DryRun)
         {
-            _wouldModify = true;
-            return false;
+            return new(ProcessResult.Modified);
         }
 
         DateTime sourceLastWriteTimeUtc = fileInfo.LastWriteTimeUtc;
@@ -798,19 +761,21 @@ internal sealed class ProcessTask(
                 .ConfigureAwait(false);
 
             // The original moves aside to a backup name in both modes, so the output can take its name.
-            _modified = true;
             string sourceForMetadata = BackupFile(fileInfo.FullName, false);
 
             // A failure before the metadata writes land returns the original to its own name.
             // An output that cannot be removed keeps both files, and the error names them.
             // The original is deleted only after every metadata write to the output has landed.
             string? placedOutput = null;
+            string? reservedName = null;
             string? failure;
             try
             {
-                string target = MediaUtilities.GetUniqueFileName(
-                    Path.ChangeExtension(fileInfo.FullName, outputExtension)
+                string target = runState.ReserveFreeName(
+                    Path.ChangeExtension(fileInfo.FullName, outputExtension),
+                    File.Exists
                 );
+                reservedName = target;
                 if (!options.SkipBackup)
                 {
                     await File.WriteAllTextAsync(
@@ -823,7 +788,11 @@ internal sealed class ProcessTask(
                 RenameFile(tempFile, target);
                 placedOutput = target;
 
-                failure = await WriteConvertedMetadataAsync(sourceForMetadata, placedOutput)
+                failure = await WriteConvertedMetadataAsync(
+                        metadata,
+                        sourceForMetadata,
+                        placedOutput
+                    )
                     .ConfigureAwait(false);
                 if (failure is null && options.SkipBackup)
                 {
@@ -835,6 +804,13 @@ internal sealed class ProcessTask(
                 RollBackConversion(sourceForMetadata, placedOutput);
                 throw;
             }
+            finally
+            {
+                if (reservedName is not null)
+                {
+                    runState.ReleaseName(reservedName);
+                }
+            }
             string outputFile = placedOutput;
             if (failure is not null)
             {
@@ -845,7 +821,7 @@ internal sealed class ProcessTask(
                     failure
                 );
                 RollBackConversion(sourceForMetadata, outputFile);
-                return false;
+                return new(ProcessResult.Failure);
             }
 
             if (options.SkipBackup)
@@ -878,9 +854,9 @@ internal sealed class ProcessTask(
     }
 
     // Roughly three quarters of healthy files carry validation warnings, so only errors fail a file.
-    private bool CheckExifToolValidation()
+    private bool CheckExifToolValidation(ExifToolJson metadata)
     {
-        (int errors, int warnings) = ExifToolJson.ParseValidate(_exifToolJson!.Validate);
+        (int errors, int warnings) = ExifToolJson.ParseValidate(metadata.Validate);
         if (errors == 0)
         {
             if (warnings > 0)
@@ -889,7 +865,7 @@ internal sealed class ProcessTask(
                     "exiftool validation reported {WarningCount} warning(s) for '{FilePath}': {Validate}",
                     warnings,
                     fileInfo.FullName,
-                    _exifToolJson.Validate
+                    metadata.Validate
                 );
             }
             return true;
@@ -899,33 +875,35 @@ internal sealed class ProcessTask(
             "exiftool validation reported {ErrorCount} error(s) for '{FilePath}': {Validate} {Error}",
             errors,
             fileInfo.FullName,
-            _exifToolJson.Validate,
-            _exifToolJson.ExifToolError
+            metadata.Validate,
+            metadata.ExifToolError
         );
         return false;
     }
 
-    private bool WarnDngVersion()
+    private void WarnDngVersion(ExifToolJson metadata)
     {
         if (!fileInfo.Extension.Equals(".dng", StringComparison.OrdinalIgnoreCase))
         {
-            return true;
+            return;
         }
 
-        if (ExifToolJson.IsDngVersionNewer(_exifToolJson!.EXIFDNGVersion))
+        if (ExifToolJson.IsDngVersionNewer(metadata.EXIFDNGVersion))
         {
             Log.Warning(
                 "DNG version {DngVersion} is newer than v1.4, file may not render correctly: '{FilePath}'",
-                _exifToolJson!.EXIFDNGVersion,
+                metadata.EXIFDNGVersion,
                 fileInfo.FullName
             );
         }
-
-        return true;
     }
 
     // Returns why a write failed, or null once the metadata copy and the created date have landed.
-    private async Task<string?> WriteConvertedMetadataAsync(string sourceFile, string outputFile)
+    private async Task<string?> WriteConvertedMetadataAsync(
+        ExifToolJson metadata,
+        string sourceFile,
+        string outputFile
+    )
     {
         Log.Debug(
             "exiftool: Copying metadata from '{SourcePath}' to '{DestinationPath}'",
@@ -941,7 +919,7 @@ internal sealed class ProcessTask(
                 cancellationToken
             )
             .ConfigureAwait(false);
-        string? createdDate = _exifToolJson!.GetDateString() ?? InferCreatedDate();
+        string? createdDate = metadata.GetDateString() ?? InferCreatedDate();
         if (failure is null && !string.IsNullOrEmpty(createdDate))
         {
             failure = await MediaUtilities
@@ -990,7 +968,7 @@ internal sealed class ProcessTask(
     private async Task RecordConvertedOutputAsync(string backupFile, string outputFile)
     {
         string marker = backupFile + UndoTask.MarkerExtension;
-        if (convertedOutputs.TryRemove(fileInfo.FullName, out string? originalMarker))
+        if (runState.ConvertedOutputs.TryRemove(fileInfo.FullName, out string? originalMarker))
         {
             await File.WriteAllTextAsync(originalMarker, outputFile, cancellationToken)
                 .ConfigureAwait(false);
@@ -1000,7 +978,7 @@ internal sealed class ProcessTask(
             marker = originalMarker;
         }
 
-        convertedOutputs[outputFile] = marker;
+        runState.ConvertedOutputs[outputFile] = marker;
     }
 
     // Puts the original back under its own name, so the next run converts it from the start.
@@ -1029,13 +1007,10 @@ internal sealed class ProcessTask(
         }
     }
 
-    private bool ReProcess(string fileName)
+    private static ProcessOutcome ReProcess(string fileName)
     {
-        // Queue file for further processing
         Log.Information("Queuing '{FilePath}' for further processing", fileName);
-        reProcessNames.Add(fileName);
-        _reprocess = true;
-        return false;
+        return new(ProcessResult.Reprocess, fileName);
     }
 
     internal static string GetBackupFileName(string fileName)
@@ -1071,23 +1046,29 @@ internal sealed class ProcessTask(
         return backupFileName;
     }
 
-    private static string RenameToFreeName(string sourceFileName, string targetFileName)
+    private string RenameToFreeName(string sourceFileName, string targetFileName)
     {
         // A file already holding the target name is never displaced, the renamed file takes the next free name.
-        if (!IsNameTaken(sourceFileName, targetFileName))
-        {
-            RenameFile(sourceFileName, targetFileName);
-            return targetFileName;
-        }
-
-        string freeFileName = MediaUtilities.GetUniqueFileName(targetFileName);
-        Log.Warning(
-            "Name '{TargetPath}' is taken by another file, renaming '{SourcePath}' to '{FreePath}' instead",
-            targetFileName,
-            sourceFileName,
-            freeFileName
+        string freeFileName = runState.ReserveFreeName(targetFileName, candidate =>
+            IsNameTaken(sourceFileName, candidate)
         );
-        RenameFile(sourceFileName, freeFileName);
+        try
+        {
+            if (!string.Equals(freeFileName, targetFileName, StringComparison.Ordinal))
+            {
+                Log.Warning(
+                    "Name '{TargetPath}' is taken by another file, renaming '{SourcePath}' to '{FreePath}' instead",
+                    targetFileName,
+                    sourceFileName,
+                    freeFileName
+                );
+            }
+            RenameFile(sourceFileName, freeFileName);
+        }
+        finally
+        {
+            runState.ReleaseName(freeFileName);
+        }
         return freeFileName;
     }
 
@@ -1144,10 +1125,10 @@ internal sealed class ProcessTask(
 
         // For example, IMG_1234_HEVC.mov -> IMG_1234.heic / IMG_1234.HEIC
         string nameNoExt = Path.GetFileNameWithoutExtension(fileInfo.FullName);
-        if (nameNoExt.EndsWith("_hevc", StringComparison.OrdinalIgnoreCase))
+        if (nameNoExt.EndsWith(HevcSuffix, StringComparison.OrdinalIgnoreCase))
         {
             string dir = fileInfo.DirectoryName!;
-            string stripped = nameNoExt[..^"_hevc".Length];
+            string stripped = nameNoExt[..^HevcSuffix.Length];
             foreach (string extension in s_liveVideoImageExtensions)
             {
                 string candidate = Path.Combine(dir, stripped + extension);

@@ -97,7 +97,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.WriteAllBytes(filePath, []);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.UnknownExtension);
@@ -128,7 +128,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), filePath);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
@@ -153,7 +153,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), filePath);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
@@ -178,7 +178,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), filePath);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
@@ -203,7 +203,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), filePath);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
@@ -239,7 +239,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallPngFile), takenPath);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(
+            (ProcessTask.ProcessResult result, _) = await CreateContext(
                 filePath,
                 skipBackup: skipBackup
             );
@@ -285,7 +285,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), filePath);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(
+            (ProcessTask.ProcessResult result, _) = await CreateContext(
                 filePath,
                 skipBackup: skipBackup
             );
@@ -313,7 +313,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.ShortVideoFile), filePath);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Deleted);
@@ -342,16 +342,15 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 TestContext.Current.CancellationToken
             );
             await File.WriteAllTextAsync(marker, filePath, TestContext.Current.CancellationToken);
-            ConcurrentDictionary<string, string> converted = new() { [filePath] = marker };
+            ProcessRunState run = new();
+            run.ConvertedOutputs[filePath] = marker;
 
-            ProcessTask.ProcessResult result = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
                 CreateOptions(),
                 new FileInfo(filePath),
                 null,
                 null,
-                [],
-                new SkippedExtensionTracker(),
-                converted,
+                run,
                 CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
@@ -361,7 +360,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Exists(filePath + ".bak").Should().BeFalse();
             File.Exists(marker).Should().BeFalse();
             File.Exists(originalBackup).Should().BeTrue();
-            converted.Should().BeEmpty();
+            run.ConvertedOutputs.Should().BeEmpty();
         }
         finally
         {
@@ -389,7 +388,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 TestContext.Current.CancellationToken
             );
 
-            ProcessTask.ProcessResult result = await RunWithRecord(filePath, new());
+            (ProcessTask.ProcessResult result, _) = await RunWithRecord(filePath, new());
 
             result.Should().Be(ProcessTask.ProcessResult.Deleted);
             File.Exists(filePath + ".bak").Should().BeTrue();
@@ -417,7 +416,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             await SetContentIdentifierAsync(imagePath, "test-uuid-livephoto");
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(videoPath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(videoPath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Deleted);
@@ -446,7 +445,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             await SetContentIdentifierAsync(imagePath, "test-uuid-hevc");
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(videoPath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(videoPath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Deleted);
@@ -475,7 +474,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             await SetContentIdentifierAsync(imagePath, "uuid-image-BBB");
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(videoPath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(videoPath);
 
             // Assert - mismatch means not a live pair, video kept
             result.Should().Be(ProcessTask.ProcessResult.Success);
@@ -501,7 +500,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), imagePath);
 
             // Act - no ContentIdentifier set on either file
-            ProcessTask.ProcessResult result = await CreateContext(videoPath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(videoPath);
 
             // Assert - cannot confirm pair without ContentIdentifier, video kept
             result.Should().Be(ProcessTask.ProcessResult.Success);
@@ -529,7 +528,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             await SetContentIdentifierAsync(imagePath, "test-uuid-long");
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(videoPath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(videoPath);
 
             // Assert - long video is always kept regardless of ContentIdentifier match
             result.Should().Be(ProcessTask.ProcessResult.Success);
@@ -552,7 +551,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.LiveVideoFile), videoPath);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(videoPath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(videoPath);
 
             // Assert - no matching image candidate, so video is kept
             result.Should().Be(ProcessTask.ProcessResult.Success);
@@ -578,7 +577,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
 
             // For MPEG-TS, exiftool returns "m2t", so the first pass renames and re-queues.
             // The remux to .mp4 happens on the second pass.
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
@@ -603,7 +602,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
 
             // For MPEG-TS, exiftool returns "m2t", so the first pass renames and re-queues.
             // The remux to .mp4 happens on the second pass.
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
@@ -627,7 +626,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.MkvFile), filePath);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
@@ -653,7 +652,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.AviFile), filePath);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
@@ -677,7 +676,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.WmvFile), filePath);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
@@ -701,7 +700,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.ThreeGpFile), filePath);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
@@ -725,7 +724,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.GifFile), filePath);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
@@ -753,7 +752,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.WriteAllBytes(canonicalMp4, []);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(gifPath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(gifPath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
@@ -795,7 +794,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.GifFile), filePath);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath, skipBackup: true);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath, skipBackup: true);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
@@ -842,12 +841,12 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 ])
                 .ExecuteAsync(TestContext.Current.CancellationToken);
 
-            ProcessTask.ProcessResult result = await CreateContext(
+            (ProcessTask.ProcessResult result, _) = await CreateContext(
                 filePath,
                 skipBackup: skipBackup
             );
             string stillPath = Path.ChangeExtension(filePath, ".png");
-            ProcessTask.ProcessResult reprocessResult = await CreateContext(
+            (ProcessTask.ProcessResult reprocessResult, _) = await CreateContext(
                 stillPath,
                 skipBackup: skipBackup
             );
@@ -896,17 +895,17 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 .ExecuteAsync(TestContext.Current.CancellationToken);
             string output = Path.Combine(workDir, "clip.mp4");
             string originalMarker = source + ".bak" + UndoTask.MarkerExtension;
-            ConcurrentDictionary<string, string> converted = new();
+            ProcessRunState run = new();
 
-            ProcessTask.ProcessResult remux = await RunWithRecord(source, converted);
+            (ProcessTask.ProcessResult remux, _) = await RunWithRecord(source, run);
 
             remux.Should().Be(ProcessTask.ProcessResult.Reprocess);
-            converted.Should().ContainKey(output).WhoseValue.Should().Be(originalMarker);
+            run.ConvertedOutputs.Should().ContainKey(output).WhoseValue.Should().Be(originalMarker);
 
-            ProcessTask.ProcessResult reencode = await RunWithRecord(output, converted);
+            (ProcessTask.ProcessResult reencode, _) = await RunWithRecord(output, run);
 
             reencode.Should().Be(ProcessTask.ProcessResult.Reprocess);
-            converted.Should().ContainKey(output).WhoseValue.Should().Be(originalMarker);
+            run.ConvertedOutputs.Should().ContainKey(output).WhoseValue.Should().Be(originalMarker);
             File.Exists(output + ".bak").Should().BeFalse();
             File.Exists(output + ".bak" + UndoTask.MarkerExtension).Should().BeFalse();
             File.Exists(source + ".bak").Should().BeTrue();
@@ -920,18 +919,16 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         }
     }
 
-    private static Task<ProcessTask.ProcessResult> RunWithRecord(
+    private static Task<ProcessTask.ProcessOutcome> RunWithRecord(
         string filePath,
-        ConcurrentDictionary<string, string> converted
+        ProcessRunState run
     ) =>
         ProcessTask.ExecuteAsync(
             CreateOptions(),
             new FileInfo(filePath),
             null,
             null,
-            [],
-            new SkippedExtensionTracker(),
-            converted,
+            run,
             CancellationToken.None,
             TestContext.Current.CancellationToken
         );
@@ -961,13 +958,13 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 ])
                 .ExecuteAsync(TestContext.Current.CancellationToken);
 
-            ProcessTask.ProcessResult result = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
                 CreateOptions(skipBackup: true, shortVideoDuration: 1.1),
                 new FileInfo(filePath),
                 null,
                 null,
-                [],
-                new SkippedExtensionTracker(),
+                new ProcessRunState(),
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
 
@@ -1001,13 +998,13 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 ])
                 .ExecuteAsync(TestContext.Current.CancellationToken);
 
-            ProcessTask.ProcessResult result = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
                 CreateOptions(skipBackup: true, shortVideoDuration: 1.1),
                 new FileInfo(filePath),
                 null,
                 null,
-                [],
-                new SkippedExtensionTracker(),
+                new ProcessRunState(),
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
 
@@ -1077,7 +1074,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
             probe.StandardOutput.Trim().Should().Be("N/A");
 
-            ProcessTask.ProcessResult result = await CreateContext(filePath, skipBackup: true);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath, skipBackup: true);
 
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
             File.Exists(Path.ChangeExtension(filePath, ".png")).Should().BeTrue();
@@ -1191,16 +1188,14 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 new FileInfo(filePath),
                 null,
                 null,
-                [],
-                new SkippedExtensionTracker(),
-                new ConcurrentDictionary<string, string>(),
+                new ProcessRunState(),
                 CancellationToken.None,
                 TestContext.Current.CancellationToken
             )
             {
                 ExifToolCommand = stub,
             };
-            ProcessTask.ProcessResult result = await task.ExecuteAsync();
+            (ProcessTask.ProcessResult result, _) = await task.ExecuteAsync();
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Failure);
@@ -1261,9 +1256,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 new FileInfo(filePath),
                 null,
                 null,
-                [],
-                new SkippedExtensionTracker(),
-                new ConcurrentDictionary<string, string>(),
+                new ProcessRunState(),
                 CancellationToken.None,
                 TestContext.Current.CancellationToken
             )
@@ -1325,7 +1318,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 .ExecuteAsync(TestContext.Current.CancellationToken);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
@@ -1365,7 +1358,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.PcmMovFile), filePath);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // For QuickTime, exiftool returns "mov", which matches the extension, so no rename occurs.
             // PCM audio is detected and re-encoded directly in the first pass.
@@ -1391,7 +1384,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.AacMovFile), filePath);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // For QuickTime, exiftool returns "mov", which matches the extension, so no rename occurs.
             // AAC audio needs no conversion, so the file is left as-is.
@@ -1417,7 +1410,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.PcmMp4File), filePath);
 
             // Act - second pass: .mp4 with PCM audio triggers audio reencode
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert - original backed up, re-encoded output has same path
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
@@ -1441,7 +1434,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.PcmMp4File), filePath);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath, skipBackup: true);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath, skipBackup: true);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
@@ -1465,7 +1458,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.AacMp4File), filePath);
 
             // Act - second pass: .mp4 with AAC audio requires no conversion
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Success);
@@ -1492,7 +1485,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             await SetContentIdentifierAsync(videoPath, "test-uuid-pcm-preserved");
 
             // Act - first pass: no companion yet -> PCM audio re-encoded, .mp4 queued for reprocess
-            ProcessTask.ProcessResult firstResult = await CreateContext(videoPath);
+            (ProcessTask.ProcessResult firstResult, _) = await CreateContext(videoPath);
 
             // Assert - first pass queues for reprocess; original backed up
             firstResult.Should().Be(ProcessTask.ProcessResult.Reprocess);
@@ -1504,7 +1497,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             await SetContentIdentifierAsync(imagePath, "test-uuid-pcm-preserved");
 
             // Act - second pass: live photo detection on the re-encoded .mp4
-            ProcessTask.ProcessResult secondResult = await CreateContext(videoPath);
+            (ProcessTask.ProcessResult secondResult, _) = await CreateContext(videoPath);
 
             // Assert - ContentIdentifier was preserved through PCM re-encoding, video is deleted
             secondResult.Should().Be(ProcessTask.ProcessResult.Deleted);
@@ -1541,7 +1534,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             );
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert
             result.Should().NotBe(ProcessTask.ProcessResult.Invalid);
@@ -1570,7 +1563,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             );
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Invalid);
@@ -1594,7 +1587,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), filePath);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Success);
@@ -1620,7 +1613,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.SetLastWriteTimeUtc(filePath, originalMtime);
 
             // Act
-            ProcessTask.ProcessResult result = await CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath);
 
             // Assert - ffmpeg and exiftool both reset mtime; original must be restored on output
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
@@ -1695,218 +1688,6 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         }
     }
 
-    // -- SplitExtensionConflicts -----------------------------------------------
-
-    [Fact]
-    public void SplitExtensionConflicts_NoConflicts_KeepsAllFiles()
-    {
-        ConcurrentBag<string> files =
-        [
-            "/photos/IMG_0001.jpg",
-            "/photos/IMG_0002.jpg",
-            "/photos/IMG_0003.png",
-        ];
-
-        (ConcurrentBag<string> kept, ConcurrentBag<string> deferred) =
-            ProcessCommand.SplitExtensionConflicts(files);
-
-        kept.Should().HaveCount(3);
-        deferred.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void SplitExtensionConflicts_SameStemDifferentExtensions_DefersExtra()
-    {
-        ConcurrentBag<string> files = ["/photos/IMG_2859.DNG", "/photos/IMG_2859.jpg"];
-
-        (ConcurrentBag<string> kept, ConcurrentBag<string> deferred) =
-            ProcessCommand.SplitExtensionConflicts(files);
-
-        kept.Should().HaveCount(1);
-        deferred.Should().HaveCount(1);
-        kept.Concat(deferred)
-            .Should()
-            .BeEquivalentTo(["/photos/IMG_2859.DNG", "/photos/IMG_2859.jpg"]);
-    }
-
-    [Fact]
-    public void SplitExtensionConflicts_ThreeExtensionVariants_DefersTwoKeepsOne()
-    {
-        ConcurrentBag<string> files =
-        [
-            "/photos/photo.jpeg",
-            "/photos/photo.jpg",
-            "/photos/photo.png",
-        ];
-
-        (ConcurrentBag<string> kept, ConcurrentBag<string> deferred) =
-            ProcessCommand.SplitExtensionConflicts(files);
-
-        kept.Should().HaveCount(1);
-        deferred.Should().HaveCount(2);
-        kept.Concat(deferred)
-            .Should()
-            .BeEquivalentTo(["/photos/photo.jpeg", "/photos/photo.jpg", "/photos/photo.png"]);
-    }
-
-    [Fact]
-    public void SplitExtensionConflicts_CaseInsensitiveStem_DefersExtra()
-    {
-        ConcurrentBag<string> files = ["/photos/IMG_0001.DNG", "/photos/img_0001.jpg"];
-
-        (ConcurrentBag<string> kept, ConcurrentBag<string> deferred) =
-            ProcessCommand.SplitExtensionConflicts(files);
-
-        kept.Should().HaveCount(1);
-        deferred.Should().HaveCount(1);
-    }
-
-    [Fact]
-    public void SplitExtensionConflicts_DifferentDirectories_NoConflict()
-    {
-        ConcurrentBag<string> files = ["/photos/2019/IMG_0001.DNG", "/photos/2020/IMG_0001.jpg"];
-
-        (ConcurrentBag<string> kept, ConcurrentBag<string> deferred) =
-            ProcessCommand.SplitExtensionConflicts(files);
-
-        kept.Should().HaveCount(2);
-        deferred.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void SplitExtensionConflicts_EmptyBag_ReturnsEmpty()
-    {
-        ConcurrentBag<string> files = [];
-
-        (ConcurrentBag<string> kept, ConcurrentBag<string> deferred) =
-            ProcessCommand.SplitExtensionConflicts(files);
-
-        kept.Should().BeEmpty();
-        deferred.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void SplitExtensionConflicts_MixedConflictsAndUnique_PartitionsCorrectly()
-    {
-        ConcurrentBag<string> files =
-        [
-            "/photos/IMG_0001.DNG",
-            "/photos/IMG_0001.jpg",
-            "/photos/IMG_0002.jpg",
-            "/photos/IMG_0003.jpeg",
-            "/photos/IMG_0003.jpg",
-        ];
-
-        (ConcurrentBag<string> kept, ConcurrentBag<string> deferred) =
-            ProcessCommand.SplitExtensionConflicts(files);
-
-        kept.Should().HaveCount(3);
-        deferred.Should().HaveCount(2);
-        kept.Concat(deferred).Should().HaveCount(5);
-    }
-
-    [Fact]
-    public void SplitExtensionConflicts_NonMediaSameStem_NoConflict()
-    {
-        ConcurrentBag<string> files =
-        [
-            "/photos/PhotoCleaner.Process.db",
-            "/photos/PhotoCleaner.Process.log",
-        ];
-
-        (ConcurrentBag<string> kept, ConcurrentBag<string> deferred) =
-            ProcessCommand.SplitExtensionConflicts(files);
-
-        kept.Should().HaveCount(2);
-        deferred.Should().BeEmpty();
-        kept.Should()
-            .BeEquivalentTo([
-                "/photos/PhotoCleaner.Process.db",
-                "/photos/PhotoCleaner.Process.log",
-            ]);
-    }
-
-    [Fact]
-    public void SplitExtensionConflicts_MediaWithMultipleDots_GroupsByLastExtension()
-    {
-        ConcurrentBag<string> files = ["/photos/IMG.2024.dng", "/photos/IMG.2024.jpg"];
-
-        (ConcurrentBag<string> kept, ConcurrentBag<string> deferred) =
-            ProcessCommand.SplitExtensionConflicts(files);
-
-        kept.Should().HaveCount(1);
-        deferred.Should().HaveCount(1);
-        kept.Concat(deferred)
-            .Should()
-            .BeEquivalentTo(["/photos/IMG.2024.dng", "/photos/IMG.2024.jpg"]);
-    }
-
-    [Fact]
-    public void SplitExtensionConflicts_NoExtensionFiles_NoConflict()
-    {
-        ConcurrentBag<string> files = ["/photos/README", "/photos/LICENSE"];
-
-        (ConcurrentBag<string> kept, ConcurrentBag<string> deferred) =
-            ProcessCommand.SplitExtensionConflicts(files);
-
-        kept.Should().HaveCount(2);
-        deferred.Should().BeEmpty();
-        kept.Should().BeEquivalentTo(["/photos/README", "/photos/LICENSE"]);
-    }
-
-    [Fact]
-    public void SplitExtensionConflicts_MediaAndNonMediaSameStem_NoConflict()
-    {
-        ConcurrentBag<string> files = ["/photos/IMG_0001.jpg", "/photos/IMG_0001.txt"];
-
-        (ConcurrentBag<string> kept, ConcurrentBag<string> deferred) =
-            ProcessCommand.SplitExtensionConflicts(files);
-
-        kept.Should().HaveCount(2);
-        deferred.Should().BeEmpty();
-        kept.Should().BeEquivalentTo(["/photos/IMG_0001.jpg", "/photos/IMG_0001.txt"]);
-    }
-
-    [Fact]
-    public void SplitExtensionConflicts_HiddenDotFile_NotMisclassified()
-    {
-        ConcurrentBag<string> files = ["/photos/.gitignore"];
-
-        (ConcurrentBag<string> kept, ConcurrentBag<string> deferred) =
-            ProcessCommand.SplitExtensionConflicts(files);
-
-        kept.Should().HaveCount(1);
-        deferred.Should().BeEmpty();
-        kept.Should().BeEquivalentTo(["/photos/.gitignore"]);
-    }
-
-    [Fact]
-    public void SplitExtensionConflicts_MixedMediaAndNonMediaMultiDot_OnlyMediaConflict()
-    {
-        ConcurrentBag<string> files =
-        [
-            "/photos/IMG.jpg",
-            "/photos/IMG.dng",
-            "/photos/PhotoCleaner.Process.db",
-            "/photos/PhotoCleaner.Process.log",
-        ];
-
-        (ConcurrentBag<string> kept, ConcurrentBag<string> deferred) =
-            ProcessCommand.SplitExtensionConflicts(files);
-
-        kept.Should().HaveCount(3);
-        deferred.Should().HaveCount(1);
-        kept.Concat(deferred)
-            .Should()
-            .BeEquivalentTo([
-                "/photos/IMG.jpg",
-                "/photos/IMG.dng",
-                "/photos/PhotoCleaner.Process.db",
-                "/photos/PhotoCleaner.Process.log",
-            ]);
-        deferred.First().Should().BeOneOf("/photos/IMG.jpg", "/photos/IMG.dng");
-    }
-
     // -- TrashDb: file matching trash hash is deleted from disk, its row stays --
 
     [Fact]
@@ -1933,26 +1714,22 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 cancellationToken: TestContext.Current.CancellationToken
             );
 
-            ConcurrentDictionary<string, string> converted = new()
-            {
-                [filePath] = Path.Combine(workDir, "photo.png.bak.out"),
-            };
+            ProcessRunState run = new();
+            run.ConvertedOutputs[filePath] = Path.Combine(workDir, "photo.png.bak.out");
 
-            ProcessTask.ProcessResult result = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
                 CreateOptions(),
                 new FileInfo(filePath),
                 db,
                 trashDb,
-                [],
-                new SkippedExtensionTracker(),
-                converted,
+                run,
                 CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
 
             result.Should().Be(ProcessTask.ProcessResult.Deleted);
             File.Exists(filePath).Should().BeFalse();
-            converted.Should().BeEmpty();
+            run.ConvertedOutputs.Should().BeEmpty();
             FileRecord? row = await db.GetByPathAsync(
                 filePath,
                 cancellationToken: TestContext.Current.CancellationToken
@@ -1985,13 +1762,13 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 cancellationToken: TestContext.Current.CancellationToken
             );
 
-            ProcessTask.ProcessResult result = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
                 CreateOptions(),
                 new FileInfo(filePath),
                 db,
                 trashDb,
-                [],
-                new SkippedExtensionTracker(),
+                new ProcessRunState(),
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
 
@@ -2048,13 +1825,13 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 TestContext.Current.CancellationToken
             );
 
-            ProcessTask.ProcessResult result = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
                 CreateOptions(imageHash: imageHash),
                 new FileInfo(filePath),
                 db,
                 trashDb,
-                [],
-                new SkippedExtensionTracker(),
+                new ProcessRunState(),
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
 
@@ -2105,13 +1882,13 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             );
             File.SetUnixFileMode(lockedDir, UnixFileMode.UserRead | UnixFileMode.UserExecute);
 
-            ProcessTask.ProcessResult result = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
                 CreateOptions(),
                 new FileInfo(filePath),
                 db,
                 trashDb,
-                [],
-                new SkippedExtensionTracker(),
+                new ProcessRunState(),
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
 
@@ -2148,13 +1925,13 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             await using Database db = new(Path.Combine(workDir, "Process.db"));
             await db.InitializeAsync(TestContext.Current.CancellationToken);
 
-            ProcessTask.ProcessResult result = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
                 CreateOptions(dryRun: true),
                 new FileInfo(filePath),
                 db,
                 null,
-                [],
-                new SkippedExtensionTracker(),
+                new ProcessRunState(),
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
 
@@ -2189,7 +1966,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             string filePath = Path.Combine(workDir, fileName);
             File.Copy(fixture.SourceFile(sourceFile), filePath);
 
-            ProcessTask.ProcessResult result = await CreateContext(filePath, dryRun: true);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(filePath, dryRun: true);
 
             result
                 .Should()
@@ -2217,7 +1994,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             await SetContentIdentifierAsync(videoPath, "test-uuid-dryrun");
             await SetContentIdentifierAsync(imagePath, "test-uuid-dryrun");
 
-            ProcessTask.ProcessResult result = await CreateContext(videoPath, dryRun: true);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(videoPath, dryRun: true);
 
             result.Should().Be(ProcessTask.ProcessResult.Deleted);
             File.Exists(videoPath).Should().BeTrue();
@@ -2370,7 +2147,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
 
     // -- Helpers ---------------------------------------------------------------
 
-    private static Task<ProcessTask.ProcessResult> RunAsync(
+    private static Task<ProcessTask.ProcessOutcome> RunAsync(
         string filePath,
         bool datePath,
         string path
@@ -2380,8 +2157,8 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             new FileInfo(filePath),
             null,
             null,
-            [],
-            new SkippedExtensionTracker(),
+            new ProcessRunState(),
+            CancellationToken.None,
             TestContext.Current.CancellationToken
         );
 
@@ -2405,7 +2182,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             .WithValidation(CommandResultValidation.None)
             .ExecuteAsync();
 
-    private static CommandLine.Options CreateOptions(
+    internal static CommandLine.Options CreateOptions(
         bool dryRun = false,
         bool skipBackup = false,
         bool rehash = false,
@@ -2446,7 +2223,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             },
         };
 
-    internal static Task<ProcessTask.ProcessResult> CreateContext(
+    internal static Task<ProcessTask.ProcessOutcome> CreateContext(
         string filePath,
         bool dryRun = false,
         bool skipBackup = false,
@@ -2457,8 +2234,8 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             new FileInfo(filePath),
             null,
             null,
-            [],
-            new SkippedExtensionTracker(),
+            new ProcessRunState(),
+            CancellationToken.None,
             default
         );
 }
@@ -2509,7 +2286,7 @@ public sealed class ProcessTaskLogTests(TempDirectoryFixture fixture)
             );
 
             // Act
-            ProcessTask.ProcessResult result = await ProcessTaskTests.CreateContext(
+            (ProcessTask.ProcessResult result, _) = await ProcessTaskTests.CreateContext(
                 filePath,
                 skipBackup: skipBackup
             );
@@ -2562,7 +2339,7 @@ public sealed class ProcessTaskLogTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.DngV14File), filePath);
 
             // Act
-            ProcessTask.ProcessResult result = await ProcessTaskTests.CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await ProcessTaskTests.CreateContext(filePath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Success);
@@ -2597,7 +2374,7 @@ public sealed class ProcessTaskLogTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.DngV15File), filePath);
 
             // Act
-            ProcessTask.ProcessResult result = await ProcessTaskTests.CreateContext(filePath);
+            (ProcessTask.ProcessResult result, _) = await ProcessTaskTests.CreateContext(filePath);
 
             // Assert
             result.Should().Be(ProcessTask.ProcessResult.Success);
