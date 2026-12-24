@@ -33,6 +33,10 @@ Utility to prepare photos and videos for import into photo managers.
   - When something else kills a tool that is working on a file, the run goes on, and logs a warning or fails that file.
   - `import` gives a copied file its library name only once it is whole. Before, a kill during a copy left a truncated file under that name.
   - An error before the log is set up is printed. Before, the run exited `1` with no message.
+- `process` handles the files that share a name one after another, stills before `.mov` and `.mp4`:
+  - Without `--db`, a Live Photo video is deleted in the first run even when its still has the wrong extension. Before, that depended on the order the files were found in.
+  - Two files converted or renamed at the same time no longer pick the same `_N` name, where one of them failed before.
+  - A file that keeps changing is reported as failed after 10 passes. Before, nothing stopped such a loop.
 - Moved to .NET 11. The released executables now need the .NET 11 runtime, and the Docker image already holds it.
 - **Breaking**:
   - Commands now exit `2` when they complete with per-file failures, where `process` previously exited `0`. `0` still means success and `1` still means the command could not run.
