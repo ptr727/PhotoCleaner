@@ -290,7 +290,7 @@ internal sealed class ImportTask(
             }
 
             // Parallel files that match each other both pass the checks above before either row exists.
-            // The first to claim a hash goes on, and the rest wait for its outcome, so the counts match a sequential run.
+            // The first to claim a hash goes on, and the rest wait for its outcome, so at most one of them imports.
             // Which of the matching files claims first depends on timing when more than one thread runs.
             // SHA-256 is always claimed before the image hash, and no file waits while holding an image hash.
             if (database is not null)
