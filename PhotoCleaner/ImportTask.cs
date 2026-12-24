@@ -481,7 +481,7 @@ internal sealed class ImportTask(
                 )
                 .ConfigureAwait(false);
 
-            // A moved file has no source left to return to, so it stays and keeps the source time.
+            // A moved file can be the only copy, so it stays and keeps the source time.
             if (failedWrite is null || options.Move)
             {
                 string? timeFailure = RestoreSourceTime(file, current, sourceInfo.LastWriteTimeUtc);

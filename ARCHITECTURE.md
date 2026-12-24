@@ -841,7 +841,7 @@ flowchart TD
   insert --> keptQ{"Moved file kept after a failed write or source delete?"}
   update --> keptQ
   keptQ -->|"no"| imported(["Counted Imported"])
-  keptQ -->|"yes"| keepMoved["Moved file kept in --outpath, row written under --db, writes missing, claims kept"]
+  keptQ -->|"yes"| keepMoved["Moved file kept in --outpath, row written under --db, claims kept, error names the missing write or the source left behind"]
   keepMoved --> failed
   insert -->|"other exception"| rowMvQ{"--move?"}
   update -->|"other exception"| rowMvQ
@@ -862,7 +862,7 @@ flowchart TD
 
 Inside this stage a stop during the metadata writes removes the copy in copy mode and rethrows. Once those writes are done, only the kill token ends the rename and the row write, so a first stop still completes the file. In copy mode any other failure after the copy also removes the copy, before the file's claims are freed. So a failed write, a failed mtime restore, or a `SqliteException` from the row write leaves the source to import cleanly on the next run. A `SqliteException` still reaches the per-file catch in `ImportTask.ExecuteAsync()`, which counts the file Failed. A copy that cannot be removed stays instead, and the error names it. Under a temporary name it is not in the library, so it gets no row and frees its claims. Only a failed row write can leave a copy under its library name. That copy keeps its claims, so a matching file is skipped in this run, and it has no row, S12.
 
-A moved file has no source left to return to, so a failed write keeps it in `--outpath`. It gets the source mtime unless the mtime restore is the write that failed. Its row is still written, keyed by source path and hash as for an import, so a later copy is skipped. The file is counted Failed, and the error names the write that failed. Its claims stay held, so a matching file later in the run is skipped too. Any other exception after a move, such as a failed row write, also keeps the file and its claims. The moved file is in the library without its row. The error names the destination, S16.
+A moved file can be the only copy, so a failed write keeps it in `--outpath`. It gets the source mtime unless the mtime restore is the write that failed. Its row is still written, keyed by source path and hash as for an import, so a later copy is skipped. The file is counted Failed, and the error names the write that failed. Its claims stay held, so a matching file later in the run is skipped too. Any other exception after a move, such as a failed row write, also keeps the file and its claims. The moved file is in the library without its row. The error names the destination, S16.
 
 ### Index
 
