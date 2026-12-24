@@ -67,8 +67,8 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   the corrected name, the renamed file takes the next free name (e.g. `photo_1.jpg`).
 - **Renames mixed-case extensions**: Converts mixed-case extensions to lowercase
   (e.g. `.Jpg` -> `.jpg`). An all-uppercase extension such as `.JPG` is kept.
-- **Handles Live Photos**: Removes Apple Live Photo video components. Videos <= 1s are always
-  removed. Videos <= 4s with a companion image are removed when both files share the same
+- **Handles Live Photos**: Removes Apple Live Photo video components. Videos <= 1s are
+  removed, except camera MTS and M2TS clips. Videos <= 4s with a companion image are removed when both files share the same
   `ContentIdentifier` EXIF tag. With `--db` the image is found by that tag in the database,
   whatever its name or folder. Without `--db` it is the same-folder file with the same basename,
   or the basename with the `_hevc` suffix stripped.
@@ -373,7 +373,7 @@ Options:
   updated.
 - `--duration`: optional (`process` only). Overrides the short-video deletion threshold
   (default `1.0` seconds). Videos in a live-photo-compatible format whose duration is <= this
-  value are always deleted. A GIF at or under it becomes a PNG of its first frame, so raising it
+  value are deleted, except camera MTS and M2TS clips. A GIF at or under it becomes a PNG of its first frame, so raising it
   also turns longer animated GIFs into stills. Must be `> 0`.
 - `--reprocess`: optional (`process`, `verify`). When set, ignores the `is_processed` flag in
   the database and processes every file regardless of prior run history. Useful after changing
@@ -510,8 +510,8 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
       for a rare case, not a substitute for the `verify` command.
    1. Rename to canonical MIME extension, correcting mismatches and stripping compound extensions.
    2. Rename mixed-case extension to lowercase.
-   3. Delete short or Live Photo video clips. Videos <= 1s are always deleted, and videos <= 4s
-      are deleted when a companion image shares a matching `ContentIdentifier` tag. With `--db`
+   3. Delete short or Live Photo video clips. Videos <= 1s are deleted, except
+      camera MTS and M2TS clips, which are never converted to MP4. Videos <= 4s are deleted when a companion image shares a matching `ContentIdentifier` tag. With `--db`
       the image is found in the database by that tag. Without it, a direct name match or
       `_hevc`-suffix match in the same folder is used.
    4. Convert legacy or incompatible video formats to MP4:
@@ -889,7 +889,7 @@ docker run --rm \
 process database knows a HEIC, HEIF, JPG, or JPEG still with the same Apple `ContentIdentifier`. The video
 is under the Live Photo length bound. File names and date folders do not matter. It also removes a
 video at or under the `--duration` threshold. That covers a clip in any supported video format
-except GIF, which becomes a PNG. A clip that needs conversion is deleted after `process` converts
+except GIF, which becomes a PNG, and camera MTS and M2TS, which are kept. A clip that needs conversion is deleted after `process` converts
 it to MP4. `import` keeps the original and the
 edited rendition. The `-edited` name tells them apart.
 
