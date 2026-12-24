@@ -3968,11 +3968,11 @@ public sealed class ImportCopyAndMoveTests : IDisposable
     public async Task CopyToTemporaryAsync_InProgress_HoldsOnlyTheTemporaryName()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Requires mkfifo");
-        await MakePipeAsync();
+        await MakePipeAsync(Source);
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(60));
 
         Task<string> copy = ImportTask.CopyToTemporaryAsync(Source, Dest, CancellationToken.None);
-        await using (await WriteToPipeAsync())
+        await using (await WriteToPipeAsync(Source))
         {
             while (!File.Exists(Dest + ".temp"))
             {
@@ -3992,12 +3992,12 @@ public sealed class ImportCopyAndMoveTests : IDisposable
     public async Task CopyToTemporaryAsync_KilledMidCopy_StopsAndRemovesTheTemporaryFile()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Requires mkfifo");
-        await MakePipeAsync();
+        await MakePipeAsync(Source);
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(60));
         using CancellationTokenSource kill = new();
 
         Task<string> copy = ImportTask.CopyToTemporaryAsync(Source, Dest, kill.Token);
-        await using (await WriteToPipeAsync())
+        await using (await WriteToPipeAsync(Source))
         {
             while (!File.Exists(Dest + ".temp"))
             {
@@ -4032,7 +4032,9 @@ public sealed class ImportCopyAndMoveTests : IDisposable
     {
         await WriteAsync(Source, "media");
 
-        await ImportTask.MoveIntoPlaceAsync(Source, Dest, new CancellationToken(canceled: true));
+        (await ImportTask.MoveIntoPlaceAsync(Source, Dest, new CancellationToken(canceled: true)))
+            .Should()
+            .BeTrue();
 
         // A cancelled kill token ends any copy at once, so only a rename gets here.
         Directory.GetFiles(_workDir).Should().Equal([Dest]);
@@ -4065,7 +4067,9 @@ public sealed class ImportCopyAndMoveTests : IDisposable
         string source = OtherVolumeSource();
         await WriteAsync(source, "media");
 
-        await ImportTask.MoveIntoPlaceAsync(source, Dest, CancellationToken.None);
+        (await ImportTask.MoveIntoPlaceAsync(source, Dest, CancellationToken.None))
+            .Should()
+            .BeTrue();
 
         File.Exists(source).Should().BeFalse();
         Directory.GetFiles(_workDir).Should().Equal([Dest]);
@@ -4107,6 +4111,31 @@ public sealed class ImportCopyAndMoveTests : IDisposable
         Directory.GetFiles(_workDir).Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task MoveIntoPlaceAsync_OtherVolumeSourceFolderGone_KeepsTheLibraryFile()
+    {
+        string source = OtherVolumeSource();
+        await MakePipeAsync(source);
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(60));
+
+        Task<bool> move = ImportTask.MoveIntoPlaceAsync(source, Dest, CancellationToken.None);
+        await using (await WriteToPipeAsync(source))
+        {
+            while (!File.Exists(Dest + ".temp"))
+            {
+                await Task.Delay(20, timeout.Token);
+            }
+
+            // A share that drops mid-copy looks the same: the delete fails, and the source is not seen.
+            Directory.Delete(_otherDir!, recursive: true);
+            _otherDir = null;
+        }
+
+        (await move.WaitAsync(timeout.Token)).Should().BeFalse();
+        Directory.GetFiles(_workDir).Should().Equal([Dest]);
+        (await ReadAsync(Dest)).Should().Be("media");
+    }
+
     // Skips where the shared memory folder is missing or on the volume of the temporary folder.
     private string OtherVolumeSource()
     {
@@ -4128,18 +4157,18 @@ public sealed class ImportCopyAndMoveTests : IDisposable
     private static Task<string> ReadAsync(string path) =>
         File.ReadAllTextAsync(path, TestContext.Current.CancellationToken);
 
-    private async Task MakePipeAsync()
+    private static async Task MakePipeAsync(string path)
     {
-        using System.Diagnostics.Process pipe = System.Diagnostics.Process.Start("mkfifo", Source);
+        using System.Diagnostics.Process pipe = System.Diagnostics.Process.Start("mkfifo", path);
         await pipe.WaitForExitAsync(TestContext.Current.CancellationToken);
         pipe.ExitCode.Should().Be(0);
     }
 
     // The copy stays open until the caller disposes the writer.
-    private async Task<FileStream> WriteToPipeAsync()
+    private static async Task<FileStream> WriteToPipeAsync(string path)
     {
         // Opening a pipe only to write waits for a reader, with no time limit.
-        FileStream writer = new(Source, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+        FileStream writer = new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
         await writer.WriteAsync("media"u8.ToArray(), TestContext.Current.CancellationToken);
         await writer.FlushAsync(TestContext.Current.CancellationToken);
         return writer;

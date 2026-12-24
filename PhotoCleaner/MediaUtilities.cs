@@ -313,6 +313,14 @@ internal static class MediaUtilities
         }
     }
 
+    internal static void RemoveTemporaryFile(string path)
+    {
+        if (TryDeleteFile(path) is { } failure and not DirectoryNotFoundException)
+        {
+            Log.Warning(failure, "Failed to clean up temp file: '{FilePath}'", path);
+        }
+    }
+
     // A power loss after a rename or a delete then cannot leave an empty file as the only one.
     // Windows flushes only through a writable handle, so a read-only file there is left to the system.
     internal static void FlushToDisk(string path)

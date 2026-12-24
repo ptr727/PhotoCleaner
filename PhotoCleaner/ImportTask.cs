@@ -427,13 +427,15 @@ internal sealed class ImportTask(
 
         // A copy gets its library name last, so a kill at any point before leaves no unfinished file under it.
         string current = finalDest;
+        bool sourceLeft = false;
         try
         {
             sourceInfo.Refresh();
             _ = Directory.CreateDirectory(Path.GetDirectoryName(finalDest)!);
             if (options.Move)
             {
-                await MoveIntoPlaceAsync(file, finalDest, killToken).ConfigureAwait(false);
+                sourceLeft = !await MoveIntoPlaceAsync(file, finalDest, killToken)
+                    .ConfigureAwait(false);
             }
             else
             {
@@ -498,18 +500,21 @@ internal sealed class ImportTask(
             // The file is whole and in the library, so a first stop request still lets its row land.
             await WriteRowAsync(file, sha256, sha1, cached, sourceInfo, meta, killToken)
                 .ConfigureAwait(false);
-            if (failedWrite is null)
+            if (failedWrite is null && !sourceLeft)
             {
                 return ImportResult.Imported;
             }
 
             // The row keeps a later copy of this content out of the library, as for an import.
-            Log.Warning(
-                "Kept '{DestinationPath}' moved from '{SourcePath}' after the failed {What} write",
-                finalDest,
-                file,
-                failedWrite
-            );
+            if (failedWrite is not null)
+            {
+                Log.Warning(
+                    "Kept '{DestinationPath}' moved from '{SourcePath}' after the failed {What} write",
+                    finalDest,
+                    file,
+                    failedWrite
+                );
+            }
             KeepClaims(claimed);
             return ImportResult.Failed;
         }
@@ -572,14 +577,15 @@ internal sealed class ImportTask(
         }
         catch
         {
-            RemoveTemporary(tempFile);
+            MediaUtilities.RemoveTemporaryFile(tempFile);
             throw;
         }
     }
 
+    // Returns false when the file is in the library and its source could not be deleted.
     // A move on one volume stays a single rename, since a temporary name could strand the only copy there.
     // Between volumes the source goes last, so a kill at any point leaves it or a whole library file.
-    internal static async Task MoveIntoPlaceAsync(
+    internal static async Task<bool> MoveIntoPlaceAsync(
         string sourceFile,
         string destFile,
         CancellationToken killToken
@@ -587,7 +593,7 @@ internal sealed class ImportTask(
     {
         if (MediaUtilities.TryRename(sourceFile, destFile))
         {
-            return;
+            return true;
         }
 
         string tempFile = await CopyToTemporaryAsync(sourceFile, destFile, killToken)
@@ -598,16 +604,28 @@ internal sealed class ImportTask(
         }
         catch
         {
-            RemoveTemporary(tempFile);
+            MediaUtilities.RemoveTemporaryFile(tempFile);
             throw;
         }
 
-        // The copy goes only while the source is seen to exist, since it may otherwise be the only one left.
-        if (MediaUtilities.TryDeleteFile(sourceFile) is { } failure && File.Exists(sourceFile))
+        if (MediaUtilities.TryDeleteFile(sourceFile) is not { } failure)
         {
-            _ = RemoveCopy(sourceFile, destFile);
+            return true;
+        }
+
+        // The copy goes only while the source is seen to exist, since it may otherwise be the only one left.
+        if (File.Exists(sourceFile) && RemoveCopy(sourceFile, destFile))
+        {
             throw new IOException($"Failed to delete '{sourceFile}' after its copy", failure);
         }
+
+        Log.Error(
+            failure,
+            "Kept '{DestinationPath}', and failed to delete its source '{SourcePath}'",
+            destFile,
+            sourceFile
+        );
+        return false;
     }
 
     private static async Task FlushAndRenameAsync(
@@ -620,16 +638,6 @@ internal sealed class ImportTask(
             .RunBlockingAsync(() => MediaUtilities.FlushToDisk(tempFile), killToken)
             .ConfigureAwait(false);
         File.Move(tempFile, destFile);
-    }
-
-    private static void RemoveTemporary(string tempFile)
-    {
-        if (
-            MediaUtilities.TryDeleteFile(tempFile) is { } failure and not DirectoryNotFoundException
-        )
-        {
-            Log.Warning(failure, "Failed to clean up temp file: '{FilePath}'", tempFile);
-        }
     }
 
     // The outer release then frees nothing.

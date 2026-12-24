@@ -215,7 +215,7 @@ flowchart TD
   dscope["DatabaseScope.RunAsync(): open --db read-write, or under --dryrun an in-memory copy"]
   hashver["MediaUtilities.EnsureImageHashSupportAsync(): with --db, need exiftool 12.63 or newer"]
   warn["TrashDatabase.WarnIfImageHashMissing(): under --imagehash only"]
-  enum["FileEnumerator.Enumerate(): list every file under --path"]
+  enum["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies"]
   fixcase{"ProcessCommand.FixCaseConflicts(): two full paths equal ignoring case?"}
   dry{"--dryrun?"}
   dryloop["ProcessCommand.RenamedMixedCaseFiles(): log each conflict once, nothing moves"]
@@ -664,7 +664,7 @@ The command lists every file under `--path` before it opens any database. It the
 ```mermaid
 flowchart TD
   start["ImportCommand.ExecuteAsync(): start the import"] --> runner["CommandRunner.RunAsync(): wrap the whole run"]
-  runner --> enum["FileEnumerator.Enumerate(): list every file under --path"]
+  runner --> enum["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies"]
   enum -->|"exception, e.g. unreadable subdirectory"| exitError(["Exit 1 Error"])
   enum --> trashQ{"--trashdb given?"}
   trashQ -->|"yes"| trashOpen["TrashDatabase.InitializeAsync(): open read-only, validate the schema"]
@@ -791,7 +791,7 @@ The created-date write runs before the tag write, and the mtime restore runs aft
 
 A copy gets its library name last, so a kill before that leaves no unfinished file under it. It is first copied to `name.ext.temp`, an extension other tools ignore. Where a date or tags are to be written, the whole copy is then renamed to `.temp-name.ext`. ExifTool tells RAW types apart by extension, and writes a NEF named `.temp` as a plain TIFF. `FileEnumerator` skips the `.temp-` names with a warning, so no command takes one for a finished file.
 
-A move is one rename, since a temporary name could strand the only copy. `MediaUtilities.TryRename()` uses `Directory.Move`, which never copies. Only its refusal shows that the names are on different volumes, since two mounts of one disk refuse a rename as well. The file is then copied, flushed, and renamed, and the source is deleted last. The metadata writes follow the move in both cases, so a kill can leave a moved file without them.
+A move is one rename, since a temporary name could strand the only copy. `MediaUtilities.TryRename()` uses `Directory.Move`, which never copies. Only its refusal shows that the names are on different volumes, since two mounts of one disk refuse a rename as well. The file is then copied, flushed, and renamed, and the source is deleted last. Where the source cannot be deleted, the library file is removed again and the file is counted Failed. Where that file cannot be removed, or the source is no longer seen, it stays like any moved file. It keeps its writes, its row, and its claims. It is counted Failed too, and an error names the source. The metadata writes follow the move in both cases, so a kill can leave a moved file without them.
 
 `File.Copy` takes no token, so it runs on a pool thread and the kill token abandons it. It stays in use because it clones the file where the volume can. On Windows an abandoned copy holds its temporary file open, so that file can stay.
 
@@ -838,7 +838,7 @@ flowchart TD
   rowQ -->|"yes"| cachedQ{"Cached row for the source path?"}
   cachedQ -->|"no"| insert["Database.InsertAsync(): insert or ignore the source row"]
   cachedQ -->|"yes"| update["Database.UpdateHashesAsync(): new hashes, metadata, reset is_processed"]
-  insert --> keptQ{"Moved file kept after a failed write?"}
+  insert --> keptQ{"Moved file kept after a failed write or source delete?"}
   update --> keptQ
   keptQ -->|"no"| imported(["Counted Imported"])
   keptQ -->|"yes"| keepMoved["Moved file kept in --outpath, row written under --db, writes missing, claims kept"]
@@ -860,7 +860,7 @@ flowchart TD
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
-Inside this stage a stop during the metadata writes removes the copy in copy mode and rethrows. Once those writes are done, only the kill token ends the rename and the row write, so a first stop still completes the file. In copy mode any other failure after the copy also removes the copy, before the file's claims are freed. So a failed write, a failed mtime restore, or a `SqliteException` from the row write leaves the source to import cleanly on the next run. A `SqliteException` still reaches the per-file catch in `ImportTask.ExecuteAsync()`, which counts the file Failed. A copy that cannot be removed stays instead, and the error names it. Under a temporary name it is not in the library, so it gets no row and frees its claims. Only a failed row write can leave one under its library name. That copy keeps its claims, so a matching file is skipped in this run, and it has no row, S12.
+Inside this stage a stop during the metadata writes removes the copy in copy mode and rethrows. Once those writes are done, only the kill token ends the rename and the row write, so a first stop still completes the file. In copy mode any other failure after the copy also removes the copy, before the file's claims are freed. So a failed write, a failed mtime restore, or a `SqliteException` from the row write leaves the source to import cleanly on the next run. A `SqliteException` still reaches the per-file catch in `ImportTask.ExecuteAsync()`, which counts the file Failed. A copy that cannot be removed stays instead, and the error names it. Under a temporary name it is not in the library, so it gets no row and frees its claims. Only a failed row write can leave a copy under its library name. That copy keeps its claims, so a matching file is skipped in this run, and it has no row, S12.
 
 A moved file has no source left to return to, so a failed write keeps it in `--outpath`. It gets the source mtime unless the mtime restore is the write that failed. Its row is still written, keyed by source path and hash as for an import, so a later copy is skipped. The file is counted Failed, and the error names the write that failed. Its claims stay held, so a matching file later in the run is skipped too. Any other exception after a move, such as a failed row write, also keeps the file and its claims. The moved file is in the library without its row. The error names the destination, S16.
 
@@ -873,7 +873,7 @@ The index command requires `--db` and opens it read-write. It has no `--dryrun`,
 ```mermaid
 flowchart TD
   start["IndexCommand.ExecuteAsync(): start the index"] --> runner["CommandRunner.RunAsync(): wrap the whole run"]
-  runner --> enum["FileEnumerator.Enumerate(): list every file under --path"]
+  runner --> enum["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies"]
   enum -->|"exception"| exitError(["Exit 1 Error"])
   enum --> open["DatabaseScope.RunAsync(): create the --db folder, open read-write"]
   open --> init["Database.InitializeAsync(): create the table, upgrade the schema"]
@@ -1056,7 +1056,7 @@ Undo acts only on what process recorded. It reads every backup of supported medi
 
 ```mermaid
 flowchart TD
-  U1["CommandRunner.RunAsync(): run the undo work"] --> U2["FileEnumerator.Enumerate(): list every file under --path"]
+  U1["CommandRunner.RunAsync(): run the undo work"] --> U2["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies"]
   U2 -->|"exception"| UE
   U2 --> U3["UndoTask.IsUndoableBackup(): keep names ending .bak or .bakN whose base is supported media"]
   U3 -->|"another type"| U4(["Skipped, left as it is"])
@@ -1126,7 +1126,7 @@ Batches of 1024 files run in parallel, up to --threads at once. A per-file catch
 
 ```mermaid
 flowchart TD
-  V1["CommandRunner.RunAsync(): run the verify work"] --> V2["FileEnumerator.Enumerate(): list every file under --path"]
+  V1["CommandRunner.RunAsync(): run the verify work"] --> V2["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies"]
   V2 -->|"exception"| VE
   V2 --> V3["DatabaseScope.RunAsync(): open --db read-write when given, no exiftool check"]
   V3 -->|"exception"| VE
@@ -1337,7 +1337,7 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 ### Undo Architecture (UndoTask.cs)
 
 - **Backup naming**: `X.bak` (first), `X.bak1`, `X.bak2`, ... (subsequent runs of `process`)
-- **`FileEnumerator.Enumerate()`** enumerates all files including `.bak*` files before calling `Execute()`
+- **`FileEnumerator.Enumerate()`** enumerates all files but unfinished import copies, `.bak*` files included, before calling `Execute()`
 - **Records only** in `UndoTask.Execute()`:
   - *Read*: every `.bak` or `.bakN` whose base is supported media, in base then number order, and the `.out` marker named after each one. A marker's output is its file name resolved beside the backup, so a moved or copied tree still matches. An empty, vanished, or unreadable backup, or an unreadable marker, fails only itself. An empty marker records no output.
   - *Reverse outputs*: a marker's output is deleted when it exists, one marker names it, and no backup holds its name. When the output is gone, every backup holding its name is an original. Two markers, or a backup holding the name of an output that still exists, are ambiguous. Then the group is left as it is and counted Failed, so the record survives for a hand fix.

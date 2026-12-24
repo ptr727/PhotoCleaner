@@ -833,12 +833,7 @@ internal sealed class ProcessTask(
         finally
         {
             // Clean up temp file if conversion did not complete (rename did not happen)
-            if (
-                File.Exists(tempFile) && MediaUtilities.TryDeleteFile(tempFile) is { } deleteFailure
-            )
-            {
-                Log.Warning(deleteFailure, "Failed to clean up temp file: '{FilePath}'", tempFile);
-            }
+            MediaUtilities.RemoveTemporaryFile(tempFile);
         }
     }
 
