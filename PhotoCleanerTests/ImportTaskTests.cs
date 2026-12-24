@@ -3860,6 +3860,73 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
     }
 }
 
+public sealed class PlaceFileTests : IDisposable
+{
+    private readonly string _workDir = TempDirectoryFixture.CreateWorkDir();
+
+    private string Source => Path.Combine(_workDir, "source.mp4");
+
+    private string Dest => Path.Combine(_workDir, "library.mp4");
+
+    public void Dispose() => TempDirectoryFixture.DeleteWorkDir(_workDir);
+
+    [Fact]
+    public async Task PlaceFile_CopyInProgress_HoldsOnlyTheTemporaryName()
+    {
+        // A named pipe holds the copy open for as long as the test writes to it.
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Requires mkfifo");
+        using (System.Diagnostics.Process pipe = System.Diagnostics.Process.Start("mkfifo", Source))
+        {
+            await pipe.WaitForExitAsync(TestContext.Current.CancellationToken);
+            pipe.ExitCode.Should().Be(0);
+        }
+
+        Task copy = Task.Run(
+            () => ImportTask.PlaceFile(Source, Dest, false),
+            TestContext.Current.CancellationToken
+        );
+        await using (
+            FileStream writer = new(Source, FileMode.Open, FileAccess.Write, FileShare.ReadWrite)
+        )
+        {
+            await writer.WriteAsync("media"u8.ToArray(), TestContext.Current.CancellationToken);
+            await writer.FlushAsync(TestContext.Current.CancellationToken);
+            while (!File.Exists(Dest + ".temp"))
+            {
+                await Task.Delay(20, TestContext.Current.CancellationToken);
+            }
+            File.Exists(Dest).Should().BeFalse();
+        }
+        await copy;
+
+        (await File.ReadAllTextAsync(Dest, TestContext.Current.CancellationToken))
+            .Should()
+            .Be("media");
+        File.Exists(Dest + ".temp").Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PlaceFile_NameTaken_KeepsBothFiles(bool move)
+    {
+        File.WriteAllText(Source, "new");
+        File.WriteAllText(Dest, "old");
+
+        Action place = () => ImportTask.PlaceFile(Source, Dest, move);
+
+        // A moved file has left its source by then, so the message says where it is.
+        string message = place.Should().Throw<IOException>().Which.Message;
+        File.ReadAllText(Dest).Should().Be("old");
+        File.ReadAllText(move ? Dest + ".temp" : Source).Should().Be("new");
+        File.Exists(Dest + ".temp").Should().Be(move);
+        if (move)
+        {
+            message.Should().Contain(Dest + ".temp");
+        }
+    }
+}
+
 [CollectionDefinition(Name, DisableParallelization = true)]
 public sealed class GlobalLoggerDefinition
 {

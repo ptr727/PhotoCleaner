@@ -181,7 +181,7 @@ flowchart TD
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
-An exception outside CommandRunner.RunAsync, such as one while building the options, reaches the catch in Program.RunAsync, is logged, and exits 1. An exception on another thread reaches Lifetime's unhandled exception handler. That handler logs it and ends the child tools, and the runtime then aborts.
+An exception outside CommandRunner.RunAsync, such as one while building the options, reaches the catch in Program.RunAsync, is logged, and exits 1. An exception on another thread reaches Lifetime's unhandled exception handler. That handler prints it to standard error, ends the child tools, and flushes the log. The runtime then aborts.
 
 Lifetime handles SIGINT, SIGTERM, and SIGHUP, and Program sets ProcessTerminationTimeout to null to keep System.CommandLine's own handler off. A SIGHUP ignored at start, as `nohup` leaves it, stays ignored. A stop goes through these steps:
 
@@ -778,8 +778,8 @@ The created-date write runs before the tag write, and the mtime restore runs aft
 flowchart TD
   start["ImportTask.ImportFileAsync(): read source size and mtime, create the date folder"]
   start --> mvQ{"--move?"}
-  mvQ -->|"yes"| move["Move the source to the destination"]
-  mvQ -->|"no"| copy["Copy the source to the destination"]
+  mvQ -->|"yes"| move["ImportTask.PlaceFile(): move to a temporary name, then rename to the destination"]
+  mvQ -->|"no"| copy["ImportTask.PlaceFile(): copy to a temporary name, then rename to the destination"]
   move -->|"IOException or access denied"| ioCatch["Log failed to copy or move"]
   copy -->|"IOException or access denied"| ioCatch
   ioCatch --> failed(["Counted Failed"])
@@ -1180,12 +1180,12 @@ Each entry describes a branch the diagrams mark, as the code behaves today, and 
 
 ## State Management Pattern
 
-- **Primary Constructor Parameters**: Command and task classes use C# 12 primary constructors. All task classes take `CommandLine.Options options` as their first parameter, plus any non-option runtime params (e.g., `Database`, shared collections). Command classes take `(CommandLine.Options options, CancellationToken cancellationToken)` and pass `options` directly to task constructors.
+- **Primary Constructor Parameters**: Command and task classes use C# 12 primary constructors. All task classes take `CommandLine.Options options` as their first parameter, plus any non-option runtime params (e.g., `Database`, shared collections). Command classes take `CommandLine.Options options`, then a kill token where they run child tools, then the stop token. They pass `options` directly to task constructors.
 - **Command/Task Separation**: Command classes (e.g., `ProcessCommand`) handle orchestration (file enumeration, DB lifecycle, result logging), while task classes (e.g., `ProcessTask`) handle per-file business logic
 - **Composable Infrastructure**: `CommandRunner`, `DatabaseScope`, and `FileEnumerator` are static helpers freely composed by command classes, no inheritance hierarchy
 - **Shared Collections**: `ConcurrentBag<string>` for file names, `ConcurrentDictionary<string, byte>` for unknown extensions with case-insensitive comparison
 - **Parallel Processing**: Files processed using `Parallel.ForEachAsync` with `MaxDegreeOfParallelism`
-- **External Tool Integration**: Uses `CliWrap` for all external command execution (exiftool, ffmpeg, ffprobe)
+- **External Tool Integration**: `ToolRunner` runs every external command (exiftool, ffmpeg, ffprobe, docker) over `CliWrap`
 - **FrozenSet Collections**: All static readonly extension collections use `FrozenSet<string>` with `StringComparer.OrdinalIgnoreCase` for O(1) lookups
 
 ## Key Patterns & Conventions
@@ -1193,13 +1193,18 @@ Each entry describes a branch the diagrams mark, as the code behaves today, and 
 ### External Tool Execution Pattern
 
 ```csharp
-BufferedCommandResult result = await Cli.Wrap("exiftool")
-    .WithArguments(["-groupNames", "-json", "-validate", "-all", filePath])
-    .ExecuteBufferedAsync();
+BufferedCommandResult result = await ToolRunner
+    .RunAsync(
+        Cli.Wrap("exiftool")
+            .WithArguments(["-groupNames", "-json", "-validate", "-all", filePath]),
+        killToken,
+        cancellationToken
+    )
+    .ConfigureAwait(false);
 ```
 
+- Always start a tool through `ToolRunner`, which passes a stop on to it. `RunAsync` returns any exit code, and `RunCheckedAsync` throws on a failure.
 - Always use array syntax for arguments: `["-arg1", "value"]`
-- Use `BufferedCommandResult` for output capture, `CommandResult` for fire-and-forget
 - JSON trimming pattern: `result.StandardOutput.AsSpan().Trim([' ', '\n', '\r', '[', ']'])`
 
 ### Media File Processing Conventions
@@ -1255,7 +1260,7 @@ BufferedCommandResult result = await Cli.Wrap("exiftool")
 - **Optional `--rehash` Flag** (process, import, index, verify): Forces SHA-256 recomputation for every file, ignoring the size/mtime cache. SHA-1 is also recomputed when `--trashdb` is in use. Useful after filesystem operations that preserve mtime but change content.
 - **Optional `--duration` Flag** (process only): Overrides `ShortVideoDuration` (default `1.0`s). Videos in a live-photo-compatible format whose duration is <= this value are always deleted, and a GIF at or under it becomes a PNG. Must be `> 0`. Stored in `CommandLine.Options.ShortVideoDuration` and read by `DeleteLivePhotosAsync` and `IsStillOrShortGifAsync`.
 - **Optional `--reprocess` Flag** (process, verify): When set, ignores `is_processed` in the DB and forces every file to be processed again. Stored in `CommandLine.Options.Reprocess`, it disables the `IndexStatus.Unchanged && wasProcessed` early-return in `ProcessTask.ExecuteAsync`. `VerifyTask.ShouldVerifyAsync` instead clears `is_processed` before it looks at the file, so only a passing verdict sets it again.
-- **Command Construction**: `CommandLine.SetAction` handlers create the appropriate command class (e.g., `ProcessCommand`, `ImportCommand`) with `CommandLine.Options` and `CancellationToken`
+- **Command Construction**: `CommandLine.SetAction` handlers create the appropriate command class (e.g., `ProcessCommand`, `ImportCommand`) with `CommandLine.Options` and the stop token. A command that runs child tools also takes the kill token
 - **Built-in Help System**: Automatic help generation and validation
 
 ## Development Workflow
