@@ -11,7 +11,7 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `Lifetime.cs`: Owner of every stop, holding the signal handlers, the stop and kill tokens, the unhandled exception handler, and the exit by signal
   - `ToolRunner.cs`: The one place that starts a child tool, being exiftool, ffprobe, ffmpeg, mkvmerge, mkvextract, mkvpropedit, and docker
   - `FfMpegBuilder.cs`, `FfProbeBuilder.cs`, `ExifToolBuilder.cs`, `MkvMergeBuilder.cs`, `MkvExtractBuilder.cs`, `MkvPropEditBuilder.cs`: Fluent builders for the media tool command lines, escaping every argument
-  - `MediaStreams.cs`: The `ffprobe` stream model, the table of codecs MP4 can hold, and the stream counts a remux has to keep
+  - `MediaStreams.cs`: The `ffprobe` stream model, the table of codecs MP4 can hold, and the stream counts a conversion has to keep
   - `MkvMetadata.cs`: Merges the date, keywords, make, and model of an MKV into its tags, with `mkvextract` and `mkvpropedit`
   - `CommandLine.cs`: System.CommandLine implementation for CLI parsing (`process`, `undo`, `import`, `index`, `trash`, and `verify` subcommands)
   - `MediaUtilities.cs`: Shared static utilities, `SupportedExtensions` (FrozenSet), `GetUniqueFileName`, `GetExifToolJsonAsync`, `TrySetCreateDateAsync`, `WriteExifToolAsync`, video/duration constants
@@ -561,6 +561,8 @@ The temporary output is the source path with its extension changed to .temp. A f
 
 A .mts, .m2ts, .m2t, or .mkv source is remuxed, and its codecs choose the container. MP4 is used when the table in MediaStreams takes every stream. Otherwise mkvmerge writes MKV, and a source that is already MKV stays. A data stream fits neither container, so it takes no part in the choice. Both remux tools can leave a stream out and still report success, so the output is probed again.
 
+A re-encode maps every video, audio, and subtitle stream, since ffmpeg otherwise keeps one of each type. It maps `0:V`, which leaves out cover pictures that libx264 would encode as a second video. A .mov or .mp4 is converted when any audio stream is PCM, and only the PCM streams are encoded. Subtitles become `mov_text`, so a bitmap subtitle makes ffmpeg fail instead of being dropped. The output is probed again here too.
+
 ```mermaid
 flowchart TD
   v0["ProcessTask.ConvertVideoAsync(): pick the job by extension"]
@@ -575,16 +577,17 @@ flowchart TD
   still["Convert the first frame to a PNG still"]
   v2{"Extension .asf, .wmv, .avi or .3gp?"}
   v3{"Extension .mov or .mp4?"}
-  v4{"ProcessTask.IsPcmAudioAsync(): first audio stream is PCM?"}
+  v4{"ProcessTask.ProbeStreamsAsync(): any audio stream is PCM?"}
   pass(["Step passes, next step runs"])
   remux["Remux every video, audio and subtitle stream into MP4"]
-  reenc["Re-encode to H.264 and AAC in MP4"]
-  aac["Re-encode the PCM audio to AAC and copy the video"]
+  reenc["Re-encode every stream to H.264, AAC and mov_text in MP4"]
+  aac["Re-encode each PCM audio stream to AAC, copy video and other audio"]
   dry{"--dryrun?"}
   dryEnd(["Return Modified, counted Modified, nothing converted"])
+  src["ProcessTask.ProbeStreamsAsync(): list the streams of a re-encode source, none for a still"]
   tmp["Delete any existing stem.temp beside the file"]
   ff["ffmpeg or mkvmerge writes stem.temp"]
-  lost{"A remux with fewer streams of any type?"}
+  lost{"Not a still, and fewer streams of any type?"}
   lostEnd(["Failure, stem.temp removed, original untouched, counted Failed"])
   ffEnd(["Exception to the per-file catch, stem.temp removed, counted Failed"])
   meta["ProcessTask.WriteConvertedMetadataAsync(): put the metadata on stem.temp, see below"]
@@ -617,7 +620,7 @@ flowchart TD
   v4 -->|"no"| pass
   v4 -->|"yes"| aac --> dry
   dry -->|"yes"| dryEnd
-  dry -->|"no"| tmp --> ff
+  dry -->|"no"| src --> tmp --> ff
   ff -->|"failed exit or exception"| ffEnd
   ff -->|"output written"| lost
   lost -->|"yes"| lostEnd
@@ -1377,6 +1380,7 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 ### Video Conversion Logic
 
 - **Three-tier approach**: Remux (.mts, .m2ts, .m2t, .mkv) -> Re-encode (.asf, .wmv, .avi, .3gp, .gif) -> Audio-only re-encode (.mov/.mp4 with PCM audio)
+- **Stream Maps**: Each conversion to MP4 names its streams with `-map`. A re-encode takes `0:V`, `0:a?`, and `0:s?`, and the PCM conversion takes `0:v?`, so it copies a cover picture.
 - **Still GIF**: A GIF with one frame, no duration at all, or one no longer than `--duration` skips the re-encode tier. Its first frame becomes a PNG. As an MP4 it would meet the short clip rule in the next pass and be deleted, the original with it under `--skipbackup`.
 - **Even Dimensions**: The re-encode tier pads with `pad=ceil(iw/2)*2:ceil(ih/2)*2`, because libx264 at `yuv420p` rejects an odd width or height. Nothing is scaled. A GIF keeps every pixel and gains one edge row or column. An odd-sized subsampled source, such as a `yuv420p` AVI, loses its last odd row or column to the pad color instead.
 - **Rename Collisions**: The extension case and MIME extension renames go through `RenameToFreeName`. A file already holding the target name is never deleted or backed up. The renamed file takes the next free `_N` name from `ProcessRunState.ReserveFreeName`, and a warning names both files. This holds with and without `--skipbackup`. A name is taken when a file holds it in any case, as `MediaUtilities.FindFilesIgnoringCase()` finds. A case-only rename is not a collision with itself. A `_N` name belongs to another stem, whose own flow can want the same name. So `ReserveFreeName` also reserves the name inside the run until the file is in place. Nothing is reserved on disk against another process.

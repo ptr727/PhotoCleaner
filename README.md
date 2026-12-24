@@ -79,8 +79,8 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
 - **Converts video formats**: Remuxes MTS, M2TS, M2T, and MKV to MP4 when MP4 can hold the file.
   That means every video, audio, and subtitle stream, with no attachment. Otherwise an MTS, M2TS, or M2T
   is remuxed to MKV. An MKV stays as it is. See [Video Containers](#video-containers).
-  It re-encodes WMV, ASF, AVI, 3GP, and GIF to MP4 (H.264/AAC). It re-encodes PCM audio to AAC in
-  MOV and MP4 files while preserving the video stream. A GIF with one frame, no duration, or one no longer than
+  It re-encodes WMV, ASF, AVI, 3GP, and GIF to MP4 (H.264/AAC). It re-encodes each PCM audio stream of a
+  MOV or MP4 to AAC, and copies the video and other audio. A GIF with one frame, no duration, or one no longer than
   `--duration` becomes a PNG instead. Source metadata (including `ContentIdentifier` and other
   QuickTime tags) is copied to a converted MP4 or PNG using `exiftool -TagsFromFile`. A converted
   MKV gets only the creation date and the camera make and model. An MP4 from a transport stream gets
@@ -585,7 +585,7 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
       - Re-encode: WMV, ASF, AVI, 3GP, GIF (H.264 CRF 21 / AAC 128k, padded to even dimensions)
       - Still image: a GIF with one frame, no duration, or no longer than `--duration` takes its
         first frame to PNG. As an MP4 the short clip rule would delete it
-      - Re-encode PCM audio: MOV, MP4 with PCM audio (AAC 128k, video stream copied)
+      - Re-encode PCM audio: MOV, MP4 with any PCM audio stream (each to AAC 128k, video and other audio copied)
       - A short clip converted from MTS, M2TS, M2T, WMV, ASF, AVI, or 3GP is deleted by its next
         pass. Under `--skipbackup` nothing of it is kept
       - After a conversion to MP4 or PNG, source metadata is copied to the output via
@@ -611,7 +611,13 @@ rather than pulling it into the collection.
 
 Any other codec, such as PCM, Vorbis, or SRT subtitles, keeps a file out of MP4, and so does an attachment. A transport stream that MP4 cannot hold is remuxed to MKV with `mkvmerge`. When that MKV holds only codecs from the list, as with LATM AAC sound, the next pass remuxes it to MP4.
 
-A data stream fits neither container. It is left out of a converted file, and the log names it. A remux whose output has fewer video, audio, or subtitle streams than the source fails, and the source stays.
+A re-encode keeps every video, audio, and subtitle stream too:
+
+- WMV, ASF, AVI, 3GP, and a GIF that becomes an MP4 get H.264 video and AAC audio. A cover picture is left out, and the log names it.
+- A MOV or MP4 with PCM audio gets AAC for each PCM stream. The video and the other audio streams are copied.
+- Subtitles become `mov_text`. A bitmap subtitle cannot become text, so that file fails.
+
+A conversion to MP4 or MKV takes no data stream from its source, and the log names each one. An MP4 can still hold the chapters or timecode of the source, which `ffprobe` lists as data streams. A conversion whose output lost a video, audio, or subtitle stream fails, apart from the cover picture above. A failed conversion leaves the source in place.
 
 Of the source's metadata, PhotoCleaner writes only the creation date and the camera make and model to a converted MKV. The original keeps every tag in its backup, so `--skipbackup` loses them.
 

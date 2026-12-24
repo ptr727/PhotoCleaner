@@ -345,32 +345,6 @@ internal sealed class ProcessTask(
         return ReProcess(outputFile);
     }
 
-    private async Task<bool> IsPcmAudioAsync()
-    {
-        Log.Debug("ffprobe: Checking for PCM audio stream in '{FilePath}'", fileInfo.FullName);
-        BufferedCommandResult result = await ToolRunner
-            .RunCheckedAsync(
-                FfProbe
-                    .Builder.Create("ffprobe")
-                    .GlobalOptions(options => options.LogLevelError())
-                    .InputOptions(options =>
-                        options
-                            .SelectStreams("a:0")
-                            .ShowEntries("stream=codec_name")
-                            .OutputFormat("default=nw=1:nk=1")
-                            .InputFile(fileInfo.FullName)
-                    )
-                    .Build(),
-                killToken,
-                cancellationToken
-            )
-            .ConfigureAwait(false);
-        return result
-            .StandardOutput.AsSpan()
-            .Trim()
-            .StartsWith("pcm", StringComparison.OrdinalIgnoreCase);
-    }
-
     private async Task<double> GetDurationAsync()
     {
         Log.Debug("ffprobe: Getting play duration for '{FilePath}'", fileInfo.FullName);
@@ -408,7 +382,9 @@ internal sealed class ProcessTask(
                     .GlobalOptions(options => options.LogLevelError())
                     .InputOptions(options =>
                         options
-                            .ShowEntries("stream=codec_type,codec_name")
+                            .ShowEntries(
+                                "stream=codec_type,codec_name:stream_disposition=attached_pic"
+                            )
                             .OutputFormat("json")
                             .InputFile(filePath)
                     )
@@ -673,8 +649,9 @@ internal sealed class ProcessTask(
         string tempFile = Path.ChangeExtension(fileInfo.FullName, ".temp");
         // Left null for a remux by mkvmerge.
         Action<FfMpeg.OutputOptions>? ffmpegOutputOptions = null;
-        // Set for a remux alone, which has to keep every stream.
+        // Left null for a still image, which takes one frame alone.
         IReadOnlyList<MediaStream>? sourceStreams = null;
+        Func<MediaStream, bool> isLeftOut = MediaStreams.IsLeftOut;
         string outputExtension = MediaUtilities.VideoOutputExtension;
         if (s_remuxExtensions.Contains(fileInfo.Extension))
         {
@@ -713,13 +690,18 @@ internal sealed class ProcessTask(
         else if (s_reencodeExtensions.Contains(fileInfo.Extension))
         {
             // Reencode audio and video
+            isLeftOut = MediaStreams.IsLeftOutOfReencode;
             Log.Information(
                 "ffmpeg: Reencode audio and video by file extension: '{FilePath}'",
                 fileInfo.FullName
             );
             // The libx264 encoder at yuv420p needs even dimensions, so the pad rounds each odd edge up by one.
+            // The capital V leaves out cover pictures, and MP4 takes text subtitles as mov_text alone.
             ffmpegOutputOptions = output =>
                 output
+                    .Map("0:V")
+                    .Map("0:a?")
+                    .Map("0:s?")
                     .VideoFilter("pad=ceil(iw/2)*2:ceil(ih/2)*2")
                     .CodecVideo("libx264")
                     .Crf("21")
@@ -727,13 +709,19 @@ internal sealed class ProcessTask(
                     .PixelFormat("yuv420p")
                     .CodecAudio("aac")
                     .BitrateAudio("128k")
+                    .CodecSubtitle("mov_text")
                     .FastStart()
                     .FormatMp4();
         }
         else if (s_reencodeAudioExtensions.Contains(fileInfo.Extension))
         {
-            // Only if audio is PCM
-            if (!await IsPcmAudioAsync().ConfigureAwait(false))
+            // Only if any audio is PCM
+            sourceStreams = await ProbeStreamsAsync(fileInfo.FullName).ConfigureAwait(false);
+            MediaStream[] audio =
+            [
+                .. sourceStreams.Where(stream => stream.CodecType == MediaStreams.Audio),
+            ];
+            if (!audio.Any(MediaStreams.IsPcm))
             {
                 return null;
             }
@@ -743,13 +731,35 @@ internal sealed class ProcessTask(
                 "ffmpeg: Reencode PCM audio and remux video: '{FilePath}'",
                 fileInfo.FullName
             );
+            MediaStream[] subtitles =
+            [
+                .. sourceStreams.Where(stream => stream.CodecType == MediaStreams.Subtitle),
+            ];
             ffmpegOutputOptions = output =>
-                output
+            {
+                _ = output
+                    .Map("0:v?")
+                    .Map("0:a?")
+                    .Map("0:s?")
                     .CodecVideo("copy")
-                    .CodecAudio("aac")
-                    .BitrateAudio("128k")
-                    .FastStart()
-                    .FormatMp4();
+                    .CodecAudio("copy")
+                    .CodecSubtitle("mov_text");
+                for (int index = 0; index < audio.Length; index++)
+                {
+                    if (MediaStreams.IsPcm(audio[index]))
+                    {
+                        _ = output.CodecAudio(index, "aac").BitrateAudio(index, "128k");
+                    }
+                }
+                for (int index = 0; index < subtitles.Length; index++)
+                {
+                    if (subtitles[index].CodecName == "mov_text")
+                    {
+                        _ = output.CodecSubtitle(index, "copy");
+                    }
+                }
+                _ = output.FastStart().FormatMp4();
+            };
         }
         else
         {
@@ -761,7 +771,12 @@ internal sealed class ProcessTask(
             return new(ProcessResult.Modified);
         }
 
-        foreach (MediaStream stream in sourceStreams?.Where(MediaStreams.IsLeftOut) ?? [])
+        // A re-encode needs no probe to be chosen, so a dry run has made none.
+        if (outputExtension != MediaUtilities.StillOutputExtension)
+        {
+            sourceStreams ??= await ProbeStreamsAsync(fileInfo.FullName).ConfigureAwait(false);
+        }
+        foreach (MediaStream stream in sourceStreams?.Where(isLeftOut) ?? [])
         {
             Log.Warning(
                 "Leaving out a {CodecType} stream with codec '{CodecName}': '{FilePath}'",
@@ -816,17 +831,19 @@ internal sealed class ProcessTask(
                     .ConfigureAwait(false);
             }
 
-            // Both tools can leave a stream out and still report success.
+            // Either tool can leave a stream out and still report success.
             if (sourceStreams is not null)
             {
-                StreamCounts source = StreamCounts.Of(sourceStreams);
+                StreamCounts source = StreamCounts.Of([
+                    .. sourceStreams.Where(stream => !isLeftOut(stream)),
+                ]);
                 StreamCounts converted = StreamCounts.Of(
                     await ProbeStreamsAsync(tempFile).ConfigureAwait(false)
                 );
                 if (converted.HasFewerThan(source))
                 {
                     Log.Error(
-                        "The remux lost a stream, the source has {SourceStreams} and the output {OutputStreams}: '{FilePath}'",
+                        "The conversion lost a stream, the source has {SourceStreams} and the output {OutputStreams}: '{FilePath}'",
                         source,
                         converted,
                         fileInfo.FullName
