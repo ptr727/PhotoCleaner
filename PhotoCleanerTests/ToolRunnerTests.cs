@@ -51,6 +51,8 @@ public sealed class ToolRunnerTests : IDisposable
         }
         await stop.CancelAsync();
 
-        await run.Invoking(task => task).Should().ThrowAsync<OperationCanceledException>();
+        await run.Invoking(task => task.WaitAsync(TimeSpan.FromSeconds(60)))
+            .Should()
+            .ThrowAsync<OperationCanceledException>();
     }
 }
