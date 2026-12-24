@@ -22,6 +22,11 @@ internal static class FileEnumerator
             .WithCancellation(cancellationToken)
             .ForAll(file =>
             {
+                if (MediaUtilities.IsStagedFileName(file.Name))
+                {
+                    Log.Warning("Skipping unfinished import copy: '{FilePath}'", file.FullName);
+                    return;
+                }
                 fileNames.Add(file.FullName);
                 _ = Interlocked.Increment(ref count);
             });

@@ -77,6 +77,49 @@ internal static class MediaUtilities
         return candidate;
     }
 
+    // Names the tool, so a file of the user's own does not match it by chance.
+    private const string StagedPrefix = ".photocleaner-";
+
+    // The name a whole copy holds while its metadata is written, which every command skips.
+    internal static string StagedFileName(string filePath) =>
+        Path.Combine(Path.GetDirectoryName(filePath)!, StagedPrefix + Path.GetFileName(filePath));
+
+    internal static bool IsStagedFileName(string fileName) =>
+        fileName.StartsWith(StagedPrefix, StringComparison.Ordinal);
+
+    // Returns false when the names are on different volumes, where File.Move would copy to the final name.
+    // Only the rename itself can tell, since two mounts of one disk refuse it as well.
+    internal static bool TryRename(string sourceFile, string destFile)
+    {
+        // EXDEV on Linux and macOS, and ERROR_NOT_SAME_DEVICE on Windows.
+        const int crossDevice = 18;
+        const int notSameDevice = unchecked((int)0x80070011);
+
+        // Windows refuses two different roots with a general error code.
+        if (
+            OperatingSystem.IsWindows()
+            && !PathComparer.Equals(Path.GetPathRoot(sourceFile), Path.GetPathRoot(destFile))
+        )
+        {
+            return false;
+        }
+
+        try
+        {
+            // Unlike File.Move, this never copies, and it takes a file as well as a directory.
+            Directory.Move(sourceFile, destFile);
+            return true;
+        }
+        catch (IOException ex) when (ex.HResult is crossDevice or notSameDevice)
+        {
+            return false;
+        }
+    }
+
+    // For a file operation that takes no token, so a kill abandons it and the caller cleans up.
+    internal static Task RunBlockingAsync(Action action, CancellationToken killToken) =>
+        Task.Run(action, killToken).WaitAsync(killToken);
+
     // ImageDataHash and the ImageHashType option arrived together in ExifTool 12.63 (2023-06-08).
     // Source: the ExifTool version history, which lists both under 12.63.
     internal const double MinimumImageHashExifToolVersion = 12.63;
@@ -219,7 +262,8 @@ internal static class MediaUtilities
         string exifTool,
         bool failUnchanged,
         CancellationToken killToken,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        string? extension = null
     )
     {
         Log.Debug(
@@ -229,7 +273,7 @@ internal static class MediaUtilities
         );
         return WriteExifToolAsync(
             exifTool,
-            CreateDateArguments(createdDate, outputFile),
+            CreateDateArguments(createdDate, outputFile, extension),
             failUnchanged,
             killToken,
             cancellationToken
@@ -267,6 +311,14 @@ internal static class MediaUtilities
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return ex;
+        }
+    }
+
+    internal static void RemoveTemporaryFile(string path)
+    {
+        if (TryDeleteFile(path) is { } failure and not DirectoryNotFoundException)
+        {
+            Log.Warning(failure, "Failed to clean up temp file: '{FilePath}'", path);
         }
     }
 
@@ -317,9 +369,14 @@ internal static class MediaUtilities
 
     // QuickTime dates are UTC with no offset, so a date that records an offset is converted.
     // EXIF keeps the offset in tags of its own.
-    internal static string[] CreateDateArguments(string createdDate, string outputFile)
+    // A file under a temporary name passes the extension it will have.
+    internal static string[] CreateDateArguments(
+        string createdDate,
+        string outputFile,
+        string? extension = null
+    )
     {
-        string extension = Path.GetExtension(outputFile);
+        extension ??= Path.GetExtension(outputFile);
         DateTimeOffset? zoned = ExifToolJson.HasOffset(createdDate)
             ? ExifToolJson.ParseDate(createdDate)
             : null;
