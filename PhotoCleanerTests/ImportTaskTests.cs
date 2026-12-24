@@ -3860,7 +3860,7 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
     }
 }
 
-public sealed class PlaceFileTests : IDisposable
+public sealed class CopyIntoPlaceTests : IDisposable
 {
     private readonly string _workDir = TempDirectoryFixture.CreateWorkDir();
 
@@ -3871,13 +3871,13 @@ public sealed class PlaceFileTests : IDisposable
     public void Dispose() => TempDirectoryFixture.DeleteWorkDir(_workDir);
 
     [Fact]
-    public async Task PlaceFile_CopyInProgress_HoldsOnlyTheTemporaryName()
+    public async Task CopyIntoPlace_InProgress_HoldsOnlyTheTemporaryName()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Requires mkfifo");
         await MakePipeAsync();
 
         Task copy = Task.Run(
-            () => ImportTask.PlaceFile(Source, Dest, false),
+            () => ImportTask.CopyIntoPlace(Source, Dest),
             TestContext.Current.CancellationToken
         );
         await using (await WriteToPipeAsync())
@@ -3893,46 +3893,30 @@ public sealed class PlaceFileTests : IDisposable
     }
 
     [Fact]
-    public async Task PlaceFile_SourceGoneMidCopy_RemovesTheTemporaryFile()
+    public void CopyIntoPlace_ReadFailsMidCopy_RemovesTheTemporaryFile()
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Requires mkfifo");
-        await MakePipeAsync();
-        await File.WriteAllTextAsync(Dest, "old", TestContext.Current.CancellationToken);
+        // This file opens, and then fails its first read.
+        const string unreadable = "/proc/self/mem";
+        Assert.SkipUnless(OperatingSystem.IsLinux(), $"Requires {unreadable}");
 
-        Task copy = Task.Run(
-            () => ImportTask.PlaceFile(Source, Dest, false),
-            TestContext.Current.CancellationToken
-        );
-        await using (await WriteToPipeAsync())
-        {
-            File.Delete(Source);
-        }
+        Action copy = () => ImportTask.CopyIntoPlace(unreadable, Dest);
 
-        (await copy.Invoking(task => task).Should().ThrowAsync<IOException>())
-            .Which.Message.Should()
-            .NotContain(".temp");
-        File.Exists(Dest + ".temp").Should().BeFalse();
+        copy.Should().Throw<IOException>();
+        Directory.GetFiles(_workDir).Should().BeEmpty();
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void PlaceFile_NameTaken_KeepsBothFiles(bool move)
+    [Fact]
+    public void CopyIntoPlace_NameTaken_KeepsBothFiles()
     {
         File.WriteAllText(Source, "new");
         File.WriteAllText(Dest, "old");
 
-        Action place = () => ImportTask.PlaceFile(Source, Dest, move);
+        Action copy = () => ImportTask.CopyIntoPlace(Source, Dest);
 
-        // A moved file has left its source by then, so the message says where it is.
-        string message = place.Should().Throw<IOException>().Which.Message;
+        copy.Should().Throw<IOException>();
         File.ReadAllText(Dest).Should().Be("old");
-        File.ReadAllText(move ? Dest + ".temp" : Source).Should().Be("new");
-        File.Exists(Dest + ".temp").Should().Be(move);
-        if (move)
-        {
-            message.Should().Contain(Dest + ".temp");
-        }
+        File.ReadAllText(Source).Should().Be("new");
+        Directory.GetFiles(_workDir).Should().HaveCount(2);
     }
 
     private async Task MakePipeAsync()

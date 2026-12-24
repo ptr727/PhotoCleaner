@@ -474,7 +474,14 @@ internal sealed class ImportTask(
         {
             sourceInfo.Refresh();
             _ = Directory.CreateDirectory(Path.GetDirectoryName(finalDest)!);
-            PlaceFile(file, finalDest, options.Move);
+            if (options.Move)
+            {
+                File.Move(file, finalDest);
+            }
+            else
+            {
+                CopyIntoPlace(file, finalDest);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -576,31 +583,17 @@ internal sealed class ImportTask(
     }
 
     // A kill mid-copy then leaves no truncated file under a library name.
-    // A move to another volume copies too, so both take the temporary name first.
-    internal static void PlaceFile(string sourceFile, string destFile, bool move)
+    internal static void CopyIntoPlace(string sourceFile, string destFile)
     {
         string tempFile = MediaUtilities.GetUniqueFileName(destFile + ".temp");
-        bool moved = false;
         try
         {
-            if (move)
-            {
-                File.Move(sourceFile, tempFile);
-                moved = true;
-            }
-            else
-            {
-                File.Copy(sourceFile, tempFile);
-            }
+            File.Copy(sourceFile, tempFile);
             MediaUtilities.FlushToDisk(tempFile);
             File.Move(tempFile, destFile);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            if (moved)
-            {
-                throw new IOException($"The moved file is held as '{tempFile}'", ex);
-            }
             _ = MediaUtilities.TryDeleteFile(tempFile);
             throw;
         }

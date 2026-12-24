@@ -31,7 +31,7 @@ Utility to prepare photos and videos for import into photo managers.
   - Each running tool is asked to stop once, and is killed if it has not ended after five seconds. Before, a tool could get the signal twice, or keep running after PhotoCleaner ended.
   - A stopped `verify` removes its Immich container.
   - When something else kills a tool, the run goes on, and logs a warning or fails that file.
-  - `import` gives a file its library name only once it is whole. Before, a kill during a copy left a truncated file under that name.
+  - `import` gives a copied file its library name only once it is whole. Before, a kill during a copy left a truncated file under that name.
   - An error before the log is set up is printed. Before, the run exited `1` with no message.
 - Moved to .NET 11. The released executables now need the .NET 11 runtime, and the Docker image already holds it.
 - **Breaking**:

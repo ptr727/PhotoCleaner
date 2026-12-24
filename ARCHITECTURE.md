@@ -778,8 +778,8 @@ The created-date write runs before the tag write, and the mtime restore runs aft
 flowchart TD
   start["ImportTask.ImportFileAsync(): read source size and mtime, create the date folder"]
   start --> mvQ{"--move?"}
-  mvQ -->|"yes"| move["ImportTask.PlaceFile(): move to a temporary name, then rename to the destination"]
-  mvQ -->|"no"| copy["ImportTask.PlaceFile(): copy to a temporary name, then rename to the destination"]
+  mvQ -->|"yes"| move["Move the source to the destination"]
+  mvQ -->|"no"| copy["ImportTask.CopyIntoPlace(): copy to a temporary name, then rename to the destination"]
   move -->|"IOException or access denied"| ioCatch["Log failed to copy or move"]
   copy -->|"IOException or access denied"| ioCatch
   ioCatch --> failed(["Counted Failed"])

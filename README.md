@@ -401,7 +401,8 @@ logs:
 The first Ctrl+C asks the running tools to stop, and any still running after five seconds is killed.
 A second Ctrl+C kills them at once, and a third ends PhotoCleaner without cleanup. In the Docker
 image the third does nothing, so use `docker kill` there. A stopped `import` first finishes copying
-the current file, and then removes that copy unless it was recorded. The next run imports it again.
+the current file. It then removes that copy if the date, the tags, or the `--db` row is still to be
+written. The next run imports the file again.
 
 The distinction between `1` and `2` matters most for `verify`. A `1` means the check itself could
 not run at all, because Docker was unreachable or the Immich image could not be prepared, and it
