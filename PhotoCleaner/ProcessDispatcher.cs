@@ -15,7 +15,7 @@ internal sealed class ProcessDispatcher(
     Func<string, CancellationToken, Task<ProcessTask.ProcessOutcome>> processFile
 )
 {
-    // A misnamed MKV with PCM audio takes four: a rename, a remux, an audio re-encode, and the final check.
+    // A misnamed transport stream with LATM audio takes four: a rename, an MKV remux, an MP4 remux, and the final check.
     internal const int MaxPasses = 10;
 
     private readonly record struct QueuedFile(string Path, int Pass);

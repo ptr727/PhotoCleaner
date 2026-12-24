@@ -30,6 +30,7 @@ Utility to prepare photos and videos for import into photo managers.
 
 - Added `verify` command to detect possibly corrupt images, e.g. Immich fails to generate a preview image.
 - Added `-validate` to exiftool to report metadata warnings and errors.
+- `process` now converts camera MTS and M2TS videos, to MP4 or MKV by their codecs. A native run needs MKVToolNix 82 or newer.
 
 > **Breaking**: commands now exit `2` when they complete with per-file failures.
 
@@ -66,19 +67,22 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   strips compound extensions (e.g. `photo.heic.jpg` -> `photo.jpg`). When another file already holds
   the corrected name, the renamed file takes the next free name (e.g. `photo_1.jpg`).
 - **Renames mixed-case extensions**: Converts mixed-case extensions to lowercase
-  (e.g. `.Jpg` -> `.jpg`). An all-uppercase extension such as `.JPG` is kept.
-- **Handles Live Photos**: Removes Apple Live Photo video components. Videos <= 1s are
-  removed, except camera MTS and M2TS clips. Videos <= 4s with a companion image are removed when both files share the same
+  (e.g. `.Jpg` -> `.jpg`). An all-uppercase extension such as `.JPG` is kept, except `.MTS`,
+  `.M2TS`, and `.M2T`, which are lowercased.
+- **Handles Live Photos**: Removes Apple Live Photo video components. MOV, MP4, and MKV
+  videos <= 1s are removed. An MKV that records no duration is checked only once it becomes an MP4. MOV and MP4 videos <= 4s with a companion image are removed when both files share the same
   `ContentIdentifier` EXIF tag. With `--db` the image is found by that tag in the database,
   whatever its name or folder. Without `--db` it is the same-folder file with the same basename,
   or the basename with the `_hevc` suffix stripped.
   Longer videos with a matching image trigger a warning but are kept.
-- **Converts video formats**: Remuxes M2T and MKV to MP4, and re-encodes WMV, ASF, AVI, 3GP,
-  and GIF to MP4 (H.264/AAC). Camera MTS and M2TS videos are not converted. It re-encodes PCM audio
-  to AAC in MOV and MP4 files while preserving the video stream. A GIF with one frame, no duration,
-  or one no longer than `--duration` becomes a PNG instead. All source metadata (including
-  `ContentIdentifier` and other QuickTime tags) is copied to the converted file using
-  `exiftool -TagsFromFile`.
+- **Converts video formats**: Remuxes MTS, M2TS, M2T, and MKV to MP4 when MP4 can hold the file.
+  That means every video, audio, and subtitle stream, with no attachment. Otherwise an MTS, M2TS, or M2T
+  is remuxed to MKV. An MKV stays as it is. See [Video Containers](#video-containers).
+  It re-encodes WMV, ASF, AVI, 3GP, and GIF to MP4 (H.264/AAC). It re-encodes PCM audio to AAC in
+  MOV and MP4 files while preserving the video stream. A GIF with one frame, no duration, or one no longer than
+  `--duration` becomes a PNG instead. Source metadata (including `ContentIdentifier` and other
+  QuickTime tags) is copied to a converted MP4 or PNG using `exiftool -TagsFromFile`. A converted
+  MKV gets only the creation date.
 - **Imports into date folders** (via `import` command): Copies (default) or moves supported
   media files from source directories into `outpath/date/filename` using EXIF date metadata.
   Falls back to a deterministic `0001/01` bucket when no date is found. Supports a custom
@@ -123,6 +127,8 @@ is validated. Original files are preserved with a `.bak` extension before any mo
 detailed logging of all operations.
 
 ## Usage
+
+A native `process` run needs ExifTool, FFmpeg with `ffprobe`, and MKVToolNix on the `PATH`. MKVToolNix 82 is the oldest version tested, and older versions are not supported. The Docker image holds all of them.
 
 ### Command Line Syntax
 
@@ -297,6 +303,9 @@ Options:
 
     So an `.avi` that `import --datepath` filed under its default folder format gets that day in
     the `.mp4`. A video date is read as UTC, so a time with no known zone is stored as it stands.
+    When the source date has an offset other than UTC, the `.mp4` also gets a `Keys:CreationDate` tag.
+    That tag keeps the offset, so Immich shows the local time.
+    An MKV output stores the date as a `DATE_RECORDED` tag, with its offset only when the source date has one.
 - `--date <date>`: optional (`import` only). Sets one creation date on every file in the run. Use it
   for photos of old prints, where the file holds the day it was photographed or sent.
   - It takes `yyyy`, `yyyy-MM`, or `yyyy-MM-dd`. A missing month or day becomes 1, so `1995` is
@@ -389,8 +398,8 @@ Options:
   in use. Use when file content may have changed without the modification timestamp being
   updated.
 - `--duration`: optional (`process` only). Overrides the short-video deletion threshold
-  (default `1.0` seconds). Videos in a live-photo-compatible format whose duration is <= this
-  value are deleted, except camera MTS and M2TS clips. A GIF at or under it becomes a PNG of its first frame, so raising it
+  (default `1.0` seconds). MOV, MP4, and MKV videos whose duration is <= this
+  value are deleted, and so is a camera clip once it is converted. A GIF at or under it becomes a PNG of its first frame, so raising it
   also turns longer animated GIFs into stills. Must be `> 0`.
 - `--reprocess`: optional (`process`, `verify`). When set, ignores the `is_processed` flag in
   the database and processes every file regardless of prior run history. Useful after changing
@@ -560,21 +569,21 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
       for a rare case, not a substitute for the `verify` command.
    1. Rename to canonical MIME extension, correcting mismatches and stripping compound extensions.
    2. Rename mixed-case extension to lowercase.
-   3. Delete short or Live Photo video clips. Videos <= 1s are deleted, except
-      camera MTS and M2TS clips, which are never converted to MP4. Videos <= 4s are deleted when a companion image shares a matching `ContentIdentifier` tag. With `--db`
+   3. Delete short or Live Photo video clips. MOV, MP4, and MKV videos <= 1s are deleted.
+      An MKV that records no duration is checked only once it becomes an MP4. MOV and MP4 videos <= 4s are deleted when a companion image shares a matching `ContentIdentifier` tag. With `--db`
       the image is found in the database by that tag. Without it, a direct name match or
       `_hevc`-suffix match in the same folder is used.
-   4. Convert legacy or incompatible video formats to MP4:
-      - Remux: M2T, MKV (stream copy, no quality loss)
-      - Not converted: camera MTS and M2TS, which have 192-byte packets and are named `.mts`. A
-        file with 188-byte packets is renamed to `.m2t` first, whatever its name, then remuxed
+   4. Convert legacy or incompatible video formats:
+      - Remux: MTS, M2TS, M2T, MKV, to MP4 or MKV by their codecs (no re-encoding), see
+        [Video Containers](#video-containers)
       - Re-encode: WMV, ASF, AVI, 3GP, GIF (H.264 CRF 21 / AAC 128k, padded to even dimensions)
       - Still image: a GIF with one frame, no duration, or no longer than `--duration` takes its
         first frame to PNG. As an MP4 the short clip rule would delete it
       - Re-encode PCM audio: MOV, MP4 with PCM audio (AAC 128k, video stream copied)
-      - A short clip converted from M2T, MKV, WMV, ASF, AVI, or 3GP is deleted by its next
+      - A short clip converted from MTS, M2TS, M2T, WMV, ASF, AVI, or 3GP is deleted by its next
         pass. Under `--skipbackup` nothing of it is kept
-      - After every conversion: all source metadata copied to output via `exiftool -TagsFromFile`.
+      - After a conversion to MP4 or PNG, source metadata is copied to the output via
+        `exiftool -TagsFromFile`. An MKV output gets only the creation date.
         With `--datepath`, a source with no date takes one from its name or folder
    5. Warn on DNG version > v1.4.
 5. **Reprocess loop**: Any file that was renamed or converted runs through the steps again until stable.
@@ -585,13 +594,29 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
 The `import` command applies the same exiftool validation, skipping any file that reports errors
 rather than pulling it into the collection.
 
+### Video Containers
+
+`process` reads every stream of an MTS, M2TS, M2T, or MKV file with `ffprobe`. MP4 is preferred. It can hold these codecs:
+
+- Video: H.264, HEVC, AV1, VP9, MPEG-4, and MPEG-2, plus MJPEG and PNG for cover art.
+- Audio: AAC, AC-3, E-AC-3, MP3, MP2, ALAC, DTS, FLAC, and Opus.
+- Subtitles: `mov_text` only.
+
+Any other codec, such as PCM, Vorbis, or SRT subtitles, keeps a file out of MP4, and so does an attachment. A transport stream that MP4 cannot hold is remuxed to MKV with `mkvmerge`. When that MKV holds only codecs from the list, as with LATM AAC sound, the next pass remuxes it to MP4.
+
+A data stream fits neither container. It is left out of a converted file, and the log names it. A remux whose output has fewer video, audio, or subtitle streams than the source fails, and the source stays.
+
+Of the source's metadata, PhotoCleaner writes only the creation date to a converted MKV. The original keeps every tag in its backup, so `--skipbackup` loses them. ExifTool 12.76 shows the date of a created MKV only with `-ee`.
+
+A camera clip at or under `--duration` is converted first, and the next pass deletes it. Its original stays in a `.bak` file unless `--skipbackup` is set.
+
 ## Undo Flow
 
 Every file modification or deletion made by `process` creates a `.bak` backup alongside the
 original, with these exceptions. A file deleted because it matches the Immich trash database has no backup.
 Neither does a rename, such as the extension renames described below, and `--skipbackup` keeps none once a change completes.
 A converted output culled in the same run is deleted with no backup, since its original already has one.
-So is a converted output converted again in the same run, such as a PCM remux re-encoded to AAC.
+So is a converted output converted again in the same run, such as an MKV remuxed again to MP4.
 The first backup is `X.bak`. When that already exists from a prior run, the next is
 `X.bak1`, then `X.bak2`, and so on. The `undo` command reverses each change that left a backup.
 It scans the given directories for backup files of supported media types and reverses only what
@@ -944,8 +969,8 @@ docker run --rm \
 process database knows a HEIC, HEIF, JPG, or JPEG still with the same Apple `ContentIdentifier`. The video
 is under the Live Photo length bound. File names and date folders do not matter. It also removes a
 video at or under the `--duration` threshold. That covers a clip in any supported video format
-except GIF, which becomes a PNG, and camera MTS and M2TS, which are kept. A clip that needs conversion is deleted after `process` converts
-it to MP4. `import` keeps the original and the
+except GIF, which becomes a PNG. An MKV that records no duration is checked only once it becomes an MP4. A clip that needs conversion is deleted after `process` converts
+it. `import` keeps the original and the
 edited rendition. The `-edited` name tells them apart.
 
 The Immich trash database keeps removed photos out at import and at process.
@@ -1056,9 +1081,12 @@ winget install Microsoft.DotNet.SDK.11
 winget install Microsoft.VisualStudioCode
 winget install Gyan.FFmpeg
 winget install OliverBetz.ExifTool
+winget install MoritzBunkus.MKVToolNix
 winget install Python.Python.3.13
 winget install astral-sh.uv
 ```
+
+Check that the MKVToolNix folder is on the `PATH`, and add it when it is not.
 
 #### Linux
 
@@ -1066,6 +1094,7 @@ winget install astral-sh.uv
 apt install dotnet-sdk-11.0
 apt install ffmpeg
 apt install exiftool
+apt install mkvtoolnix
 apt install python3
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
@@ -1125,6 +1154,7 @@ The third-party tools, libraries, and actions this project depends on.
 - [Husky.Net][husky-link]: Git hook manager for .NET.
 - [Immich][immich-link]: Self-hosted photo and video management platform.
 - [markdownlint-cli2][markdownlint-link]: Markdown linter.
+- [MKVToolNix][mkvtoolnix-link]: MKV remuxer and tag editor.
 - [Nerdbank.GitVersioning][nbgv-link]: Version computation from git height.
 - [Paths Filter][paths-filter-link]: GitHub action that filters jobs by changed paths.
 - [Qodo][qodo-link]: AI code review service.
@@ -1190,6 +1220,7 @@ Licensed under the [MIT License][license]\
 [immich-cli-link]: https://docs.immich.app/features/command-line-interface
 [immich-go-link]: https://github.com/simulot/immich-go
 [immich-link]: https://immich.app
+[mkvtoolnix-link]: https://mkvtoolnix.download/
 [markdownlint-link]: https://github.com/DavidAnson/markdownlint-cli2
 [nbgv-link]: https://github.com/dotnet/Nerdbank.GitVersioning
 [paths-filter-link]: https://github.com/dorny/paths-filter

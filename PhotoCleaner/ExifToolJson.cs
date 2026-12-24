@@ -107,7 +107,12 @@ public sealed class ExifToolJson
     public string? MIMEType { get; set; }
 
     [JsonPropertyName("H264:DateTimeOriginal")]
-    public string? H264DateTimeOriginal { get; set; }
+    public string? H264DateTimeOriginal
+    {
+        get;
+        // A camera adds this daylight saving flag after the offset, and no date with it parses.
+        set => field = value?.Replace(" DST", string.Empty, StringComparison.Ordinal);
+    }
 
     [JsonPropertyName("QuickTime:CreateDate")]
     public string? QuickTimeCreateDate { get; set; }

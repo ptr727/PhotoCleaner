@@ -34,6 +34,35 @@ public sealed class ToolRunnerTests : IDisposable
         await check.Should().ThrowAsync<InvalidOperationException>().WithMessage("*exited 137*");
     }
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(2, true)]
+    public async Task RunMkvToolNixAsync_ForEachExitCode_ThrowsOnlyOnAnError(int code, bool error)
+    {
+        Command tool = Cli.Wrap(
+            TempDirectoryFixture.WriteExifToolStub(_workDir, $"echo 'Error: broken'; exit {code}")
+        );
+
+        Func<Task> run = () =>
+            ToolRunner.RunMkvToolNixAsync(
+                tool,
+                CancellationToken.None,
+                TestContext.Current.CancellationToken
+            );
+
+        if (error)
+        {
+            await run.Should()
+                .ThrowAsync<InvalidOperationException>()
+                .WithMessage("*exited 2: Error: broken*");
+        }
+        else
+        {
+            await run.Should().NotThrowAsync();
+        }
+    }
+
     [Fact]
     public async Task RunAsync_ToolExitsCleanlyOnStop_StillThrowsCancelled()
     {

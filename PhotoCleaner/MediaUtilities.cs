@@ -36,6 +36,7 @@ internal static class MediaUtilities
         }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     internal const string VideoOutputExtension = ".mp4";
+    internal const string MkvExtension = ".mkv";
     internal const string StillOutputExtension = ".png";
 
     internal const double LiveVideoDuration = 4.0;
@@ -438,6 +439,11 @@ internal static class MediaUtilities
         bool isGif = string.Equals(extension, ".gif", StringComparison.OrdinalIgnoreCase);
         string group = isGif ? "XMP" : "EXIF";
         string? offset = isGif ? null : zoned?.ToString("zzz", CultureInfo.InvariantCulture);
+        // An offset of zero says no more than the UTC dates, and could replace a real local time.
+        string? localDate =
+            zoned is { } local && local.Offset != TimeSpan.Zero
+                ? local.ToString("yyyy:MM:dd HH:mm:sszzz", CultureInfo.InvariantCulture)
+                : null;
 
         return options =>
         {
@@ -452,6 +458,11 @@ internal static class MediaUtilities
                 _ = options
                     .SetTag("QuickTime:CreateDate", createdDate)
                     .SetTag("QuickTime:ModifyDate", createdDate);
+                // The two dates above are UTC, so this one keeps the local time a reader shows.
+                if (localDate is not null)
+                {
+                    _ = options.SetTag("Keys:CreationDate", localDate);
+                }
                 if (replace)
                 {
                     _ = options

@@ -643,4 +643,12 @@ public sealed class ExifToolJsonTests
         errors.Should().Be(0);
         warnings.Should().Be(0);
     }
+
+    [Fact]
+    public void GetDateString_CameraDateWithDaylightSavingFlag_DropsTheFlag()
+    {
+        ExifToolJson metadata = new() { H264DateTimeOriginal = "2024:08:07 10:11:12+02:00 DST" };
+
+        metadata.GetDateString().Should().Be("2024:08:07 10:11:12+02:00");
+    }
 }

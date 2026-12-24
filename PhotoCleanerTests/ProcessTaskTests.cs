@@ -864,34 +864,15 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
     }
 
     [Fact]
-    public async Task ExecuteAsync_PcmRemuxConvertedAgain_KeepsOneMarkerOnTheOriginal()
+    public async Task ExecuteAsync_RemuxConvertedAgain_KeepsOneMarkerOnTheOriginal()
     {
         string workDir = TempDirectoryFixture.CreateWorkDir();
         try
         {
-            string source = Path.Combine(workDir, "clip.mkv");
-            _ = await Cli.Wrap("ffmpeg")
-                .WithArguments([
-                    "-nostdin",
-                    "-y",
-                    "-f",
-                    "lavfi",
-                    "-i",
-                    "testsrc=s=32x32:r=10:d=3",
-                    "-f",
-                    "lavfi",
-                    "-i",
-                    "sine=d=3",
-                    "-c:v",
-                    "libx264",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-c:a",
-                    "pcm_s16le",
-                    "-shortest",
-                    source,
-                ])
-                .ExecuteAsync(TestContext.Current.CancellationToken);
+            string source = Path.Combine(workDir, "clip.m2t");
+            // The mkvmerge remux unwraps LATM sound, so the MKV of the first pass fits MP4 in the next.
+            await MakeClipAsync(source, "-c:a", "aac", "-mpegts_flags", "latm", "-f", "mpegts");
+            string intermediate = Path.Combine(workDir, "clip.mkv");
             string output = Path.Combine(workDir, "clip.mp4");
             string originalMarker = source + ".bak" + UndoTask.MarkerExtension;
             ProcessRunState run = new();
@@ -899,14 +880,18 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             (ProcessTask.ProcessResult remux, _) = await RunWithRecord(source, run);
 
             remux.Should().Be(ProcessTask.ProcessResult.Reprocess);
-            run.ConvertedOutputs.Should().ContainKey(output).WhoseValue.Should().Be(originalMarker);
+            run.ConvertedOutputs.Should()
+                .ContainKey(intermediate)
+                .WhoseValue.Should()
+                .Be(originalMarker);
 
-            (ProcessTask.ProcessResult reencode, _) = await RunWithRecord(output, run);
+            (ProcessTask.ProcessResult second, _) = await RunWithRecord(intermediate, run);
 
-            reencode.Should().Be(ProcessTask.ProcessResult.Reprocess);
+            second.Should().Be(ProcessTask.ProcessResult.Reprocess);
             run.ConvertedOutputs.Should().ContainKey(output).WhoseValue.Should().Be(originalMarker);
-            File.Exists(output + ".bak").Should().BeFalse();
-            File.Exists(output + ".bak" + UndoTask.MarkerExtension).Should().BeFalse();
+            File.Exists(intermediate).Should().BeFalse();
+            File.Exists(intermediate + ".bak").Should().BeFalse();
+            File.Exists(intermediate + ".bak" + UndoTask.MarkerExtension).Should().BeFalse();
             File.Exists(source + ".bak").Should().BeTrue();
             (await File.ReadAllTextAsync(originalMarker, TestContext.Current.CancellationToken))
                 .Should()
@@ -2286,6 +2271,497 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             TempDirectoryFixture.DeleteWorkDir(workDir);
             TempDirectoryFixture.DeleteWorkDir(dbDir);
         }
+    }
+
+    // -- Video container by codec ---------------------------------------------
+
+    [Fact]
+    public async Task ExecuteAsync_MtsWithAc3_RemuxesToMp4WithBothStreams()
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string source = Path.Combine(workDir, "clip.mts");
+            await MakeClipAsync(source, [.. s_ac3Sound, .. s_cameraStream]);
+
+            (ProcessTask.ProcessResult result, _) = await CreateContext(source);
+
+            result.Should().Be(ProcessTask.ProcessResult.Reprocess);
+            (await ReadStreamsAsync(Path.Combine(workDir, "clip.mp4")))
+                .Should()
+                .Equal("h264,video", "ac3,audio");
+            File.Exists(source + ".bak").Should().BeTrue();
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_MtsWithLpcm_RemuxesToMkvWithPcmAndTheInferredDate()
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string source = Path.Combine(workDir, "20240807_101112.mts");
+            await MakeClipAsync(source, [.. s_lpcmSound, .. s_cameraStream]);
+            string output = Path.ChangeExtension(source, ".mkv");
+
+            ProcessTask.ProcessOutcome outcome = await RunAsync(source, true, workDir);
+
+            outcome.RerunPath.Should().Be(output);
+            (await ReadStreamsAsync(output)).Should().Equal("h264,video", "pcm_s16le,audio");
+            (await ReadMkvDateAsync(output)).Should().Be("2024:08:07 10:11:12");
+            (await RunAsync(output, true, workDir))
+                .Result.Should()
+                .Be(ProcessTask.ProcessResult.Success);
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    // A camera writes its date in the video stream, with a flag for daylight saving time.
+    [Theory]
+    [InlineData('\u0004', false)]
+    [InlineData('D', false)]
+    [InlineData('\u0004', true)]
+    [InlineData('D', true)]
+    public async Task ExecuteAsync_MtsWithCameraDate_KeepsTheDateAndOffset(char zone, bool toMp4)
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string source = Path.Combine(workDir, "clip.mts");
+            string cameraDate = $"MDPM\u0002\u0018{zone} $\u0008\u0019\u0007\u0010\u0011\u0012";
+            await MakeClipAsync(
+                source,
+                [
+                    .. toMp4 ? s_ac3Sound : s_lpcmSound,
+                    "-bsf:v",
+                    $"filter_units=remove_types=6,h264_metadata=sei_user_data=17ee8c60f84d11d98cd60800200c9a66+{cameraDate}",
+                    .. s_cameraStream,
+                ]
+            );
+
+            (ProcessTask.ProcessResult result, _) = await CreateContext(source);
+
+            result.Should().Be(ProcessTask.ProcessResult.Reprocess);
+            if (!toMp4)
+            {
+                (await ReadMkvDateAsync(Path.Combine(workDir, "clip.mkv")))
+                    .Should()
+                    .Be("2024:08:07 10:11:12+02:00");
+                return;
+            }
+            BufferedCommandResult dates = await Cli.Wrap("exiftool")
+                .WithArguments([
+                    "-s3",
+                    "-QuickTime:CreateDate",
+                    "-Keys:CreationDate",
+                    Path.Combine(workDir, "clip.mp4"),
+                ])
+                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+            dates
+                .StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => line.Trim())
+                .Should()
+                .Equal("2024:08:07 08:11:12", "2024:08:07 10:11:12+02:00");
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_MkvWithTwoAudioTracks_RemuxesToMp4WithBoth()
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string source = Path.Combine(workDir, "clip.mkv");
+            await MakeClipAsync(source, "-map", "0:v", "-map", "1:a", "-map", "1:a", "-c:a", "aac");
+
+            (ProcessTask.ProcessResult result, _) = await CreateContext(source);
+
+            result.Should().Be(ProcessTask.ProcessResult.Reprocess);
+            (await ReadStreamsAsync(Path.Combine(workDir, "clip.mp4")))
+                .Should()
+                .Equal("h264,video", "aac,audio", "aac,audio");
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_MkvThatMp4CannotHold_StaysAsItIs(bool subtitles)
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string source = Path.Combine(workDir, "clip.mkv");
+            if (subtitles)
+            {
+                await MakeClipWithSubtitlesAsync(source);
+            }
+            else
+            {
+                await MakeClipAsync(source, "-c:a", "pcm_s16le");
+            }
+            byte[] before = await File.ReadAllBytesAsync(
+                source,
+                TestContext.Current.CancellationToken
+            );
+
+            (ProcessTask.ProcessResult dryRun, _) = await CreateContext(source, dryRun: true);
+            (ProcessTask.ProcessResult result, _) = await CreateContext(source);
+
+            dryRun.Should().Be(ProcessTask.ProcessResult.Success);
+            result.Should().Be(ProcessTask.ProcessResult.Success);
+            GetNames(workDir).Should().Equal("clip.mkv");
+            (await File.ReadAllBytesAsync(source, TestContext.Current.CancellationToken))
+                .Should()
+                .Equal(before);
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Theory]
+    [InlineData(".MTS", ".mts", "clip.mkv")]
+    [InlineData(".M2TS", ".mts", "clip.mkv")]
+    [InlineData(".M2T", ".m2t", "clip.mp4")]
+    public async Task ExecuteAsync_CameraExtensionInCapitals_IsLoweredAndKeepsItsSound(
+        string extension,
+        string lowered,
+        string outputName
+    )
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string source = Path.Combine(workDir, "clip" + extension);
+            // Plain 188 byte packets do not carry the LPCM sound of a camera.
+            string[] arguments =
+                lowered == ".m2t"
+                    ? [.. s_ac3Sound, "-f", "mpegts"]
+                    : [.. s_lpcmSound, .. s_cameraStream];
+            await MakeClipAsync(source, arguments);
+
+            ProcessTask.ProcessOutcome rename = await CreateContext(source);
+
+            rename.RerunPath.Should().Be(Path.Combine(workDir, "clip" + lowered));
+            (ProcessTask.ProcessResult result, _) = await CreateContext(rename.RerunPath);
+            result.Should().Be(ProcessTask.ProcessResult.Reprocess);
+            (await ReadStreamsAsync(Path.Combine(workDir, outputName))).Should().HaveCount(2);
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_RemuxThatLosesAStream_FailsAndLeavesTheSource()
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        string stubDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string source = Path.Combine(workDir, "clip.mts");
+            await MakeClipAsync(source, [.. s_lpcmSound, .. s_cameraStream]);
+            ProcessTask task = new(
+                CreateOptions(),
+                new FileInfo(source),
+                null,
+                null,
+                new ProcessRunState(),
+                CancellationToken.None,
+                TestContext.Current.CancellationToken
+            )
+            {
+                MkvMergeCommand = TempDirectoryFixture.WriteExifToolStub(
+                    stubDir,
+                    "exec mkvmerge \"$1\" \"$2\" \"$3\" \"$4\" --no-audio \"$5\"\n"
+                ),
+            };
+
+            (ProcessTask.ProcessResult result, _) = await task.ExecuteAsync();
+
+            result.Should().Be(ProcessTask.ProcessResult.Failure);
+            GetNames(workDir).Should().Equal("clip.mts");
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+            TempDirectoryFixture.DeleteWorkDir(stubDir);
+        }
+    }
+
+    [Theory]
+    [InlineData("clip.mts", "clip.mkv", "pcm_s16le")]
+    [InlineData("clip.mkv", "clip.mp4", "aac")]
+    public async Task ExecuteAsync_UndoneRemux_RestoresTheSource(
+        string sourceName,
+        string outputName,
+        string sound
+    )
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string source = Path.Combine(workDir, sourceName);
+            string[] arguments =
+                sound == "aac" ? ["-c:a", "aac"] : [.. s_lpcmSound, .. s_cameraStream];
+            await MakeClipAsync(source, arguments);
+            byte[] before = await File.ReadAllBytesAsync(
+                source,
+                TestContext.Current.CancellationToken
+            );
+            _ = await CreateContext(source);
+            GetNames(workDir).Should().Contain(outputName);
+
+            _ = new UndoTask(CreateOptions(), MediaUtilities.PathComparer).Execute(
+                Directory.GetFiles(workDir),
+                cancellationToken: TestContext.Current.CancellationToken
+            );
+
+            GetNames(workDir).Should().Equal(sourceName);
+            (await File.ReadAllBytesAsync(source, TestContext.Current.CancellationToken))
+                .Should()
+                .Equal(before);
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ShortMkv_IsDeleted()
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string source = Path.Combine(workDir, "clip.mkv");
+            await MakeClipAsync(source, "-c:a", "pcm_s16le", "-t", "0.5");
+
+            (ProcessTask.ProcessResult result, _) = await CreateContext(source);
+
+            result.Should().Be(ProcessTask.ProcessResult.Deleted);
+            GetNames(workDir).Should().Equal("clip.mkv.bak");
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_MkvWithNoDuration_IsKept()
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            // A pipe cannot be rewound to record the duration, as in a live recording.
+            string source = Path.Combine(workDir, "clip.mkv");
+            _ = await (
+                Cli.Wrap("ffmpeg")
+                    .WithArguments([
+                        "-nostdin",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "testsrc=s=32x32:r=10:d=3",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "sine=d=3",
+                        "-c:v",
+                        "libx264",
+                        "-pix_fmt",
+                        "yuv420p",
+                        "-c:a",
+                        "pcm_s16le",
+                        "-f",
+                        "matroska",
+                        "pipe:1",
+                    ]) | PipeTarget.ToFile(source)
+            ).ExecuteAsync(TestContext.Current.CancellationToken);
+
+            (ProcessTask.ProcessResult result, _) = await CreateContext(source);
+
+            result.Should().Be(ProcessTask.ProcessResult.Success);
+            GetNames(workDir).Should().Equal("clip.mkv");
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_DryRunMtsThatNeedsMkv_ReportsModifiedAndKeepsTheFile()
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string source = Path.Combine(workDir, "clip.mts");
+            await MakeClipAsync(source, [.. s_lpcmSound, .. s_cameraStream]);
+
+            (ProcessTask.ProcessResult result, _) = await CreateContext(source, dryRun: true);
+
+            result.Should().Be(ProcessTask.ProcessResult.Modified);
+            GetNames(workDir).Should().Equal("clip.mts");
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Theory]
+    [InlineData("video", "h264", true)]
+    [InlineData("video", "hevc", true)]
+    [InlineData("video", "av1", true)]
+    [InlineData("video", "vp9", true)]
+    [InlineData("video", "mpeg4", true)]
+    [InlineData("video", "mpeg2video", true)]
+    [InlineData("video", "mjpeg", true)]
+    [InlineData("video", "png", true)]
+    [InlineData("video", "vp8", false)]
+    [InlineData("video", null, false)]
+    [InlineData("audio", "aac", true)]
+    [InlineData("audio", "ac3", true)]
+    [InlineData("audio", "eac3", true)]
+    [InlineData("audio", "mp3", true)]
+    [InlineData("audio", "mp2", true)]
+    [InlineData("audio", "alac", true)]
+    [InlineData("audio", "dts", true)]
+    [InlineData("audio", "flac", true)]
+    [InlineData("audio", "opus", true)]
+    [InlineData("audio", "pcm_s16le", false)]
+    [InlineData("audio", "pcm_bluray", false)]
+    [InlineData("audio", "vorbis", false)]
+    [InlineData("audio", "truehd", false)]
+    [InlineData("subtitle", "mov_text", true)]
+    [InlineData("subtitle", "subrip", false)]
+    [InlineData("subtitle", "hdmv_pgs_subtitle", false)]
+    [InlineData("attachment", "ttf", false)]
+    [InlineData("data", "bin_data", true)]
+    public void FitsMp4_ForEachStream_FollowsTheTable(string type, string? codec, bool fits) =>
+        MediaStreams
+            .FitsMp4([new MediaStream { CodecType = type, CodecName = codec }])
+            .Should()
+            .Be(fits);
+
+    [Theory]
+    [InlineData(1, 2, 1, false)]
+    [InlineData(2, 3, 2, false)]
+    [InlineData(0, 2, 1, true)]
+    [InlineData(1, 1, 1, true)]
+    [InlineData(1, 2, 0, true)]
+    public void StreamCounts_HasFewerThan_IsTrueForALossOfAnyType(
+        int video,
+        int audio,
+        int subtitle,
+        bool fewer
+    ) =>
+        new StreamCounts(video, audio, subtitle)
+            .HasFewerThan(new StreamCounts(1, 2, 1))
+            .Should()
+            .Be(fewer);
+
+    private static readonly string[] s_ac3Sound = ["-c:a", "ac3"];
+    private static readonly string[] s_lpcmSound = ["-c:a", "pcm_bluray", "-ac", "2"];
+
+    // The 192 byte packets of a camera, which exiftool names mts.
+    private static readonly string[] s_cameraStream = ["-mpegts_m2ts_mode", "1", "-f", "mpegts"];
+
+    private static Task MakeClipAsync(string path, params string[] arguments) =>
+        TempDirectoryFixture.RunFfmpegAsync([
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=s=32x32:r=10:d=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=d=3",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            .. arguments,
+            path,
+        ]);
+
+    private static async Task MakeClipWithSubtitlesAsync(string path)
+    {
+        string clip = Path.ChangeExtension(path, ".clip.mp4");
+        string subtitles = Path.ChangeExtension(path, ".srt");
+        await MakeClipAsync(clip, "-c:a", "aac");
+        await File.WriteAllTextAsync(
+            subtitles,
+            "1\n00:00:00,000 --> 00:00:01,000\nHello\n",
+            TestContext.Current.CancellationToken
+        );
+        await TempDirectoryFixture.RunFfmpegAsync([
+            "-i",
+            clip,
+            "-i",
+            subtitles,
+            "-c",
+            "copy",
+            "-c:s",
+            "srt",
+            path,
+        ]);
+        File.Delete(clip);
+        File.Delete(subtitles);
+    }
+
+    private static async Task<string[]> ReadStreamsAsync(string path)
+    {
+        BufferedCommandResult result = await Cli.Wrap("ffprobe")
+            .WithArguments([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_name,codec_type",
+                "-of",
+                "csv=p=0",
+                path,
+            ])
+            .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+        // The ffprobe output can end a transport stream line with a comma.
+        return
+        [
+            .. result
+                .StandardOutput.Split(
+                    '\n',
+                    StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
+                )
+                .Select(line => line.TrimEnd(',')),
+        ];
+    }
+
+    // An older exiftool finds the tag only with -ee.
+    private static async Task<string> ReadMkvDateAsync(string path)
+    {
+        BufferedCommandResult result = await Cli.Wrap("exiftool")
+            .WithArguments(["-ee", "-s3", "-Matroska:DateTimeOriginal", path])
+            .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+        return result.StandardOutput.Trim();
     }
 
     // -- Helpers ---------------------------------------------------------------

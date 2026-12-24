@@ -67,6 +67,50 @@ public sealed class ToolBuilderTests
     }
 
     [Fact]
+    public void FfMpeg_Map_MatchesTheRawArguments()
+    {
+        string expected = Raw("-nostdin", "-y", "-i", SpacedPath, "-map", "0:v?", TempPath);
+
+        string actual = Ffmpeg(SpacedPath, output => output.Map("0:v?").OutputFile(TempPath));
+
+        actual.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(SpacedPath)]
+    [InlineData(QuotedPath)]
+    public void MkvMerge_Remux_MatchesTheRawArguments(string path)
+    {
+        string expected = Raw("--quiet", "--no-date", "--output", TempPath, "=" + path);
+
+        string actual = MkvMerge
+            .Builder.Create("mkvmerge")
+            .GlobalOptions(global => global.Quiet().NoDate())
+            .OutputOptions(output => output.OutputFile(TempPath))
+            .InputOptions(input => input.InputFile(path))
+            .Build()
+            .Arguments;
+
+        actual.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(SpacedPath)]
+    [InlineData(QuotedPath)]
+    public void MkvPropEdit_GlobalTags_MatchesTheRawArguments(string path)
+    {
+        string expected = Raw(path, "--tags", "global:" + TempPath);
+
+        string actual = MkvPropEdit
+            .Builder.Create("mkvpropedit")
+            .InputOptions(input => input.InputFile(path).GlobalTags(TempPath))
+            .Build()
+            .Arguments;
+
+        actual.Should().Be(expected);
+    }
+
+    [Fact]
     public void FfMpeg_Still_MatchesTheRawArguments()
     {
         // Arrange
@@ -317,6 +361,7 @@ public sealed class ToolBuilderTests
             "-DigitalCreationTime=",
             "-QuickTime:CreateDate=2021:05:02 18:01:52",
             "-QuickTime:ModifyDate=2021:05:02 18:01:52",
+            "-Keys:CreationDate=2021:05:02 20:01:52+02:00",
             "-QuickTime:TrackCreateDate=2021:05:02 18:01:52",
             "-QuickTime:MediaCreateDate=2021:05:02 18:01:52",
             SpacedPath

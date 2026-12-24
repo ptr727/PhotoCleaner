@@ -1877,6 +1877,11 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
     [InlineData("a.mov", "2021:05:02 23:01:52-08:00", "-QuickTime:CreateDate=2021:05:03 07:01:52")]
     [InlineData("a.mp4", "2021:05:02 20:01:52.5Z", "-QuickTime:CreateDate=2021:05:02 20:01:52")]
     [InlineData("a.mp4", "2021:05:02 20:01:52", "-QuickTime:CreateDate=2021:05:02 20:01:52")]
+    [InlineData(
+        "a.mov",
+        "2021:05:02 23:01:52-08:00",
+        "-Keys:CreationDate=2021:05:02 23:01:52-08:00"
+    )]
     [InlineData("a.jpg", "2021:05:02 20:01:52+00:00", "-EXIF:OffsetTimeOriginal=+00:00")]
     [InlineData("a.jpg", "2021:05:02 20:01:52Z", "-EXIF:OffsetTimeDigitized=+00:00")]
     [InlineData("a.jpg", "2021:05:02 20:01:52-03:30", "-EXIF:OffsetTimeOriginal=-03:30")]
@@ -1892,6 +1897,16 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
     [InlineData("a.mp4", "2021:05:02 20:01:52+02:00")]
     public void CreateDateOptions_WithoutAnExifOffset_WritesNone(string file, string date) =>
         CreateDateCommandLine(file, date).Should().NotContain("OffsetTime");
+
+    [Theory]
+    [InlineData("a.mp4", "2021:05:02 20:01:52")]
+    [InlineData("a.mp4", "2021:05:02 20:01:52Z")]
+    [InlineData("a.mov", "2021:05:02 20:01:52+00:00")]
+    [InlineData("a.jpg", "2021:05:02 20:01:52+02:00")]
+    public void CreateDateOptions_WithoutALocalVideoDate_WritesNoCreationDate(
+        string file,
+        string date
+    ) => CreateDateCommandLine(file, date).Should().NotContain("CreationDate");
 
     // Padded with spaces, so an assertion can match one whole argument.
     private static string CreateDateCommandLine(string file, string date)
