@@ -462,8 +462,11 @@ internal sealed class ImportTask(
             if (!options.Move && (dateToWrite.Length > 0 || allTags.Length > 0))
             {
                 // ExifTool tells RAW types apart by extension, so the whole copy takes its own back for the writes.
-                string staged = MediaUtilities.GetUniqueFileName(
-                    MediaUtilities.StagedFileName(finalDest)
+                // The name is reserved, since a leftover copy can push two files onto the same next free one.
+                string staged = ReserveDestination(
+                    MediaUtilities.StagedFileName(finalDest),
+                    file,
+                    claimed
                 );
                 File.Move(current, staged);
                 current = staged;

@@ -3328,6 +3328,10 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
                 .GetFiles(outDir, "*", SearchOption.AllDirectories)
                 .Should()
                 .Equal(Path.Combine(outDir, dest));
+
+            // The name was reserved, so a file staged at the same moment could not have taken it.
+            string staged = MediaUtilities.StagedFileName(Path.Combine(outDir, dest));
+            task.ReserveDestination(staged, "/src/b/photo.jpg", []).Should().NotBe(staged);
         }
         finally
         {
@@ -3560,6 +3564,100 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
             Log.Logger = savedLogger;
             Directory.Delete(srcDir, recursive: true);
             Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_MoveBetweenVolumesLosesTheSourceFolder_CountsFailedAndKeepsRowAndClaims()
+    {
+        string outDir = ImportTaskTests.TempDir();
+        string dbPath = ImportTaskTests.TempDb();
+        string? srcDir = null;
+        ILogger savedLogger = Log.Logger;
+        try
+        {
+            srcDir = ImportCopyAndMoveTests.CreateOtherVolumeDir(outDir);
+            (string jpg, string dest) = await ImportTaskTests.CreateTaggedSourceAsync(
+                media,
+                srcDir
+            );
+            string destPath = Path.Combine(outDir, dest);
+            await using Database db = new(dbPath);
+            await db.InitializeAsync(TestContext.Current.CancellationToken);
+
+            // The import logs the move once its checks are done, so the pipe then holds the copy open.
+            using ManualResetEventSlim reached = new();
+            using ManualResetEventSlim piped = new();
+            Log.Logger = new LoggerConfiguration()
+                .WriteTo.Sink(
+                    new CallbackSink(logEvent =>
+                    {
+                        if (
+                            logEvent.MessageTemplate.Text.StartsWith(
+                                "Moving ",
+                                StringComparison.Ordinal
+                            )
+                        )
+                        {
+                            reached.Set();
+                            _ = piped.Wait(TimeSpan.FromSeconds(60));
+                        }
+                    })
+                )
+                .CreateLogger();
+            ImportTask task = new(
+                ImportTaskTests.CreateOptions(outDir, move: true),
+                database: db,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            Task<(int, int, int, int, int, int, int, int)> run = Task.Run(() =>
+                task.ExecuteAsync(
+                    [jpg],
+                    new DirectoryInfo(srcDir),
+                    TestContext.Current.CancellationToken
+                )
+            );
+            using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(60));
+            while (!reached.IsSet)
+            {
+                await Task.Delay(20, timeout.Token);
+            }
+            File.Delete(jpg);
+            await ImportCopyAndMoveTests.MakePipeAsync(jpg);
+            piped.Set();
+            await using (await ImportCopyAndMoveTests.WriteToPipeAsync(jpg))
+            {
+                while (!File.Exists(destPath + ".temp"))
+                {
+                    await Task.Delay(20, timeout.Token);
+                }
+                Directory.Delete(srcDir, recursive: true);
+            }
+
+            (int organized, _, _, _, _, _, int failed, _) = await run.WaitAsync(timeout.Token);
+
+            organized.Should().Be(0);
+            failed.Should().Be(1);
+            Directory.GetFiles(outDir, "*", SearchOption.AllDirectories).Should().Equal([destPath]);
+            (await db.GetByPathAsync(jpg, TestContext.Current.CancellationToken))
+                .Should()
+                .NotBeNull();
+
+            // A claim still held gives the next file another name even once the library file is gone.
+            File.Delete(destPath);
+            task.ReserveDestination(destPath, "/src/b/photo.jpg", []).Should().NotBe(destPath);
+        }
+        finally
+        {
+            Log.Logger = savedLogger;
+            Directory.Delete(outDir, recursive: true);
+            File.Delete(dbPath);
+            if (srcDir is not null && Directory.Exists(srcDir))
+            {
+                Directory.Delete(srcDir, recursive: true);
+            }
         }
     }
 
@@ -4136,19 +4234,29 @@ public sealed class ImportCopyAndMoveTests : IDisposable
         (await ReadAsync(Dest)).Should().Be("media");
     }
 
-    // Skips where the shared memory folder is missing or on the volume of the temporary folder.
     private string OtherVolumeSource()
+    {
+        _otherDir = CreateOtherVolumeDir(_workDir);
+        return Path.Combine(_otherDir, "source.mp4");
+    }
+
+    // Skips where the shared memory folder is missing or on the volume of the given folder.
+    internal static string CreateOtherVolumeDir(string workDir)
     {
         const string root = "/dev/shm";
         Assert.SkipUnless(Directory.Exists(root), $"Requires {root}");
-        _otherDir = Path.Combine(root, Path.GetFileName(_workDir));
-        _ = Directory.CreateDirectory(_otherDir);
-        string probe = Path.Combine(_otherDir, "probe");
+        string otherDir = Path.Combine(root, Path.GetFileName(workDir));
+        _ = Directory.CreateDirectory(otherDir);
+        string probe = Path.Combine(otherDir, "probe");
         File.WriteAllText(probe, string.Empty);
-        bool sameVolume = MediaUtilities.TryRename(probe, Path.Combine(_workDir, "probe"));
-        Assert.SkipWhen(sameVolume, $"{root} is on the volume of the temporary folder");
+        if (MediaUtilities.TryRename(probe, Path.Combine(workDir, "probe")))
+        {
+            Directory.Delete(otherDir);
+            File.Delete(Path.Combine(workDir, "probe"));
+            Assert.Skip($"{root} is on the volume of the temporary folder");
+        }
         File.Delete(probe);
-        return Path.Combine(_otherDir, "source.mp4");
+        return otherDir;
     }
 
     private static Task WriteAsync(string path, string text) =>
@@ -4157,7 +4265,7 @@ public sealed class ImportCopyAndMoveTests : IDisposable
     private static Task<string> ReadAsync(string path) =>
         File.ReadAllTextAsync(path, TestContext.Current.CancellationToken);
 
-    private static async Task MakePipeAsync(string path)
+    internal static async Task MakePipeAsync(string path)
     {
         using System.Diagnostics.Process pipe = System.Diagnostics.Process.Start("mkfifo", path);
         await pipe.WaitForExitAsync(TestContext.Current.CancellationToken);
@@ -4165,7 +4273,7 @@ public sealed class ImportCopyAndMoveTests : IDisposable
     }
 
     // The copy stays open until the caller disposes the writer.
-    private static async Task<FileStream> WriteToPipeAsync(string path)
+    internal static async Task<FileStream> WriteToPipeAsync(string path)
     {
         // Opening a pipe only to write waits for a reader, with no time limit.
         FileStream writer = new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
@@ -4187,4 +4295,10 @@ internal sealed class CapturingSink : ILogEventSink
     internal ConcurrentQueue<LogEvent> Events { get; } = new();
 
     public void Emit(LogEvent logEvent) => Events.Enqueue(logEvent);
+}
+
+// Runs on the thread that logs, so it can hold a run at a known point.
+internal sealed class CallbackSink(Action<LogEvent> callback) : ILogEventSink
+{
+    public void Emit(LogEvent logEvent) => callback(logEvent);
 }
