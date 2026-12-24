@@ -2246,7 +2246,9 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
     [InlineData(TempDirectoryFixture.SmallJpegFile, "photo.Jpg", false)]
     [InlineData(TempDirectoryFixture.SmallJpegFile, "photo.JPG", false)]
     [InlineData(TempDirectoryFixture.ShortVideoFile, "short.mp4", true)]
+    [InlineData(TempDirectoryFixture.ShortVideoFile, "short.MP4", true)]
     [InlineData(TempDirectoryFixture.MkvFile, "remux.mkv", false)]
+    [InlineData(TempDirectoryFixture.MkvFile, "remux.MKV", false)]
     public async Task ExecuteAsync_DryRun_CountsTheChangeAndLeavesTheFile(
         string sourceFile,
         string fileName,

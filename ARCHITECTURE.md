@@ -350,6 +350,7 @@ flowchart TD
   s2{"ProcessTask.LowercaseExtension(): passes?"}
   s3{"ProcessTask.DeleteLivePhotosAsync(): passes?"}
   s4{"ProcessTask.ConvertVideoAsync(): passes?"}
+  dcap{"--dryrun, and ProcessTask.HasCapitalInExtension()?"}
   s5["ProcessTask.WarnDngVersion(): warn on a DNG newer than 1.4"]
   flag{"Which outcome did the stopping step return?"}
   reproc(["Reprocess, counted Modified"])
@@ -380,7 +381,9 @@ flowchart TD
   s1 -->|"yes"| s2
   s2 -->|"yes"| s3
   s3 -->|"yes"| s4
-  s4 -->|"yes"| s5
+  s4 -->|"yes"| dcap
+  dcap -->|"yes"| dryMod
+  dcap -->|"no"| s5
   s1 -->|"no"| flag
   s2 -->|"no"| flag
   s3 -->|"no"| flag
@@ -439,7 +442,7 @@ flowchart TD
   m5{"--dryrun?"}
   m6["ProcessTask.RenameToFreeName(): base name plus the expected extension"]
   c0["ProcessTask.LowercaseExtension(): check the extension case"]
-  c1{"ProcessTask.LowercaseExtension(): any capital in the extension?"}
+  c1{"ProcessTask.HasCapitalInExtension(): any capital in the extension?"}
   c2{"--dryrun?"}
   c3["ProcessTask.RenameToFreeName(): same name with a lower-case extension"]
   pass(["Step passes, next step runs"])
@@ -462,7 +465,7 @@ flowchart TD
   c0 --> c1
   c1 -->|"no"| pass
   c1 -->|"yes"| c2
-  c2 -->|"yes"| dryEnd
+  c2 -->|"yes, a later step can still count the file"| pass
   c2 -->|"no"| c3 --> taken
   taken -->|"no"| r1 --> queue
   taken -->|"yes"| r2 --> queue

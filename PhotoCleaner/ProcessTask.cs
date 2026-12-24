@@ -185,6 +185,12 @@ internal sealed class ProcessTask(
             return outcome;
         }
 
+        // The preview went on past the rename, so a deletion or a conversion counts first.
+        if (options.DryRun && HasCapitalInExtension())
+        {
+            return new(ProcessResult.Modified);
+        }
+
         WarnDngVersion(metadata);
 
         // Record terminal results in DB so re-runs skip already processed files
@@ -251,29 +257,38 @@ internal sealed class ProcessTask(
     // Tools can go by the name, and mkvmerge can read an .MTS file as raw H.264 and lose its sound.
     private ProcessOutcome? LowercaseExtension()
     {
-        string lowercase = fileInfo.Extension.ToLowerInvariant();
-        if (string.Equals(fileInfo.Extension, lowercase, StringComparison.Ordinal))
+        if (!HasCapitalInExtension())
         {
             return null;
         }
 
-        Log.Warning(
+        Log.Information(
             "Extension case needs lowering '{Extension}': '{FilePath}'",
             fileInfo.Extension,
             fileInfo.FullName
         );
         if (options.DryRun)
         {
-            return new(ProcessResult.Modified);
+            return null;
         }
 
         // Rename using lowercase extensions
-        string outputFile = Path.ChangeExtension(fileInfo.FullName, lowercase);
+        string outputFile = Path.ChangeExtension(
+            fileInfo.FullName,
+            fileInfo.Extension.ToLowerInvariant()
+        );
         outputFile = RenameToFreeName(fileInfo.FullName, outputFile);
 
         // Queue renamed file for further processing
         return ReProcess(outputFile);
     }
+
+    private bool HasCapitalInExtension() =>
+        !string.Equals(
+            fileInfo.Extension,
+            fileInfo.Extension.ToLowerInvariant(),
+            StringComparison.Ordinal
+        );
 
     private ProcessOutcome? RenameMismatchedMimeExtensions(ExifToolJson metadata)
     {
