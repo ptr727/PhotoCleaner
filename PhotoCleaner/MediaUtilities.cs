@@ -246,9 +246,18 @@ internal static class MediaUtilities
         CancellationToken cancellationToken
     )
     {
-        BufferedCommandResult result = await ToolRunner
-            .RunAsync(Cli.Wrap(exifTool).WithArguments(arguments), killToken, cancellationToken)
-            .ConfigureAwait(false);
+        BufferedCommandResult result;
+        try
+        {
+            result = await ToolRunner
+                .RunAsync(Cli.Wrap(exifTool).WithArguments(arguments), killToken, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            // A killed exiftool leaves this file, and then refuses every later write to the same name.
+            _ = TryDeleteFile(arguments[^1] + "_exiftool_tmp");
+        }
         return
             IsWriteFailure(result.ExitCode, result.StandardOutput, result.StandardError)
             || (failUnchanged && IsWriteUnchanged(result.StandardOutput))

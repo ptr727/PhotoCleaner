@@ -27,7 +27,7 @@ Utility to prepare photos and videos for import into photo managers.
 - A date held only in `XMP:DateTimeOriginal`, `XMP:DateCreated`, or the IPTC date counts as an embedded date. A day with no time counts too, and reads as midnight.
 - An XMP date that holds a year alone no longer fails the import.
 - A converted video keeps the right moment when its source date has a time zone offset.
-- Ctrl+C, SIGTERM, and closing the terminal stop a run cleanly:
+- Ctrl+C and SIGTERM stop a run cleanly, and closing the terminal now runs the same cleanup:
   - Each running tool is asked to stop once, and is killed if it has not ended after five seconds. Before, a tool could get the signal twice, or keep running after PhotoCleaner ended.
   - A stopped `verify` removes its Immich container.
   - When something else kills a tool, the run goes on, and logs a warning or fails that file.

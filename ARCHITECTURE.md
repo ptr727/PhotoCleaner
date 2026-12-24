@@ -54,6 +54,8 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `VerifyTaskTests.cs`: Verify protocol parsing and script-contract tests
   - `LivePhotoCatalogTests.cs`: Live Photo pairing through the catalog and the catalog columns, needs exiftool and ffmpeg
   - `CatalogSchemaTests.cs`: In-place schema upgrade and metadata mapping tests, need no external tools
+  - `LifetimeTests.cs`: Signals the built app while a stub tool runs, and as PID 1 in the locally built image
+  - `ToolRunnerTests.cs`: How a child tool's exit reads with and without a stop
   - `ArchitectureDiagramTests.cs`: Checks that each `Type.Method()` a Command Logic diagram names exists, and that the suspect marks match the Suspect Branches list
 
 ## Core Processing Pipeline
@@ -609,6 +611,7 @@ flowchart TD
   rb3["MediaUtilities.TryDeleteFile(): remove name.bak.out, warn on failure"]
   failEnd(["Failure, counted Failed"])
   sb{"--skipbackup?"}
+  flush["MediaUtilities.FlushToDisk(): flush the output"]
   delOrig["File.Delete name.bak, the original"]
   rec["ProcessTask.RecordConvertedOutputAsync(): record the output; when this run converted the source, point the original's marker at it and delete the intermediate and its marker"]
   stamp["File.SetLastWriteTimeUtc on the output from the original time"]
@@ -629,7 +632,8 @@ flowchart TD
   rb1 -->|"no"| rbKeep --> failEnd
   rb1 -->|"yes"| rb2 --> rb3 --> failEnd
   rb2 -->|"exception"| wxEnd
-  sb -->|"yes"| delOrig --> stamp
+  sb -->|"yes"| flush --> delOrig --> stamp
+  flush -->|"exception"| wx
   sb -->|"no"| rec --> stamp
   rec -->|"exception"| wxEnd
   delOrig -->|"exception"| wxEnd

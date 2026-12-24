@@ -85,12 +85,12 @@ internal sealed partial class Lifetime
             )
             {
                 _ = Interlocked.CompareExchange(ref _signalNumber, SignalNumber(context.Signal), 0);
+                RequestStop();
+                _ = _kill.CancelAsync();
                 Log.Warning(
                     "{Signal} received, the process ends when this returns",
                     context.Signal
                 );
-                RequestStop();
-                _ = _kill.CancelAsync();
                 _ = _cleanupDone.Wait(TimeSpan.FromSeconds(4));
                 return;
             }
@@ -102,21 +102,23 @@ internal sealed partial class Lifetime
                 return;
             }
             int count = Interlocked.Increment(ref _stopCount);
+
+            // Each stop acts before it logs, since a reader that stalls the output also stalls the log.
+            // The third logs nothing, so that it always ends the process.
             if (count >= 3)
             {
-                Log.Warning("{Signal} received a third time, ending now", context.Signal);
                 _kill.Cancel();
                 return;
             }
             context.Cancel = true;
             if (count == 2)
             {
-                Log.Warning("{Signal} received again, killing tools", context.Signal);
                 _ = _kill.CancelAsync();
+                Log.Warning("{Signal} received again, killing tools", context.Signal);
                 return;
             }
-            Log.Warning("{Signal} received, stopping", context.Signal);
             RequestStop();
+            Log.Warning("{Signal} received, stopping", context.Signal);
         }
         catch (Exception exception)
         {

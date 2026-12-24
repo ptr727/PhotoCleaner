@@ -825,6 +825,10 @@ internal sealed class ProcessTask(
 
                 failure = await WriteConvertedMetadataAsync(sourceForMetadata, placedOutput)
                     .ConfigureAwait(false);
+                if (failure is null && options.SkipBackup)
+                {
+                    MediaUtilities.FlushToDisk(placedOutput);
+                }
             }
             catch
             {
@@ -850,7 +854,6 @@ internal sealed class ProcessTask(
                     "Deleting original after conversion: '{FilePath}'",
                     sourceForMetadata
                 );
-                MediaUtilities.FlushToDisk(outputFile);
                 File.Delete(sourceForMetadata);
             }
             else

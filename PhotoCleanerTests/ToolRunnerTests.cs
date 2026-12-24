@@ -35,6 +35,34 @@ public sealed class ToolRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task WriteExifToolAsync_ToolKilledMidWrite_RemovesItsTemporaryFile()
+    {
+        using CancellationTokenSource kill = new();
+        string file = Path.Combine(_workDir, "a.jpg");
+        string leftover = file + "_exiftool_tmp";
+        string stub = TempDirectoryFixture.WriteExifToolStub(
+            _workDir,
+            $"echo partial > '{leftover}'; while :; do sleep 0.05; done"
+        );
+
+        Task run = MediaUtilities.WriteExifToolAsync(
+            stub,
+            [file],
+            false,
+            kill.Token,
+            CancellationToken.None
+        );
+        while (!File.Exists(leftover))
+        {
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+        await kill.CancelAsync();
+
+        await run.Invoking(task => task).Should().ThrowAsync<OperationCanceledException>();
+        File.Exists(leftover).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task RunAsync_ToolExitsCleanlyOnStop_StillThrowsCancelled()
     {
         using CancellationTokenSource stop = new();
