@@ -365,8 +365,6 @@ internal sealed class ImportTask(
         }
 
         string requestedDest = BuildDestinationPath(file, meta, inferredDate);
-        string finalDest = ReserveDestination(requestedDest, file, claimed);
-
         bool canWriteTags = s_exiftoolWriteExtensions.Contains(
             "." + (meta?.FileTypeExtension ?? string.Empty)
         );
@@ -392,6 +390,43 @@ internal sealed class ImportTask(
         {
             return ImportResult.Failed;
         }
+
+        // A library file equal to a source that still needs a date or tags lacks them, so it does not count.
+        bool writesMetadata = canWriteTags && (inferredDateStr.Length > 0 || allTags.Length > 0);
+        if (
+            database is not null
+            && sha256 is not null
+            && !writesMetadata
+            && await FindLibraryCopyAsync(file, requestedDest, sha256, cancellationToken)
+                .ConfigureAwait(false)
+                is { } libraryCopy
+        )
+        {
+            Log.Information(
+                "Skipping already imported '{FilePath}', its library file '{KnownPath}' had no database row",
+                file,
+                libraryCopy
+            );
+            if (!options.DryRun)
+            {
+                await WriteRowAsync(
+                        file,
+                        sha256,
+                        sha1,
+                        cached,
+                        new FileInfo(file),
+                        meta,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
+
+            // A match waiting in this run has passed the database check, so only the claims keep it out.
+            KeepClaims(claimed);
+            return ImportResult.Skipped;
+        }
+
+        string finalDest = ReserveDestination(requestedDest, file, claimed);
         if (allTags.Length > 0)
         {
             Log.Information(
@@ -779,6 +814,52 @@ internal sealed class ImportTask(
         MediaUtilities.GetUniqueFileName(requestedDest, candidate =>
             File.Exists(candidate) || !TryReserve(candidate, file, claimed)
         );
+
+    // A kill between the rename and the row leaves a whole library file that no row names.
+    private async Task<string?> FindLibraryCopyAsync(
+        string file,
+        string requestedDest,
+        string sha256,
+        CancellationToken cancellationToken
+    )
+    {
+        List<string> taken = [];
+        _ = MediaUtilities.GetUniqueFileName(requestedDest, candidate =>
+        {
+            // A name this run holds belongs to a file whose row is on its way.
+            if (_destinations.ContainsKey(DestinationPrefix + candidate))
+            {
+                return true;
+            }
+
+            if (!File.Exists(candidate))
+            {
+                return false;
+            }
+
+            taken.Add(candidate);
+            return true;
+        });
+
+        long length = new FileInfo(file).Length;
+        foreach (string candidate in taken)
+        {
+            if (new FileInfo(candidate).Length != length)
+            {
+                continue;
+            }
+
+            (string candidateSha256, _) = await Database
+                .ComputeHashesAsync(candidate, cancellationToken)
+                .ConfigureAwait(false);
+            if (candidateSha256 == sha256)
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
 
     private ConcurrentDictionary<string, Claim> ClaimsFor(string key) =>
         key.StartsWith(DestinationPrefix, StringComparison.Ordinal) ? _destinations : _claims;

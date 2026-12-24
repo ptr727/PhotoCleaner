@@ -765,21 +765,26 @@ flowchart TD
   getDate -->|"no"| minDate["Folder date is DateTime.MinValue, so 0001/01/01"]
   minDate --> build
   inferred --> build["ImportTask.BuildDestinationPath(): --outpath, date by --format, file name"]
-  build --> unique["ImportTask.ReserveDestination(): add _1, _2 when the name exists or a file in this run holds it"]
-  unique --> writeQ{"Detected file type in the exiftool write list?"}
+  build --> writeQ{"Detected file type in the exiftool write list?"}
   writeQ -->|"no"| skipQ{"ImportTask.ReportSkippedWrites(): tags or an inferred date requested?"}
-  skipQ -->|"no"| dryQ
+  skipQ -->|"no"| libQ
   skipQ -->|"yes"| failQ{"--failunwritable?"}
   failQ -->|"yes"| unwritable(["Log an error naming the file and the tags or date it cannot take, Counted Failed, nothing written"])
   failQ -->|"no"| dropped["Warn naming the file and the tags or date it skips"]
   writeQ -->|"yes"| tags["ImportTask.ComputePathTags(): directory names under --path, with --tagpath"]
   tags --> addTags["Add the --tags values"]
-  dropped --> dryQ{"--dryrun?"}
-  addTags --> dryQ
+  dropped --> libQ{"--db given, no date or tags to write, and ImportTask.FindLibraryCopyAsync(): a library file under the name or its _N names has the SHA-256?"}
+  addTags --> libQ
+  libQ -->|"yes"| libRow["ImportTask.WriteRowAsync(): write the missing row, not under --dryrun, claims kept"]
+  libRow --> libSkipped(["Counted Skipped"])
+  libQ -->|"no"| unique["ImportTask.ReserveDestination(): add _1, _2 when the name exists or a file in this run holds it"]
+  unique --> dryQ{"--dryrun?"}
   dryQ -->|"yes"| dryImported(["Counted Imported, nothing written"])
   dryQ -->|"no"| next(["Continues in Import Copy and Writes"])
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
+
+A kill between the rename to the library name and the database row leaves a whole library file with no row. `ImportTask.FindLibraryCopyAsync()` finds that file on the next run, which writes the row and skips the source. It compares sizes first and hashes only a file of the same size. A copy that got a date or tags no longer equals its source, so such a kill still makes the next run import a duplicate. The check does not run when the source has a date or tags to write. A library file equal to that source lacks them, as after a kill of `--move` before its writes.
 
 The destination name is one of the file's claims, so a parallel file with the same name and date takes the next `_N` name. The name is kept or freed with the file's other claims, so a dry run reports the names a live run would pick.
 
@@ -1204,8 +1209,8 @@ A verdict the container never printed is a tooling gap and counts Failed, never 
 
 Each entry describes a branch the diagrams mark, as the code behaves today, and links the issue that tracks its fix. Update the diagram and remove the entry when the fix lands.
 
-- **S12.** A copy that cannot be removed after its row write fails mid-run, such as on a full disk, stays with no row. The next run imports it again as `_1`, #340.
-- **S16.** A moved file whose row write fails mid-run, such as on a full disk, stays in `--outpath` with no row. The next run imports a copy of it again, #340.
+- **S12.** A copy that cannot be removed after its row write fails mid-run, such as on a full disk, stays with no row. When it got a date or tags, the next run imports it again as `_1`, #340.
+- **S16.** A moved file whose row write fails mid-run, such as on a full disk, stays in `--outpath` with no row. The next run imports a copy of it again, unless that copy has the same name and nothing to write, #340.
 
 ## State Management Pattern
 

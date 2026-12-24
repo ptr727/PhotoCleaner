@@ -2945,6 +2945,144 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    // -- Library file without a row: left by a kill between the rename and the row --
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task ExecuteAsync_LibraryFileWithoutRow_WritesTheRowAndSkips(
+        bool otherPhotoHoldsTheName,
+        bool dryRun
+    )
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        string dbPath = TempDb();
+        try
+        {
+            string jpg = Path.Combine(srcDir, "photo.jpg");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), jpg);
+            await SetExifDateAsync(jpg, "2024:06:15 10:00:00");
+            string copyDir = Path.Combine(srcDir, "copy");
+            _ = Directory.CreateDirectory(copyDir);
+            string renamedCopy = Path.Combine(copyDir, "other.jpg");
+            File.Copy(jpg, renamedCopy);
+
+            string libraryDir = Path.Combine(outDir, "2024-06");
+            _ = Directory.CreateDirectory(libraryDir);
+            string libraryFile = Path.Combine(
+                libraryDir,
+                otherPhotoHoldsTheName ? "photo_1.jpg" : "photo.jpg"
+            );
+            File.Copy(jpg, libraryFile);
+            if (otherPhotoHoldsTheName)
+            {
+                // The same size, so only the hash tells the two apart
+                byte[] other = await File.ReadAllBytesAsync(
+                    jpg,
+                    TestContext.Current.CancellationToken
+                );
+                other[^1] ^= 0xFF;
+                await File.WriteAllBytesAsync(
+                    Path.Combine(libraryDir, "photo.jpg"),
+                    other,
+                    TestContext.Current.CancellationToken
+                );
+            }
+            string[] before = Directory.GetFiles(outDir, "*", SearchOption.AllDirectories);
+
+            await using Database db = new(dbPath);
+            await db.InitializeAsync(TestContext.Current.CancellationToken);
+
+            ImportTask task = new(
+                CreateOptions(outDir, dryRun: dryRun),
+                database: db,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            (int imported, _, int skipped, _, _, _, int failed, _) = await task.ExecuteAsync(
+                [jpg, renamedCopy],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            imported.Should().Be(0);
+            skipped.Should().Be(2);
+            failed.Should().Be(0);
+            Directory
+                .GetFiles(outDir, "*", SearchOption.AllDirectories)
+                .Should()
+                .BeEquivalentTo(before);
+            FileRecord? row = await db.GetByPathAsync(jpg, TestContext.Current.CancellationToken);
+            if (dryRun)
+            {
+                row.Should().BeNull();
+            }
+            else
+            {
+                (string sha256, _) = await Database.ComputeHashesAsync(
+                    jpg,
+                    TestContext.Current.CancellationToken
+                );
+                row!.Sha256.Should().Be(sha256);
+            }
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+            File.Delete(dbPath);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_LibraryFileWithoutRowAndTagsToWrite_ImportsTheTaggedCopy()
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        string dbPath = TempDb();
+        try
+        {
+            string jpg = Path.Combine(srcDir, "photo.jpg");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), jpg);
+            await SetExifDateAsync(jpg, "2024:06:15 10:00:00");
+
+            // A move killed before its tag write leaves the library file equal to its source
+            string libraryDir = Path.Combine(outDir, "2024-06");
+            _ = Directory.CreateDirectory(libraryDir);
+            File.Copy(jpg, Path.Combine(libraryDir, "photo.jpg"));
+
+            await using Database db = new(dbPath);
+            await db.InitializeAsync(TestContext.Current.CancellationToken);
+
+            ImportTask task = new(
+                CreateOptions(outDir, tags: "Family"),
+                database: db,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            (int imported, _, int skipped, _, _, _, int failed, _) = await task.ExecuteAsync(
+                [jpg],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            imported.Should().Be(1);
+            skipped.Should().Be(0);
+            failed.Should().Be(0);
+            File.Exists(Path.Combine(libraryDir, "photo_1.jpg")).Should().BeTrue();
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+            File.Delete(dbPath);
+        }
+    }
+
     // -- Claims: files of one run that match each other import once ------------
 
     [Theory]
