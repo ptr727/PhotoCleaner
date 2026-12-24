@@ -79,8 +79,8 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
 - **Converts video formats**: Remuxes MTS, M2TS, M2T, and MKV to MP4 when MP4 can hold the file.
   That means every video, audio, and subtitle stream, with no attachment. Otherwise an MTS, M2TS, or M2T
   is remuxed to MKV. An MKV stays as it is. See [Video Containers](#video-containers).
-  It re-encodes WMV, ASF, AVI, 3GP, and GIF to MP4 (H.264/AAC). It re-encodes each PCM audio stream of a
-  MOV or MP4 to AAC, and copies the video and other audio. A GIF with one frame, no duration, or one no longer than
+  It re-encodes WMV, ASF, AVI, 3GP, and GIF to MP4 (H.264/AAC). In a MOV or MP4
+  with PCM audio, it re-encodes to AAC the PCM and any audio that MP4 cannot hold, and copies the rest. A GIF with one frame, no duration, or one no longer than
   `--duration` becomes a PNG instead. Source metadata (including `ContentIdentifier` and other
   QuickTime tags) is copied to a converted MP4 or PNG using `exiftool -TagsFromFile`. A converted
   MKV gets only the creation date and the camera make and model. An MP4 from a transport stream gets

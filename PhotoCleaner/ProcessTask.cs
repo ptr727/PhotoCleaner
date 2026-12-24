@@ -699,7 +699,7 @@ internal sealed class ProcessTask(
             // The capital V leaves out cover pictures, and MP4 takes text subtitles as mov_text alone.
             ffmpegOutputOptions = output =>
                 output
-                    .Map("0:V")
+                    .Map("0:V?")
                     .Map("0:a?")
                     .Map("0:s?")
                     .VideoFilter("pad=ceil(iw/2)*2:ceil(ih/2)*2")
@@ -1039,7 +1039,7 @@ internal sealed class ProcessTask(
         // The copy above leaves out what a camera wrote in the video stream.
         bool isVideo = outputExtension == MediaUtilities.VideoOutputExtension;
         bool setCamera = isVideo && (!string.IsNullOrEmpty(make) || !string.IsNullOrEmpty(model));
-        // The copy above writes MKV keywords as a tag that no other converted file holds.
+        // The remux writes MKV keywords as a tag that no other converted file holds.
         string[] subjects = isVideo ? metadata.MatroskaKeywords ?? [] : [];
         if (setDate is null && !setCamera && subjects.Length == 0)
         {

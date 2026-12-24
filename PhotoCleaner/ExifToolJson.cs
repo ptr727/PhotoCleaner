@@ -46,10 +46,9 @@ internal sealed class StringOrStringArrayConverter : JsonConverter<string[]?>
         throw new JsonException($"Unexpected token {reader.TokenType} for XMP:Subject");
     }
 
+    // The raw text keeps a trailing zero, so a 2024.10 tag does not become 2024.1.
     internal static string ReadNumberAsString(ref Utf8JsonReader reader) =>
-        reader.TryGetInt64(out long l)
-            ? l.ToString(CultureInfo.InvariantCulture)
-            : reader.GetDouble().ToString(CultureInfo.InvariantCulture);
+        JsonElement.ParseValue(ref reader).GetRawText();
 
     public override void Write(
         Utf8JsonWriter writer,

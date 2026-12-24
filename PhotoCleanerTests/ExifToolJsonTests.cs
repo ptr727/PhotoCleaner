@@ -56,9 +56,9 @@ public sealed class ExifToolJsonTests
     [Fact]
     public void XMPSubject_MixedArray_DeserializesAllAsStrings()
     {
-        ExifToolJson result = Deserialize("""{"XMP:Subject": ["tag1", 2009, "tag2"]}""");
+        ExifToolJson result = Deserialize("""{"XMP:Subject": ["tag1", 2009, 2024.10, "tag2"]}""");
 
-        result.XMPSubject.Should().BeEquivalentTo(["tag1", "2009", "tag2"]);
+        result.XMPSubject.Should().BeEquivalentTo(["tag1", "2009", "2024.10", "tag2"]);
     }
 
     [Fact]

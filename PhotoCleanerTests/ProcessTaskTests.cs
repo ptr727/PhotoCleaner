@@ -3025,6 +3025,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
     [InlineData("old,trip", "old", "trip")]
     [InlineData("trip", "trip")]
     [InlineData("2020", "2020")]
+    [InlineData("2024.10", "2024.10")]
     public async Task ExecuteAsync_MkvWithKeywords_WritesThemAsSubjects(
         string keywords,
         params string[] expected
@@ -3087,6 +3088,28 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             (await ReadStreamsAsync(Path.Combine(workDir, "clip.mp4")))
                 .Should()
                 .Equal("h264,video", "aac,audio", "aac,audio");
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Theory]
+    [InlineData("memo.3gp", "aac")]
+    [InlineData("memo.wmv", "wmav2")]
+    public async Task ExecuteAsync_ReencodeWithoutVideo_KeepsTheSound(string name, string sound)
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string source = Path.Combine(workDir, name);
+            await MakeClipAsync(source, "-map", "1:a", "-c:a", sound);
+
+            (ProcessTask.ProcessResult result, _) = await CreateContext(source);
+
+            result.Should().Be(ProcessTask.ProcessResult.Reprocess);
+            (await ReadStreamsAsync(Path.Combine(workDir, "memo.mp4"))).Should().Equal("aac,audio");
         }
         finally
         {
