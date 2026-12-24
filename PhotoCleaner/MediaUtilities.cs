@@ -282,6 +282,7 @@ internal static class MediaUtilities
 
     // Returns exiftool's exit code and output for a failed write, or null for a successful one.
     // Only import passes failUnchanged, so process keeps an unchanged write as a success.
+    // The last argument is the file exiftool writes.
     internal static async Task<string?> WriteExifToolAsync(
         string exifTool,
         string[] arguments,
@@ -290,14 +291,37 @@ internal static class MediaUtilities
         CancellationToken cancellationToken
     )
     {
-        BufferedCommandResult result = await ToolRunner
-            .RunAsync(Cli.Wrap(exifTool).WithArguments(arguments), killToken, cancellationToken)
-            .ConfigureAwait(false);
-        return
-            IsWriteFailure(result.ExitCode, result.StandardOutput, result.StandardError)
-            || (failUnchanged && IsWriteUnchanged(result.StandardOutput))
-            ? $"exit {result.ExitCode}: {(result.StandardError + result.StandardOutput).Trim()}"
-            : null;
+        try
+        {
+            BufferedCommandResult result = await ToolRunner
+                .RunAsync(Cli.Wrap(exifTool).WithArguments(arguments), killToken, cancellationToken)
+                .ConfigureAwait(false);
+            return
+                IsWriteFailure(result.ExitCode, result.StandardOutput, result.StandardError)
+                || (failUnchanged && IsWriteUnchanged(result.StandardOutput))
+                ? $"exit {result.ExitCode}: {(result.StandardError + result.StandardOutput).Trim()}"
+                : null;
+        }
+        finally
+        {
+            WarnExifToolLeftover(arguments[^1]);
+        }
+    }
+
+    // While a file has this name, exiftool refuses every write to the photo, since it writes there first.
+    // Never deleted here, since after a move it can be the only copy of its photo.
+    private static void WarnExifToolLeftover(string filePath)
+    {
+        string leftover = filePath + "_exiftool_tmp";
+        if (File.Exists(leftover))
+        {
+            Log.Warning(
+                "exiftool left '{LeftoverPath}', and every later write to '{FilePath}' fails while it is there. "
+                    + "Move it out of the folder, and delete it only once the same photo opens from another file",
+                leftover,
+                filePath
+            );
+        }
     }
 
     // Returns why a delete failed, or null once the file is gone, so each caller picks its log level.

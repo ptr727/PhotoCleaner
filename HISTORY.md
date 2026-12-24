@@ -35,6 +35,7 @@ Utility to prepare photos and videos for import into photo managers.
   - `import --move` between two volumes does the same for a whole file, and then deletes the source. When the source cannot be deleted, both files stay, the file is counted as failed, and the log names the source. The date and the tags still follow the move.
   - `process` gives a converted file its name only once its metadata is written. Before, a kill could leave one without a date, which the next run accepted.
   - A long copy in `import` no longer holds up a stop. The run stops waiting for it after five seconds, or at the second Ctrl+C, and the source stays.
+  - The log names a file that a killed `exiftool` left and that blocks later writes, and says what to do with it. PhotoCleaner never deletes that file.
   - An error before the log is set up is printed. Before, the run exited `1` with no message.
 - `process` handles the files that share a name one after another, stills before `.mov` and `.mp4`:
   - Without `--db`, a Live Photo video is deleted in the first run even when its still has the wrong extension. Before, that depended on the order the files were found in.

@@ -3568,6 +3568,128 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
     }
 
     [Fact]
+    public async Task ExecuteAsync_ExifToolLeftoverOfAnEarlierRun_IsNamedAndKept()
+    {
+        string srcDir = ImportTaskTests.TempDir();
+        string outDir = ImportTaskTests.TempDir();
+        CapturingSink sink = new();
+        ILogger savedLogger = Log.Logger;
+        try
+        {
+            Log.Logger = new LoggerConfiguration()
+                .MinimumLevel.Warning()
+                .WriteTo.Sink(sink)
+                .CreateLogger();
+            (string jpg, string dest) = await ImportTaskTests.CreateTaggedSourceAsync(
+                media,
+                srcDir
+            );
+            string destFile = Path.Combine(outDir, dest);
+            string leftover = MediaUtilities.StagedFileName(destFile) + "_exiftool_tmp";
+            _ = Directory.CreateDirectory(Path.GetDirectoryName(destFile)!);
+            await File.WriteAllTextAsync(
+                leftover,
+                "partial",
+                TestContext.Current.CancellationToken
+            );
+
+            ImportTask task = new(
+                ImportTaskTests.CreateOptions(outDir, tags: "extra"),
+                database: null,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            (int organized, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
+                [jpg],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            organized.Should().Be(0);
+            failed.Should().Be(1);
+            File.Exists(jpg).Should().BeTrue();
+            File.Exists(destFile).Should().BeFalse();
+            (await File.ReadAllTextAsync(leftover, TestContext.Current.CancellationToken))
+                .Should()
+                .Be("partial");
+            LeftoverWarnings(sink, leftover).Should().ContainSingle();
+        }
+        finally
+        {
+            Log.Logger = savedLogger;
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WriteExifToolAsync_WarnsOnlyWhenAKilledWriteLeavesAFile(bool kill)
+    {
+        string workDir = ImportTaskTests.TempDir();
+        CapturingSink sink = new();
+        ILogger savedLogger = Log.Logger;
+        using CancellationTokenSource killSource = new();
+        try
+        {
+            Log.Logger = new LoggerConfiguration()
+                .MinimumLevel.Warning()
+                .WriteTo.Sink(sink)
+                .CreateLogger();
+            string file = Path.Combine(workDir, "clip.temp");
+            string leftover = file + "_exiftool_tmp";
+            string stub = TempDirectoryFixture.WriteExifToolStub(
+                workDir,
+                kill
+                    ? $"echo partial > '{leftover}'\nexec sleep 30\n"
+                    : $"echo whole > '{leftover}'\nmv '{leftover}' '{file}'\n"
+            );
+
+            Task<string?> write = MediaUtilities.WriteExifToolAsync(
+                stub,
+                ["-overwrite_original", file],
+                false,
+                killSource.Token,
+                TestContext.Current.CancellationToken
+            );
+            if (kill)
+            {
+                using CancellationTokenSource bound = new(TimeSpan.FromSeconds(30));
+                while (!File.Exists(leftover))
+                {
+                    await Task.Delay(20, bound.Token);
+                }
+                await killSource.CancelAsync();
+                Func<Task> act = () => write;
+                _ = await act.Should().ThrowAsync<OperationCanceledException>();
+            }
+            else
+            {
+                (await write).Should().BeNull();
+            }
+
+            File.Exists(leftover).Should().Be(kill);
+            LeftoverWarnings(sink, leftover).Should().HaveCount(kill ? 1 : 0);
+        }
+        finally
+        {
+            await killSource.CancelAsync();
+            Log.Logger = savedLogger;
+            Directory.Delete(workDir, recursive: true);
+        }
+    }
+
+    private static IEnumerable<LogEvent> LeftoverWarnings(CapturingSink sink, string leftover) =>
+        sink.Events.Where(e =>
+            e.Level == LogEventLevel.Warning
+            && e.Properties.TryGetValue("LeftoverPath", out LogEventPropertyValue? path)
+            && path is ScalarValue { Value: string name }
+            && name == leftover
+        );
+
+    [Fact]
     public async Task ExecuteAsync_MoveBetweenVolumesLosesTheSourceFolder_CountsFailedAndKeepsRowAndClaims()
     {
         string outDir = ImportTaskTests.TempDir();
