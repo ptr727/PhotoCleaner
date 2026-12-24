@@ -2,6 +2,7 @@ namespace PhotoCleaner;
 
 internal sealed class VerifyCommand(
     CommandLine.Options options,
+    CancellationToken killToken,
     CancellationToken cancellationToken
 )
 {
@@ -22,7 +23,7 @@ internal sealed class VerifyCommand(
                         options.DbFile,
                         async database =>
                         {
-                            VerifyTask task = new(options, database, _skippedExtensions);
+                            VerifyTask task = new(options, database, _skippedExtensions, killToken);
                             return await task.ExecuteAsync(files, cancellationToken)
                                 .ConfigureAwait(false);
                         },

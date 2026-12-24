@@ -81,58 +81,76 @@ internal static class MediaUtilities
     // Source: the ExifTool version history, which lists both under 12.63.
     internal const double MinimumImageHashExifToolVersion = 12.63;
 
-    private static readonly Lazy<Task> s_imageHashSupport = new(CheckImageHashSupportAsync);
+    // Null until the first probe finishes, then empty for a usable exiftool or the reason it is not one.
+    private static string? s_imageHashFailure;
+    private static readonly SemaphoreSlim s_imageHashProbe = new(1, 1);
 
     // Fails with a clear message instead of cataloguing every file as having no image hash.
-    internal static Task EnsureImageHashSupportAsync() => s_imageHashSupport.Value;
-
-    private static async Task CheckImageHashSupportAsync()
+    internal static async Task EnsureImageHashSupportAsync(
+        CancellationToken killToken,
+        CancellationToken cancellationToken
+    )
     {
-        BufferedCommandResult result = await Cli.Wrap("exiftool")
-            .WithArguments(["-ver"])
-            .WithValidation(CommandResultValidation.None)
-            .ExecuteBufferedAsync();
-        if (
-            !double.TryParse(
+        await s_imageHashProbe.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            s_imageHashFailure ??= await ProbeImageHashSupportAsync(killToken, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _ = s_imageHashProbe.Release();
+        }
+        if (s_imageHashFailure.Length > 0)
+        {
+            throw new NotSupportedException(s_imageHashFailure);
+        }
+    }
+
+    private static async Task<string> ProbeImageHashSupportAsync(
+        CancellationToken killToken,
+        CancellationToken cancellationToken
+    )
+    {
+        BufferedCommandResult result = await ToolRunner
+            .RunAsync(Cli.Wrap("exiftool").WithArguments(["-ver"]), killToken, cancellationToken)
+            .ConfigureAwait(false);
+        string minimum = MinimumImageHashExifToolVersion.ToString(CultureInfo.InvariantCulture);
+        return !double.TryParse(
                 result.StandardOutput.Trim(),
                 NumberStyles.Float,
                 CultureInfo.InvariantCulture,
                 out double version
             )
-        )
-        {
-            throw new NotSupportedException(
-                $"Cannot determine the exiftool version from '{result.StandardOutput.Trim()}', version {MinimumImageHashExifToolVersion.ToString(CultureInfo.InvariantCulture)} or newer is required for ImageDataHash."
-            );
-        }
-
-        if (version < MinimumImageHashExifToolVersion)
-        {
-            throw new NotSupportedException(
-                $"exiftool {version.ToString(CultureInfo.InvariantCulture)} is too old, version {MinimumImageHashExifToolVersion.ToString(CultureInfo.InvariantCulture)} or newer is required for ImageDataHash."
-            );
-        }
+                ? $"Cannot determine the exiftool version from '{result.StandardOutput.Trim()}', version {minimum} or newer is required for ImageDataHash."
+            : version < MinimumImageHashExifToolVersion
+                ? $"exiftool {version.ToString(CultureInfo.InvariantCulture)} is too old, version {minimum} or newer is required for ImageDataHash."
+            : string.Empty;
     }
 
     // A catalog read adds the image data hash to the same exiftool run.
     // Other reads leave it out, because hashing the image data costs extra I/O.
     internal static async Task<ExifToolJson?> GetCatalogExifToolJsonAsync(
         string filePath,
-        CancellationToken cancellationToken = default
+        CancellationToken killToken,
+        CancellationToken cancellationToken
     )
     {
-        await EnsureImageHashSupportAsync().ConfigureAwait(false);
-        return await ReadExifToolJsonAsync(filePath, true, cancellationToken).ConfigureAwait(false);
+        await EnsureImageHashSupportAsync(killToken, cancellationToken).ConfigureAwait(false);
+        return await ReadExifToolJsonAsync(filePath, true, killToken, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     internal static Task<ExifToolJson?> GetExifToolJsonAsync(
         string filePath,
-        CancellationToken cancellationToken = default
-    ) => ReadExifToolJsonAsync(filePath, false, cancellationToken);
+        CancellationToken killToken,
+        CancellationToken cancellationToken
+    ) => ReadExifToolJsonAsync(filePath, false, killToken, cancellationToken);
 
     private static async Task<ExifToolJson?> ReadExifToolJsonAsync(
         string filePath,
         bool imageHash,
+        CancellationToken killToken,
         CancellationToken cancellationToken
     )
     {
@@ -147,24 +165,28 @@ internal static class MediaUtilities
         // Measured at no cost over the plain call, so validation rides along instead of a second run.
         // A file whose verdict reports an error also makes exiftool exit non-zero, JSON and all.
         // The parsed output decides, not the exit code.
-        BufferedCommandResult result = await Cli.Wrap("exiftool")
-            .WithArguments(
-                imageHash
-                    ?
-                    [
-                        "-groupNames",
-                        "-json",
-                        "-validate",
-                        "-all",
-                        "-ImageDataHash",
-                        "-api",
-                        "ImageHashType=SHA256",
-                        filePath,
-                    ]
-                    : ["-groupNames", "-json", "-validate", "-all", filePath]
+        BufferedCommandResult result = await ToolRunner
+            .RunAsync(
+                Cli.Wrap("exiftool")
+                    .WithArguments(
+                        imageHash
+                            ?
+                            [
+                                "-groupNames",
+                                "-json",
+                                "-validate",
+                                "-all",
+                                "-ImageDataHash",
+                                "-api",
+                                "ImageHashType=SHA256",
+                                filePath,
+                            ]
+                            : ["-groupNames", "-json", "-validate", "-all", filePath]
+                    ),
+                killToken,
+                cancellationToken
             )
-            .WithValidation(CommandResultValidation.None)
-            .ExecuteBufferedAsync(cancellationToken);
+            .ConfigureAwait(false);
 
         ReadOnlySpan<char> json = result.StandardOutput.AsSpan().Trim([' ', '\n', '\r', '[', ']']);
         if (json.IsEmpty)
@@ -195,15 +217,9 @@ internal static class MediaUtilities
         string createdDate,
         string outputFile,
         string exifTool,
-        CancellationToken cancellationToken = default
-    ) => TrySetCreateDateAsync(createdDate, outputFile, exifTool, false, cancellationToken);
-
-    internal static Task<string?> TrySetCreateDateAsync(
-        string createdDate,
-        string outputFile,
-        string exifTool,
         bool failUnchanged,
-        CancellationToken cancellationToken = default
+        CancellationToken killToken,
+        CancellationToken cancellationToken
     )
     {
         Log.Debug(
@@ -215,15 +231,10 @@ internal static class MediaUtilities
             exifTool,
             CreateDateArguments(createdDate, outputFile),
             failUnchanged,
+            killToken,
             cancellationToken
         );
     }
-
-    internal static Task<string?> WriteExifToolAsync(
-        string exifTool,
-        string[] arguments,
-        CancellationToken cancellationToken = default
-    ) => WriteExifToolAsync(exifTool, arguments, false, cancellationToken);
 
     // Returns exiftool's exit code and output for a failed write, or null for a successful one.
     // Only import passes failUnchanged, so process keeps an unchanged write as a success.
@@ -231,13 +242,13 @@ internal static class MediaUtilities
         string exifTool,
         string[] arguments,
         bool failUnchanged,
-        CancellationToken cancellationToken = default
+        CancellationToken killToken,
+        CancellationToken cancellationToken
     )
     {
-        BufferedCommandResult result = await Cli.Wrap(exifTool)
-            .WithArguments(arguments)
-            .WithValidation(CommandResultValidation.None)
-            .ExecuteBufferedAsync(cancellationToken);
+        BufferedCommandResult result = await ToolRunner
+            .RunAsync(Cli.Wrap(exifTool).WithArguments(arguments), killToken, cancellationToken)
+            .ConfigureAwait(false);
         return
             IsWriteFailure(result.ExitCode, result.StandardOutput, result.StandardError)
             || (failUnchanged && IsWriteUnchanged(result.StandardOutput))
@@ -257,6 +268,23 @@ internal static class MediaUtilities
         {
             return ex;
         }
+    }
+
+    // A power loss after a rename or a delete then cannot leave an empty file as the only one.
+    // Windows flushes only through a writable handle, so a read-only file there is left to the system.
+    internal static void FlushToDisk(string path)
+    {
+        if (
+            OperatingSystem.IsWindows() && File.GetAttributes(path).HasFlag(FileAttributes.ReadOnly)
+        )
+        {
+            return;
+        }
+        using Microsoft.Win32.SafeHandles.SafeFileHandle handle = File.OpenHandle(
+            path,
+            access: OperatingSystem.IsWindows() ? FileAccess.ReadWrite : FileAccess.Read
+        );
+        RandomAccess.FlushToDisk(handle);
     }
 
     // An exiftool write failure prints an "Error:" line, normally with a non-zero exit.

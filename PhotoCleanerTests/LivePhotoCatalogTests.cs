@@ -528,6 +528,7 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             // Act
             int exitCode = await new ProcessCommand(
                 options,
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             ).ExecuteAsync();
 

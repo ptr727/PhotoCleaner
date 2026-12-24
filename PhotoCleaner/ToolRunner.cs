@@ -1,0 +1,67 @@
+using System.Diagnostics;
+using System.Text;
+using CliWrap;
+using CliWrap.Buffered;
+
+namespace PhotoCleaner;
+
+// Every child tool starts here, so one place decides how a tool is started and stopped.
+internal static class ToolRunner
+{
+    // The stop token interrupts the tool and the kill token ends it.
+    // A requested stop throws, even when the tool still exits cleanly, so no caller reads half of its output.
+    internal static async Task<BufferedCommandResult> RunAsync(
+        Command command,
+        CancellationToken killToken,
+        CancellationToken cancellationToken
+    )
+    {
+        StringBuilder output = new();
+        StringBuilder error = new();
+        CommandResult result = await command
+            .WithStandardOutputPipe(PipeTarget.ToStringBuilder(output))
+            .WithStandardErrorPipe(PipeTarget.ToStringBuilder(error))
+            .WithValidation(CommandResultValidation.None)
+            .ExecuteAsync(ConfigureStartInfo, null, killToken, cancellationToken)
+            .ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        killToken.ThrowIfCancellationRequested();
+        return new BufferedCommandResult(
+            result.ExitCode,
+            result.StartTime,
+            result.ExitTime,
+            output.ToString(),
+            error.ToString()
+        );
+    }
+
+    // For a tool whose output means nothing after a failure.
+    internal static async Task<BufferedCommandResult> RunCheckedAsync(
+        Command command,
+        CancellationToken killToken,
+        CancellationToken cancellationToken
+    )
+    {
+        BufferedCommandResult result = await RunAsync(command, killToken, cancellationToken)
+            .ConfigureAwait(false);
+        return result.IsSuccess
+            ? result
+            : throw new InvalidOperationException(
+                $"{command.TargetFilePath} exited {result.ExitCode}: {result.StandardError.Trim()}"
+            );
+    }
+
+    // In a session of its own a tool misses the terminal's Ctrl+C, so only this app stops it, and once.
+    // Windows stops a tool through its console, which a detached one lacks.
+    private static void ConfigureStartInfo(ProcessStartInfo startInfo)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            startInfo.StartDetached = true;
+        }
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsWindows())
+        {
+            startInfo.KillOnParentExit = true;
+        }
+    }
+}

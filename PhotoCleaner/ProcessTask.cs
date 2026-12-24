@@ -12,6 +12,7 @@ internal sealed class ProcessTask(
     ConcurrentBag<string> reProcessNames,
     SkippedExtensionTracker skippedExtensions,
     ConcurrentDictionary<string, string> convertedOutputs,
+    CancellationToken killToken,
     CancellationToken cancellationToken
 )
 {
@@ -84,6 +85,7 @@ internal sealed class ProcessTask(
             reProcessNames,
             skippedExtensions,
             new ConcurrentDictionary<string, string>(),
+            CancellationToken.None,
             cancellationToken
         );
 
@@ -96,6 +98,7 @@ internal sealed class ProcessTask(
         ConcurrentBag<string> reProcessNames,
         SkippedExtensionTracker skippedExtensions,
         ConcurrentDictionary<string, string> convertedOutputs,
+        CancellationToken killToken,
         CancellationToken cancellationToken
     )
     {
@@ -107,6 +110,7 @@ internal sealed class ProcessTask(
             reProcessNames,
             skippedExtensions,
             convertedOutputs,
+            killToken,
             cancellationToken
         );
         return processTask.ExecuteAsync();
@@ -133,7 +137,7 @@ internal sealed class ProcessTask(
         string? preProcessHash = null;
         if (database is not null)
         {
-            IndexTask indexTask = new(options, database, skippedExtensions);
+            IndexTask indexTask = new(options, database, skippedExtensions, killToken: killToken);
             (IndexStatus status, string sha256, string sha1, bool wasProcessed) = await indexTask
                 .IndexFileAsync(fileInfo.FullName, cancellationToken)
                 .ConfigureAwait(false);
@@ -179,7 +183,7 @@ internal sealed class ProcessTask(
 
         // Get exiftool info
         _exifToolJson = await MediaUtilities
-            .GetExifToolJsonAsync(fileInfo.FullName, cancellationToken)
+            .GetExifToolJsonAsync(fileInfo.FullName, killToken, cancellationToken)
             .ConfigureAwait(false);
 
         if (!CheckExifToolValidation())
@@ -357,19 +361,24 @@ internal sealed class ProcessTask(
     private async Task<bool> IsPcmAudioAsync()
     {
         Log.Debug("ffprobe: Checking for PCM audio stream in '{FilePath}'", fileInfo.FullName);
-        BufferedCommandResult result = await Cli.Wrap("ffprobe")
-            .WithArguments([
-                "-loglevel",
-                "error",
-                "-select_streams",
-                "a:0",
-                "-show_entries",
-                "stream=codec_name",
-                "-of",
-                "default=nw=1:nk=1",
-                fileInfo.FullName,
-            ])
-            .ExecuteBufferedAsync(cancellationToken);
+        BufferedCommandResult result = await ToolRunner
+            .RunCheckedAsync(
+                Cli.Wrap("ffprobe")
+                    .WithArguments([
+                        "-loglevel",
+                        "error",
+                        "-select_streams",
+                        "a:0",
+                        "-show_entries",
+                        "stream=codec_name",
+                        "-of",
+                        "default=nw=1:nk=1",
+                        fileInfo.FullName,
+                    ]),
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
         return result
             .StandardOutput.AsSpan()
             .Trim()
@@ -379,19 +388,24 @@ internal sealed class ProcessTask(
     private async Task<double> GetDurationAsync()
     {
         Log.Debug("ffprobe: Getting play duration for '{FilePath}'", fileInfo.FullName);
-        BufferedCommandResult result = await Cli.Wrap("ffprobe")
-            .WithArguments([
-                "-loglevel",
-                "error",
-                "-select_streams",
-                "v:0",
-                "-show_entries",
-                "format=duration",
-                "-of",
-                "default=nw=1:nk=1",
-                fileInfo.FullName,
-            ])
-            .ExecuteBufferedAsync(cancellationToken);
+        BufferedCommandResult result = await ToolRunner
+            .RunCheckedAsync(
+                Cli.Wrap("ffprobe")
+                    .WithArguments([
+                        "-loglevel",
+                        "error",
+                        "-select_streams",
+                        "v:0",
+                        "-show_entries",
+                        "format=duration",
+                        "-of",
+                        "default=nw=1:nk=1",
+                        fileInfo.FullName,
+                    ]),
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
         return double.Parse(result.StandardOutput.AsSpan().Trim(), CultureInfo.InvariantCulture);
     }
 
@@ -403,20 +417,25 @@ internal sealed class ProcessTask(
         }
 
         Log.Debug("ffprobe: Counting frames and duration for '{FilePath}'", fileInfo.FullName);
-        BufferedCommandResult result = await Cli.Wrap("ffprobe")
-            .WithArguments([
-                "-loglevel",
-                "error",
-                "-count_packets",
-                "-select_streams",
-                "v:0",
-                "-show_entries",
-                "stream=nb_read_packets:format=duration",
-                "-of",
-                "default=nw=1",
-                fileInfo.FullName,
-            ])
-            .ExecuteBufferedAsync(cancellationToken);
+        BufferedCommandResult result = await ToolRunner
+            .RunCheckedAsync(
+                Cli.Wrap("ffprobe")
+                    .WithArguments([
+                        "-loglevel",
+                        "error",
+                        "-count_packets",
+                        "-select_streams",
+                        "v:0",
+                        "-show_entries",
+                        "stream=nb_read_packets:format=duration",
+                        "-of",
+                        "default=nw=1",
+                        fileInfo.FullName,
+                    ]),
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
         Dictionary<string, string> values = result
             .StandardOutput.Split(
                 '\n',
@@ -493,7 +512,7 @@ internal sealed class ProcessTask(
         string? videoContentId = _exifToolJson?.ContentIdentifier;
         string? imageContentId = (
             await MediaUtilities
-                .GetExifToolJsonAsync(companionPath, cancellationToken)
+                .GetExifToolJsonAsync(companionPath, killToken, cancellationToken)
                 .ConfigureAwait(false)
         )?.ContentIdentifier;
         Log.Debug(
@@ -770,9 +789,13 @@ internal sealed class ProcessTask(
         try
         {
             // Run ffmpeg
-            _ = await Cli.Wrap("ffmpeg")
-                .WithArguments(ffmpegArguments)
-                .ExecuteBufferedAsync(cancellationToken);
+            _ = await ToolRunner
+                .RunCheckedAsync(
+                    Cli.Wrap("ffmpeg").WithArguments(ffmpegArguments),
+                    killToken,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
 
             // The original moves aside to a backup name in both modes, so the output can take its name.
             _modified = true;
@@ -802,6 +825,10 @@ internal sealed class ProcessTask(
 
                 failure = await WriteConvertedMetadataAsync(sourceForMetadata, placedOutput)
                     .ConfigureAwait(false);
+                if (failure is null && options.SkipBackup)
+                {
+                    MediaUtilities.FlushToDisk(placedOutput);
+                }
             }
             catch
             {
@@ -909,6 +936,8 @@ internal sealed class ProcessTask(
             .WriteExifToolAsync(
                 ExifToolCommand,
                 ["-TagsFromFile", sourceFile, "-all:all", "-overwrite_original", outputFile],
+                false,
+                killToken,
                 cancellationToken
             )
             .ConfigureAwait(false);
@@ -916,7 +945,14 @@ internal sealed class ProcessTask(
         if (failure is null && !string.IsNullOrEmpty(createdDate))
         {
             failure = await MediaUtilities
-                .TrySetCreateDateAsync(createdDate, outputFile, ExifToolCommand, cancellationToken)
+                .TrySetCreateDateAsync(
+                    createdDate,
+                    outputFile,
+                    ExifToolCommand,
+                    false,
+                    killToken,
+                    cancellationToken
+                )
                 .ConfigureAwait(false);
         }
         return failure;
