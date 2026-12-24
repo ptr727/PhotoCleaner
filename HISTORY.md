@@ -24,6 +24,15 @@ Utility to prepare photos and videos for import into photo managers.
   - The nearest directory that holds a full date gives the date, where the outermost one did before. A year directory counts only when no directory holds a full date.
   - Only the directories below `--path` are read. Before, a date in `--path` itself or in a directory above it could date the file.
 - `import --date` sets one creation date on every file, for photos of old prints. It replaces any date a file has.
+- `process` chooses the container of a remuxed video from its codecs:
+  - Camera MTS and M2TS videos are converted, where they were kept before.
+  - MP4 is used when it can hold every stream. Otherwise a transport stream becomes MKV, and an MKV stays as it is.
+  - The MP4 remux keeps every video, audio, and subtitle stream. Before, it kept one of each type, so an MKV lost its other audio tracks and its SRT subtitles.
+  - A remux whose output has fewer streams fails, and the source stays.
+  - A converted MKV gets the creation date and no other tag. ExifTool 12.76 shows that date only with `-ee`.
+  - `.MTS`, `.M2TS`, and `.M2T` in capitals are lowercased.
+  - A clip at or under `--duration` is now deleted when it is MKV, MTS, or M2TS too. A `.bak` file keeps it unless `--skipbackup` is set.
+- A camera date with a daylight saving flag is now read.
 - `process --datepath` gives a converted video the date in its name or folder when the source holds none, where the output was left undated before.
 - A date held only in `XMP:DateTimeOriginal`, `XMP:DateCreated`, or the IPTC date counts as an embedded date. A day with no time counts too, and reads as midnight.
 - An XMP date that holds a year alone no longer fails the import.
@@ -45,6 +54,7 @@ Utility to prepare photos and videos for import into photo managers.
   - A file that keeps changing is reported as failed after 10 passes. Before, nothing stopped such a loop.
 - Moved to .NET 11. The released executables now need the .NET 11 runtime, and the Docker image already holds it.
 - **Breaking**:
+  - A native run needs MKVToolNix 82 or newer, the oldest version tested.
   - Commands now exit `2` when they complete with per-file failures, where `process` previously exited `0`. `0` still means success and `1` still means the command could not run.
   - `trash` exits `2` when pagination stops early and the trash database ends up short of the server, where it previously reported success.
 

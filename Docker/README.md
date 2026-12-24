@@ -8,7 +8,7 @@ Refer to the [project page][github] for complete usage and configuration.
 
 - **Source Code**: [GitHub][github], holding the source, the issues, and the CI/CD pipelines.
 - **Binary Releases**: [GitHub Releases][releases], carrying pre-compiled executables for Windows, Linux, and macOS.
-- **Docker Images**: [Docker Hub][dockerhub], carrying container images with exiftool and ffmpeg pre-installed.
+- **Docker Images**: [Docker Hub][dockerhub], carrying container images with exiftool, ffmpeg, and MKVToolNix pre-installed.
 
 ## Docker Tags
 

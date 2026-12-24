@@ -38,6 +38,8 @@ internal static class FfMpeg
 
     internal sealed class OutputOptions(ArgumentsBuilder argumentsBuilder)
     {
+        public OutputOptions Map(string option) => Add("-map").Add(option);
+
         public OutputOptions Codec(string option) => Add("-c").Add(option);
 
         public OutputOptions CodecCopy() => Codec("copy");

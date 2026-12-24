@@ -5,12 +5,14 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
 ## Project Structure
 
 - **Docker/**: Docker configuration
-  - `Dockerfile`: Two-stage build (SDK Alpine build -> runtime Alpine final) that installs `exiftool` and `ffmpeg` in the final stage
+  - `Dockerfile`: Two-stage build (SDK Alpine build -> runtime Alpine final) that installs `exiftool`, `ffmpeg`, and `mkvtoolnix` in the final stage
 - **PhotoCleaner/**: Main console application
   - `Program.cs`: Entry point with logger setup and the one catch for a failure outside a command
   - `Lifetime.cs`: Owner of every stop, holding the signal handlers, the stop and kill tokens, the unhandled exception handler, and the exit by signal
-  - `ToolRunner.cs`: The one place that starts a child tool, being exiftool, ffprobe, ffmpeg, and docker
-  - `FfMpegBuilder.cs`, `FfProbeBuilder.cs`, `ExifToolBuilder.cs`: Fluent builders for the media tool command lines, escaping every argument
+  - `ToolRunner.cs`: The one place that starts a child tool, being exiftool, ffprobe, ffmpeg, mkvmerge, mkvpropedit, and docker
+  - `FfMpegBuilder.cs`, `FfProbeBuilder.cs`, `ExifToolBuilder.cs`, `MkvMergeBuilder.cs`, `MkvPropEditBuilder.cs`: Fluent builders for the media tool command lines, escaping every argument
+  - `MediaStreams.cs`: The `ffprobe` stream model, the table of codecs MP4 can hold, and the stream counts a remux has to keep
+  - `MkvMetadata.cs`: Writes the recorded date of an MKV with `mkvpropedit`
   - `CommandLine.cs`: System.CommandLine implementation for CLI parsing (`process`, `undo`, `import`, `index`, `trash`, and `verify` subcommands)
   - `MediaUtilities.cs`: Shared static utilities, `SupportedExtensions` (FrozenSet), `GetUniqueFileName`, `GetExifToolJsonAsync`, `TrySetCreateDateAsync`, `WriteExifToolAsync`, video/duration constants
   - `CommandRunner.cs`: Thin wrapper for command start/complete/error logging, taking `Func<Task<int>>` and returning the command's exit code
@@ -317,7 +319,7 @@ flowchart TD
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
-A file that a step changes on every pass would never settle, so the tenth pass that still changes it is reported as a failure. The pass count travels with the file across new names and rounds. A misnamed MKV with PCM audio takes four passes: a rename, a remux, an audio re-encode, and the final check.
+A file that a step changes on every pass would never settle, so the tenth pass that still changes it is reported as a failure. The pass count travels with the file across new names and rounds. A misnamed transport stream with LATM AAC sound takes four passes: a rename, an MKV remux, an MP4 remux, and the final check.
 
 Modified counts each step that queued a new name, not each file. A file renamed and then converted counts twice. Only a dry run returns Modified, since outside one a changed file returns Reprocess. A dry run queues nothing, so it counts each file it would change once, by the first step that would change it.
 
@@ -437,7 +439,7 @@ flowchart TD
   m5{"--dryrun?"}
   m6["ProcessTask.RenameToFreeName(): base name plus the expected extension"]
   c0["ProcessTask.RenameMixedCaseExtensions(): check the extension case"]
-  c1{"ProcessTask.IsMixedCaseExtension(): upper and lower case mixed?"}
+  c1{"ProcessTask.IsMixedCaseExtension(): upper and lower case mixed, or .mts, .m2ts or .m2t in capitals?"}
   c2{"--dryrun?"}
   c3["ProcessTask.RenameToFreeName(): same name with a lower-case extension"]
   pass(["Step passes, next step runs"])
@@ -472,12 +474,12 @@ The old path keeps its database row and the new name gets a fresh row in its nex
 
 #### Process Live Photos
 
-Every file reaches this step, and a file that is not .mov or .mp4 passes it unchanged. A GetDurationAsync output that is not a number throws to the per-file catch.
+Every file reaches this step, and a file that is not .mov, .mp4, or .mkv passes it unchanged. An .mkv is checked for the short clip rule alone, and one with no duration is not short. Any other GetDurationAsync output that is not a number throws to the per-file catch.
 
 ```mermaid
 flowchart TD
   l0["ProcessTask.DeleteLivePhotosAsync(): live photo and short clip check"]
-  l1{"Extension .mov or .mp4?"}
+  l1{"Extension .mov, .mp4 or .mkv?"}
   pass(["Step passes, next step runs"])
   l2["ProcessTask.GetDurationAsync(): ffprobe format duration"]
   l3{"Duration at or below --duration, default 1s?"}
@@ -489,6 +491,7 @@ flowchart TD
   sout["File.Delete the clip and its marker, the original stays in its backup"]
   sbak["ProcessTask.BackupFile(): rename the clip to name.bak"]
   delEnd(["Deleted, counted Deleted"])
+  lmkv{"Extension .mkv?"}
   hasdb{"--db given?"}
   k1{"Video has a ContentIdentifier?"}
   k2["Database.GetByPathAsync(): read the video's own row"]
@@ -519,7 +522,9 @@ flowchart TD
   sskip -->|"no"| smark
   smark -->|"yes"| sout --> delEnd
   smark -->|"no"| sbak --> delEnd
-  l3 -->|"no"| hasdb
+  l3 -->|"no"| lmkv
+  lmkv -->|"yes"| pass
+  lmkv -->|"no"| hasdb
   hasdb -->|"yes"| k1
   k1 -->|"no"| pass
   k1 -->|"yes"| k2 --> k3 --> k4
@@ -550,10 +555,16 @@ The short clip rule needs no still and runs before any pairing. A deleted video 
 
 The temporary output is the source path with its extension changed to .temp. A finally block deletes that file whenever it still exists at the end. A single-frame or short GIF becomes a PNG rather than an MP4. As an MP4 it would meet the short clip rule in Process Live Photos in its next pass. A GIF that ffprobe gives no duration, such as a GIF87a still, counts as a still too.
 
+A .mts, .m2ts, .m2t, or .mkv source is remuxed, and its codecs choose the container. MP4 is used when the table in MediaStreams takes every stream. Otherwise mkvmerge writes MKV, and a source that is already MKV stays. A data stream fits neither container, so it takes no part in the choice. Both remux tools can leave a stream out and still report success, so the output is probed again.
+
 ```mermaid
 flowchart TD
-  v0["ProcessTask.ConvertVideoAsync(): pick the ffmpeg job by extension"]
-  v1{"Extension .m2t or .mkv?"}
+  v0["ProcessTask.ConvertVideoAsync(): pick the job by extension"]
+  v1{"Extension .mts, .m2ts, .m2t or .mkv?"}
+  probe["ProcessTask.ProbeStreamsAsync(): ffprobe lists every stream"]
+  fit{"MediaStreams.FitsMp4(): MP4 holds every stream?"}
+  ismkv{"Extension .mkv?"}
+  tomkv["Remux into MKV"]
   vg{"Extension .gif?"}
   gd["ProcessTask.IsStillOrShortGifAsync(): ffprobe frame count and format duration"]
   gq{"One frame, duration not a number, or at or below --duration, default 1s?"}
@@ -562,19 +573,21 @@ flowchart TD
   v3{"Extension .mov or .mp4?"}
   v4{"ProcessTask.IsPcmAudioAsync(): first audio stream is PCM?"}
   pass(["Step passes, next step runs"])
-  remux["Remux the video and audio into MP4"]
+  remux["Remux every video, audio and subtitle stream into MP4"]
   reenc["Re-encode to H.264 and AAC in MP4"]
   aac["Re-encode the PCM audio to AAC and copy the video"]
   dry{"--dryrun?"}
   dryEnd(["Return Modified, counted Modified, nothing converted"])
   tmp["Delete any existing stem.temp beside the file"]
-  ff["ffmpeg writes stem.temp"]
+  ff["ffmpeg or mkvmerge writes stem.temp"]
+  lost{"A remux with fewer streams of any type?"}
+  lostEnd(["Failure, stem.temp removed, original untouched, counted Failed"])
   ffEnd(["Exception to the per-file catch, stem.temp removed, counted Failed"])
   meta["ProcessTask.WriteConvertedMetadataAsync(): put the metadata on stem.temp, see below"]
   metaEnd(["Failure or exception, stem.temp removed, original untouched, counted Failed"])
   flush["Set the original mtime on stem.temp, then MediaUtilities.FlushToDisk()"]
   bak["ProcessTask.BackupFile(): rename the original to name.bak"]
-  outName["ProcessRunState.ReserveFreeName(): stem.mp4 or stem.png, or stem_N with it"]
+  outName["ProcessRunState.ReserveFreeName(): stem.mp4, stem.mkv or stem.png, or stem_N with it"]
   sb{"--skipbackup?"}
   marker["Write name.bak.out holding the output name"]
   mv["ProcessTask.RenameFile(): move stem.temp to the output name"]
@@ -583,7 +596,11 @@ flowchart TD
   commit(["Output in place, continue in Process Video Commit"])
 
   v0 --> v1
-  v1 -->|"yes"| remux --> dry
+  v1 -->|"yes"| probe --> fit
+  fit -->|"yes"| remux --> dry
+  fit -->|"no"| ismkv
+  ismkv -->|"yes"| pass
+  ismkv -->|"no"| tomkv --> dry
   v1 -->|"no"| vg
   vg -->|"yes"| gd --> gq
   gq -->|"yes"| still --> dry
@@ -597,8 +614,10 @@ flowchart TD
   v4 -->|"yes"| aac --> dry
   dry -->|"yes"| dryEnd
   dry -->|"no"| tmp --> ff
-  ff -->|"non-zero exit or exception"| ffEnd
-  ff -->|"exit 0"| meta
+  ff -->|"failed exit or exception"| ffEnd
+  ff -->|"output written"| lost
+  lost -->|"yes"| lostEnd
+  lost -->|"no"| meta
   meta -->|"a write fails"| metaEnd
   meta --> flush --> bak --> outName --> sb
   flush -->|"exception"| metaEnd
@@ -615,11 +634,14 @@ The original stays under its own name until the output is whole, has its metadat
 
 #### Process Video Commit
 
-The metadata goes on stem.temp before either file is renamed, so a failed write removes only that file. ExifTool reads the type of an MP4 or a PNG from its content, so the temporary extension does not matter to it. The original is deleted under `--skipbackup` only after the output has its final name.
+The metadata goes on stem.temp before either file is renamed, so a failed write removes only that file. ExifTool cannot write MKV, so an MKV output gets its date alone, through mkvpropedit. ExifTool reads the type of an MP4 or a PNG from its content, so the temporary extension does not matter to it. The original is deleted under `--skipbackup` only after the output has its final name.
 
 ```mermaid
 flowchart TD
   w0["ProcessTask.WriteConvertedMetadataAsync(): put the metadata on the output"]
+  wk{"MKV output?"}
+  w6{"Source has a created date, or --datepath infers one?"}
+  w7["MkvMetadata.WriteDateRecordedAsync(): write the DATE_RECORDED tag"]
   w1["MediaUtilities.WriteExifToolAsync(): copy all tags from the original"]
   w2{"Copy failed?"}
   w3{"Source has a created date, or --datepath infers one?"}
@@ -636,7 +658,12 @@ flowchart TD
   rq["ProcessTask.ReProcess(): return Reprocess with the output name"]
   rqEnd(["Reprocess, counted Modified"])
 
-  w0 --> w1 --> w2
+  w0 --> wk
+  wk -->|"yes"| w6
+  w6 -->|"no"| swap
+  w6 -->|"yes"| w7 --> swap
+  w7 -->|"exception"| wxEnd
+  wk -->|"no"| w1 --> w2
   w1 -->|"exception"| wxEnd
   w2 -->|"yes"| f0
   w2 -->|"no"| w3
@@ -1039,15 +1066,15 @@ flowchart TD
   P4a -->|"yes"| P4b(["Output and its marker deleted, the original's backup stays for undo"])
   P4a -->|"no"| P6["ProcessTask.BackupFile(): rename to .bak, or .bakN when taken"]
   P6 --> P7(["On disk: backup only, no .out marker"])
-  P1 -->|"convert video"| P8["ProcessTask.ConvertVideoAsync(): ffmpeg writes name.temp"]
-  P8 -->|"ffmpeg fails"| P9(["Original untouched, temp removed, file fails"])
-  P8 --> P14["ProcessTask.WriteConvertedMetadataAsync(): copy tags, set created date on the temp"]
+  P1 -->|"convert video"| P8["ProcessTask.ConvertVideoAsync(): ffmpeg or mkvmerge writes name.temp"]
+  P8 -->|"the tool fails, or a stream is lost"| P9(["Original untouched, temp removed, file fails"])
+  P8 --> P14["ProcessTask.WriteConvertedMetadataAsync(): copy tags and set the date on the temp, or the date alone on an MKV"]
   P14 -->|"fails or throws"| P9
   P14 --> P10["ProcessTask.BackupFile(): rename the original to .bak or .bakN"]
   P10 --> P11{"--skipbackup?"}
   P11 -->|"no"| P12["ProcessTask.ConvertVideoAsync(): write backup.out holding the absolute output path"]
   P11 -->|"yes"| P13
-  P12 --> P13["ProcessTask.ConvertVideoAsync(): rename temp to name.mp4, name.png for a GIF still, or name_N"]
+  P12 --> P13["ProcessTask.ConvertVideoAsync(): rename temp to name.mp4, name.mkv, name.png for a GIF still, or name_N"]
   P12 -->|"throws"| P15["ProcessTask.RollBackConversion(): rename backup back, drop marker"]
   P13 -->|"throws"| P15
   P15 --> P17(["Original back under its name, file fails"])
@@ -1227,7 +1254,7 @@ Each entry describes a branch the diagrams mark, as the code behaves today, and 
 - **Composable Infrastructure**: `CommandRunner`, `DatabaseScope`, and `FileEnumerator` are static helpers freely composed by command classes, no inheritance hierarchy
 - **Shared Collections**: `ConcurrentDictionary<string, byte>` for unknown extensions and for reserved output names, both with case-insensitive comparison
 - **Parallel Processing**: Files, or in `process` groups of files sharing a stem, processed using `Parallel.ForEachAsync` with `MaxDegreeOfParallelism`
-- **External Tool Integration**: `ToolRunner` runs every external command (exiftool, ffmpeg, ffprobe, docker) over `CliWrap`
+- **External Tool Integration**: `ToolRunner` runs every external command (exiftool, ffmpeg, ffprobe, mkvmerge, mkvpropedit, docker) over `CliWrap`
 - **FrozenSet Collections**: All static readonly extension collections use `FrozenSet<string>` with `StringComparer.OrdinalIgnoreCase` for O(1) lookups
 
 ## Key Patterns & Conventions
@@ -1248,9 +1275,9 @@ BufferedCommandResult result = await ToolRunner
     .ConfigureAwait(false);
 ```
 
-- Always start a tool through `ToolRunner`, which passes a stop on to it. `RunAsync` returns any exit code, and `RunCheckedAsync` throws on a failure.
+- Always start a tool through `ToolRunner`, which passes a stop on to it. `RunAsync` returns any exit code, and `RunCheckedAsync` throws on a failure. `RunMkvToolNixAsync` takes exit 1 as written with warnings.
 - Always write metadata through `MediaUtilities.WriteExifToolAsync()`. After each write, a killed one included, it warns about an `_exiftool_tmp` file beside the output. It never deletes that file, which can be the only copy of a moved photo.
-- Always build an exiftool, ffmpeg, or ffprobe command line with its fluent builder. The builder escapes each argument once, so never put quotes around a value or pass a built string back through it
+- Always build an exiftool, ffmpeg, ffprobe, mkvmerge, or mkvpropedit command line with its fluent builder. The builder escapes each argument once, so never put quotes around a value or pass a built string back through it
 - Always use array syntax for the arguments of docker: `["-arg1", "value"]`
 - JSON trimming pattern: `result.StandardOutput.AsSpan().Trim([' ', '\n', '\r', '[', ']'])`
 
@@ -1306,7 +1333,7 @@ BufferedCommandResult result = await ToolRunner
 - **Optional `--processdb` Flag** (trash only): A Process.db opened read-only through `DatabaseScope`. After the sync, `TrashCommand` reads every `trash_hashes` row with no `image_hash`, including assets the server has purged. It looks each up with `Database.GetImageHashBySha1Async` and stores what it finds. The insert is an upsert that fills a missing `image_hash` and keeps everything else. Without the flag `trash` stores SHA-1 hashes only.
 - **Optional `--skipdb` Flag** (import only): SQLite database of files to skip (read-only SHA-256 check). Files whose SHA-256 matches a record in this DB are skipped without being recorded. Use this to skip files already present in another collection.
 - **Optional `--rehash` Flag** (process, import, index, verify): Forces SHA-256 recomputation for every file, ignoring the size/mtime cache. SHA-1 is also recomputed when `--trashdb` is in use. Useful after filesystem operations that preserve mtime but change content.
-- **Optional `--duration` Flag** (process only): Overrides `ShortVideoDuration` (default `1.0`s). Videos in a live-photo-compatible format whose duration is <= this value are always deleted, and a GIF at or under it becomes a PNG. Must be `> 0`. Stored in `CommandLine.Options.ShortVideoDuration` and read by `DeleteLivePhotosAsync` and `IsStillOrShortGifAsync`.
+- **Optional `--duration` Flag** (process only): Overrides `ShortVideoDuration` (default `1.0`s). MOV, MP4, and MKV videos whose duration is <= this value are always deleted, and a GIF at or under it becomes a PNG. Must be `> 0`. Stored in `CommandLine.Options.ShortVideoDuration` and read by `DeleteLivePhotosAsync` and `IsStillOrShortGifAsync`.
 - **Optional `--reprocess` Flag** (process, verify): When set, ignores `is_processed` in the DB and forces every file to be processed again. Stored in `CommandLine.Options.Reprocess`, it disables the `IndexStatus.Unchanged && wasProcessed` early-return in `ProcessTask.ExecuteAsync`. `VerifyTask.ShouldVerifyAsync` instead clears `is_processed` before it looks at the file, so only a passing verdict sets it again.
 - **Command Construction**: `CommandLine.SetAction` handlers create the appropriate command class (e.g., `ProcessCommand`, `ImportCommand`) with `CommandLine.Options` and the stop token. A command that runs child tools also takes the kill token
 - **Built-in Help System**: Automatic help generation and validation
@@ -1335,17 +1362,17 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 
 ### Video Conversion Logic
 
-- **Three-tier approach**: Remux (.m2t, .mkv) -> Re-encode (.asf, .wmv, .avi, .3gp, .gif) -> Audio-only re-encode (.mov/.mp4 with PCM audio)
+- **Three-tier approach**: Remux (.mts, .m2ts, .m2t, .mkv) -> Re-encode (.asf, .wmv, .avi, .3gp, .gif) -> Audio-only re-encode (.mov/.mp4 with PCM audio)
 - **Still GIF**: A GIF with one frame, no duration at all, or one no longer than `--duration` skips the re-encode tier. Its first frame becomes a PNG. As an MP4 it would meet the short clip rule in the next pass and be deleted, the original with it under `--skipbackup`.
 - **Even Dimensions**: The re-encode tier pads with `pad=ceil(iw/2)*2:ceil(ih/2)*2`, because libx264 at `yuv420p` rejects an odd width or height. Nothing is scaled. A GIF keeps every pixel and gains one edge row or column. An odd-sized subsampled source, such as a `yuv420p` AVI, loses its last odd row or column to the pad color instead.
 - **Rename Collisions**: The mixed-case and MIME extension renames go through `RenameToFreeName`. A file already holding the target name is never deleted or backed up. The renamed file takes the next free `_N` name from `ProcessRunState.ReserveFreeName`, and a warning names both files. This holds with and without `--skipbackup`. A case-only rename on a case-insensitive filesystem is not a collision with itself. A `_N` name belongs to another stem, whose own flow can want the same name. So `ReserveFreeName` also reserves the name inside the run until the file is in place. Nothing is reserved on disk against another process.
 - **Backup Strategy**: Original files renamed to `.bak` extension after successful conversion, and `BackupFile()` returns the backup path. A `{backup}.out` companion file (e.g. `img.gif.bak.out`) beside the backup holds the full output path, which may carry a `GetUniqueFileName` counter suffix (e.g. `img_1.mp4`). It is the only record undo has of a converted output. An output that this run converted and then culls is deleted with its marker, with no backup of its own. A second conversion of it deletes the intermediate and points the original's marker at the new output. When `options.SkipBackup` is true, the original still moves to its `.bak` name first, so a same-name output such as a PCM `.mp4` keeps its name. No `.bak.out` is written, and the `.bak` is deleted once the output has its final name.
-- **Metadata Preservation**: After every ffmpeg conversion, `exiftool -TagsFromFile <source> <output> -all:all -overwrite_original` copies all source metadata to the output file. It runs on the `.temp` output while the source still has its own name. A failed copy or date write removes the `.temp` file and fails the file. So `--skipbackup` never deletes an original after a failed exiftool write. Tags the MP4 cannot hold are skipped with exit 0, which counts as landed. `ffmpeg -map_metadata` is not used, it is unreliable for Apple QuickTime-specific tags (e.g. `ContentIdentifier` in the `mdta`/`keys` atom). `TagsFromFile` does not reliably set the output's create date across every format pairing. So a separate `TrySetCreateDateAsync` call follows it, writing the date from the already-parsed `ExifToolJson` to the output. When that holds no date and `--datepath` is set, `ProcessTask.InferCreatedDate()` takes one from the source's name or its folders below `--path` through `DateFromPath`.
+- **Metadata Preservation**: After every conversion to MP4 or PNG, `exiftool -TagsFromFile <source> <output> -all:all -overwrite_original` copies all source metadata to the output file. It runs on the `.temp` output while the source still has its own name. A failed copy or date write removes the `.temp` file and fails the file. So `--skipbackup` never deletes an original after a failed exiftool write. Tags the MP4 cannot hold are skipped with exit 0, which counts as landed. `ffmpeg -map_metadata` is not used, it is unreliable for Apple QuickTime-specific tags (e.g. `ContentIdentifier` in the `mdta`/`keys` atom). `TagsFromFile` does not reliably set the output's create date across every format pairing. So a separate `TrySetCreateDateAsync` call follows it, writing the date from the already-parsed `ExifToolJson` to the output. An MKV output skips both, and `MkvMetadata` writes the date as a `DATE_RECORDED` tag. The segment date stays unset, since Immich would report it in UTC. When that holds no date and `--datepath` is set, `ProcessTask.InferCreatedDate()` takes one from the source's name or its folders below `--path` through `DateFromPath`.
 - **Re-queue Pattern**: `ProcessDispatcher` runs a converted file again from the top, for validation
 
 ### Live Photo Detection
 
-- **Short videos** (duration <= `options.ShortVideoDuration`, default `1.0s`, overridable via `--duration`): deleted regardless of companion file. A camera `.mts` is kept, since only `.mov` and `.mp4` reach this rule and nothing converts it
+- **Short videos** (duration <= `options.ShortVideoDuration`, default `1.0s`, overridable via `--duration`): deleted regardless of companion file. `.mov`, `.mp4`, and `.mkv` reach this rule, and an `.mkv` with no duration is kept. A camera `.mts` is converted first and deleted by its next pass
 - **Pairing with `--db`**: the still is the catalog row of a HEIC/HEIF/JPG/JPEG file whose `content_identifier` equals the video's, whatever its file name or folder. This covers a still with a different stem, in another date folder, or no longer on disk. The video's own `ContentIdentifier` is read from its metadata. If it is missing or no image row matches, the video is kept. A row never counts as the still when its `sha256` or `image_hash` equals the video's own, since the same media data is the same video. A differently encoded video with an image extension and a shared ContentIdentifier can still pair. That residual risk is accepted, since the loss is one short clip.
 - **Companion file search without `--db`** (`FindCompanionImagePath()`): looks for a HEIC/HEIF/JPG/JPEG file in the same folder by:
   1. Direct basename match (`IMG_1234.mov` -> `IMG_1234.heic`)

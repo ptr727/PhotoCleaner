@@ -51,6 +51,31 @@ internal static class ToolRunner
             );
     }
 
+    // MKVToolNix exits 1 for output written with warnings, and prints its errors on standard output.
+    internal static async Task RunMkvToolNixAsync(
+        Command command,
+        CancellationToken killToken,
+        CancellationToken cancellationToken
+    )
+    {
+        BufferedCommandResult result = await RunAsync(command, killToken, cancellationToken)
+            .ConfigureAwait(false);
+        if (result.ExitCode is not (0 or 1))
+        {
+            throw new InvalidOperationException(
+                $"{command.TargetFilePath} exited {result.ExitCode}: {(result.StandardOutput + result.StandardError).Trim()}"
+            );
+        }
+        if (result.ExitCode == 1)
+        {
+            Log.Warning(
+                "{ToolPath} finished with warnings: {Warnings}",
+                command.TargetFilePath,
+                result.StandardOutput.Trim()
+            );
+        }
+    }
+
     // In a session of its own a tool misses the terminal's Ctrl+C, so only this app stops it, and once.
     // Windows stops a tool through its console, which a detached one lacks.
     private static void ConfigureStartInfo(ProcessStartInfo startInfo)
