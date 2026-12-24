@@ -4,8 +4,7 @@ using static PhotoCleaner.ProcessTask;
 
 namespace PhotoCleanerTests;
 
-public class ProcessDispatcherTests(TempDirectoryFixture fixture)
-    : IClassFixture<TempDirectoryFixture>
+public class ProcessDispatcherTests
 {
     private static readonly string s_folder = Path.Combine(Path.GetTempPath(), "photos");
 
@@ -240,50 +239,4 @@ public class ProcessDispatcherTests(TempDirectoryFixture fixture)
         free.Should().Be(InFolder("clip_1.mp4"));
         run.ReserveFreeName(name, _ => false).Should().Be(name);
     }
-
-    [Fact]
-    public async Task ProcessCommand_RenamedFilesShareATarget_KeepsEveryFileAndSettlesInOneRun()
-    {
-        string workDir = TempDirectoryFixture.CreateWorkDir();
-        try
-        {
-            // Every name holds a JPEG, so each file but photo.jpg is renamed onto a name already taken
-            string[] names = ["photo.jpg", "photo.png", "photo.heic", "photo.jpg.dng"];
-            foreach (string name in names)
-            {
-                File.Copy(
-                    fixture.SourceFile(TempDirectoryFixture.SmallJpegFile),
-                    Path.Combine(workDir, name)
-                );
-            }
-
-            int first = await RunCommandAsync(workDir);
-            string[] settled = GetNames(workDir);
-            int second = await RunCommandAsync(workDir);
-
-            first.Should().Be(ExitCode.Success);
-            settled.Should().Equal("photo.jpg", "photo_1.jpg", "photo_2.jpg", "photo_3.jpg");
-            second.Should().Be(ExitCode.Success);
-            GetNames(workDir).Should().Equal(settled);
-        }
-        finally
-        {
-            TempDirectoryFixture.DeleteWorkDir(workDir);
-        }
-    }
-
-    private static string[] GetNames(string workDir) =>
-        [
-            .. Directory
-                .GetFiles(workDir)
-                .Select(file => Path.GetFileName(file))
-                .Order(StringComparer.Ordinal),
-        ];
-
-    private static Task<int> RunCommandAsync(string workDir) =>
-        new ProcessCommand(
-            ProcessTaskTests.CreateOptions(path: workDir),
-            CancellationToken.None,
-            TestContext.Current.CancellationToken
-        ).ExecuteAsync();
 }

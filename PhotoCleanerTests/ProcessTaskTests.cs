@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using CliWrap;
 using CliWrap.Buffered;
 using Microsoft.Data.Sqlite;
@@ -1687,6 +1686,87 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             TempDirectoryFixture.DeleteWorkDir(workDir);
         }
     }
+
+    [Theory]
+    [InlineData(TempDirectoryFixture.SmallJpegFile, "photo.png", "photo.jpg", "photo_1.jpg")]
+    [InlineData(TempDirectoryFixture.PcmMovFile, "clip.mov", "clip.mp4", "clip_1.mp4")]
+    public async Task ExecuteAsync_NameReservedByAnotherFlow_TakesTheNextNameAndReleasesIt(
+        string sourceFile,
+        string name,
+        string reservedName,
+        string expectedName
+    )
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string filePath = Path.Combine(workDir, name);
+            File.Copy(fixture.SourceFile(sourceFile), filePath);
+            string expected = Path.Combine(workDir, expectedName);
+            ProcessRunState run = new();
+            _ = run.ReserveFreeName(Path.Combine(workDir, reservedName), _ => false);
+
+            (ProcessTask.ProcessResult result, string? rerunPath) = await RunWithRecord(
+                filePath,
+                run
+            );
+
+            result.Should().Be(ProcessTask.ProcessResult.Reprocess);
+            rerunPath.Should().Be(expected);
+            File.Exists(expected).Should().BeTrue();
+            run.ReserveFreeName(expected, _ => false).Should().Be(expected);
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Fact]
+    public async Task ProcessCommand_RenamedFilesShareATarget_KeepsEveryFileAndSettlesInOneRun()
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            // Every name holds a JPEG, so each file but photo.jpg is renamed onto a name already taken
+            string[] names = ["photo.jpg", "photo.png", "photo.heic", "photo.jpg.dng"];
+            foreach (string name in names)
+            {
+                File.Copy(
+                    fixture.SourceFile(TempDirectoryFixture.SmallJpegFile),
+                    Path.Combine(workDir, name)
+                );
+            }
+
+            int first = await RunCommandAsync(workDir);
+            string[] settled = GetNames(workDir);
+            int second = await RunCommandAsync(workDir);
+
+            first.Should().Be(ExitCode.Success);
+            settled.Should().Equal("photo.jpg", "photo_1.jpg", "photo_2.jpg", "photo_3.jpg");
+            second.Should().Be(ExitCode.Success);
+            GetNames(workDir).Should().Equal(settled);
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    private static string[] GetNames(string workDir) =>
+        [
+            .. Directory
+                .GetFiles(workDir)
+                .Select(file => Path.GetFileName(file))
+                .Order(StringComparer.Ordinal),
+        ];
+
+    private static Task<int> RunCommandAsync(string workDir) =>
+        new ProcessCommand(
+            CreateOptions(path: workDir),
+            CancellationToken.None,
+            TestContext.Current.CancellationToken
+        ).ExecuteAsync();
 
     // -- TrashDb: file matching trash hash is deleted from disk, its row stays --
 
