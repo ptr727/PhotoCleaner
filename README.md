@@ -91,8 +91,8 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   `--format` string (default `yyyy/MM/dd`) validated as a date-only pattern. SQLite
   deduplication via `--db` (Import.db) tracks source file hashes keyed by source path so
   re-runs skip already-imported files. `--tagpath` writes the source sub-directory path
-  components as `XMP:Subject` tags on the destination file. `--tags` applies explicit
-  comma-separated `XMP:Subject` tags to every imported file. `--datepath` infers and writes
+  components as `XMP:Subject` tags on the destination file, or as `KEYWORDS` in an MKV. `--tags`
+  applies explicit comma-separated tags to every imported file the same way. `--datepath` infers and writes
   EXIF (XMP for a GIF) or QuickTime creation dates from filenames or directory path
   structures when metadata is absent. It is opt-in, and it applies before the file is moved
   to a date-based directory so the source path is still available.
@@ -624,7 +624,7 @@ A camera clip at or under `--duration` is converted first, and the next pass del
 ExifTool cannot write MKV, so PhotoCleaner writes it with `mkvpropedit`, after `mkvextract` reads the tags the file holds. The other tags of the file stay.
 
 - A date goes into a `DATE_RECORDED` tag, with its offset when the date has one.
-- `import --date` also removes the segment date. It removes the other Matroska date tags, such as `DATE_DIGITIZED`, from the file and its tracks.
+- `import --date` also removes the segment date. It removes every older creation date tag, such as `DATE_DIGITIZED`, from the file and its tracks. Other dates, such as `DATE_RELEASED`, stay.
 - `import --datepath` dates only a file that has no date.
 - The `--tags` and `--tagpath` values join the keywords the file has, in one `KEYWORDS` tag separated by commas. A comma in a folder name therefore splits it into two keywords.
 - Under `--move`, `import` edits a copy beside the library file and renames it over that file, so it needs room for both.
@@ -704,7 +704,7 @@ directories to `outpath/date/filename`:
    so `IMG_0001.JPG` lands as `IMG_0001.jpg`. The rest of the source name is kept, and only the
    last extension changes. Existing library files are not renamed.
 6. **Tagging**: `--tagpath` splits the source sub-directory path relative to `--path` into
-   tokens and writes each as an `XMP:Subject` tag. `--tags` applies explicit comma-separated
+   tokens and writes each as an `XMP:Subject` tag. An MKV takes keywords instead. `--tags` applies explicit comma-separated
    tags to every file. Both can be combined, and tags are merged and deduplicated. Applied after
    copy/move, before mtime restore. Files at the root of `--path` receive no path tags.
 7. **Collision handling**: a taken name gets a `_1`, `_2`, ... suffix (e.g. `photo_1.jpg`),

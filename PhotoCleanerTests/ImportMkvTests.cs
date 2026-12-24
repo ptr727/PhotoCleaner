@@ -252,10 +252,6 @@ public sealed class ImportMkvTests(TempDirectoryFixture fixture)
     [InlineData(true)]
     public async Task ExecuteAsync_ReadOnlySource_TakesTheTagsAndStaysReadOnly(bool move)
     {
-        Assert.SkipWhen(
-            move && OperatingSystem.IsWindows(),
-            "Windows renames no file over a read-only one"
-        );
         string source = await MakeMkvAsync("clip.mkv", segmentDate: true);
         File.SetAttributes(source, File.GetAttributes(source) | FileAttributes.ReadOnly);
 

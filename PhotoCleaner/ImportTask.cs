@@ -799,8 +799,17 @@ internal sealed class ImportTask(
             : "created date and tags";
         string? failure = null;
         string? tempFile = null;
+        // The edit is made in place, and a copy of a read-only source is read-only too.
+        FileAttributes attributes = File.GetAttributes(destFile);
+        bool isReadOnly = attributes.HasFlag(FileAttributes.ReadOnly);
         try
         {
+            // Done before the copy below, since Windows replaces no read-only file.
+            if (isReadOnly)
+            {
+                File.SetAttributes(destFile, attributes & ~FileAttributes.ReadOnly);
+            }
+
             // The write is made in place, and a moved file can be the only copy.
             if (options.Move)
             {
@@ -844,6 +853,10 @@ internal sealed class ImportTask(
             if (tempFile is not null)
             {
                 MediaUtilities.RemoveTemporaryFile(tempFile);
+            }
+            if (isReadOnly)
+            {
+                File.SetAttributes(destFile, attributes);
             }
         }
 
