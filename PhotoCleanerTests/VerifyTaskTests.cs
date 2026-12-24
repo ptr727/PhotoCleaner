@@ -604,6 +604,75 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_StoppedMidDecode_LeavesNoContainer(bool killTools)
+    {
+        if (!ImmichImageAvailable())
+        {
+            Assert.Skip(ImageSkipReason);
+            return;
+        }
+
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string file = Path.Combine(workDir, "a.jpg");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), file);
+            using CancellationTokenSource stop = new(TimeSpan.FromMinutes(2));
+            using CancellationTokenSource kill = new();
+            VerifyTask task = new(
+                CreateOptions(workDir),
+                null,
+                new SkippedExtensionTracker(),
+                kill.Token
+            );
+
+            // Act - stop once the decode container, the one that mounts the directory, exists
+            Task run = task.ExecuteAsync([file], stop.Token);
+            while (!await HasContainerAsync(workDir))
+            {
+                await Task.Delay(50, stop.Token);
+            }
+            // A killed client passes no signal on, so its container is left to the removal by name.
+            if (killTools)
+            {
+                await kill.CancelAsync();
+            }
+            await stop.CancelAsync();
+
+            // Assert
+            await run.Invoking(stopped => stopped)
+                .Should()
+                .ThrowAsync<OperationCanceledException>();
+            (await HasContainerAsync(workDir)).Should().BeFalse();
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    private static async Task<bool> HasContainerAsync(string mount)
+    {
+        using System.Diagnostics.Process list = System.Diagnostics.Process.Start(
+            new System.Diagnostics.ProcessStartInfo(
+                "docker",
+                ["ps", "--all", "--quiet", "--filter", $"volume={mount}"]
+            )
+            {
+                RedirectStandardOutput = true,
+            }
+        )!;
+        string ids = await list.StandardOutput.ReadToEndAsync(
+            TestContext.Current.CancellationToken
+        );
+        await list.WaitForExitAsync(TestContext.Current.CancellationToken);
+        list.ExitCode.Should().Be(0);
+        return ids.Length > 0;
+    }
+
     private static bool CanRead(string filePath)
     {
         try

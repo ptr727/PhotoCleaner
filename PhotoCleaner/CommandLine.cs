@@ -42,8 +42,12 @@ internal sealed class CommandLine
         "--version"
     );
 
-    internal CommandLine(string[] args)
+    private readonly CancellationToken _killToken;
+
+    // The kill token ends a child tool that a stop left running, and the commands take the stop token from the invocation.
+    internal CommandLine(string[] args, CancellationToken killToken = default)
     {
+        _killToken = killToken;
         Root = CreateRootCommand();
         Result = Root.Parse(args);
     }
@@ -85,7 +89,11 @@ internal sealed class CommandLine
         };
         command.SetAction(
             (parseResult, cancellationToken) =>
-                new VerifyCommand(CreateOptions(parseResult), cancellationToken).ExecuteAsync()
+                new VerifyCommand(
+                    CreateOptions(parseResult),
+                    _killToken,
+                    cancellationToken
+                ).ExecuteAsync()
         );
 
         return command;
@@ -123,7 +131,11 @@ internal sealed class CommandLine
         });
         command.SetAction(
             (parseResult, cancellationToken) =>
-                new ProcessCommand(CreateOptions(parseResult), cancellationToken).ExecuteAsync()
+                new ProcessCommand(
+                    CreateOptions(parseResult),
+                    _killToken,
+                    cancellationToken
+                ).ExecuteAsync()
         );
 
         return command;
@@ -166,7 +178,11 @@ internal sealed class CommandLine
         });
         command.SetAction(
             (parseResult, cancellationToken) =>
-                new ImportCommand(CreateOptions(parseResult), cancellationToken).ExecuteAsync()
+                new ImportCommand(
+                    CreateOptions(parseResult),
+                    _killToken,
+                    cancellationToken
+                ).ExecuteAsync()
         );
         return command;
     }
@@ -188,6 +204,7 @@ internal sealed class CommandLine
             (parseResult, cancellationToken) =>
                 new IndexCommand(
                     CreateOptions(parseResult, parseResult.GetValue(requiredDbOption)),
+                    _killToken,
                     cancellationToken
                 ).ExecuteAsync()
         );

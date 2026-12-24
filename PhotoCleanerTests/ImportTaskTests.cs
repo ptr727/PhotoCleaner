@@ -1814,12 +1814,39 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             string file = Path.Combine(stubDir, "photo.jpg");
             CancellationToken ct = TestContext.Current.CancellationToken;
 
-            // Process takes the overloads without the flag, so an unchanged write succeeds there.
-            (await MediaUtilities.WriteExifToolAsync(stub, [file], ct)).Should().BeNull();
-            (await MediaUtilities.TrySetCreateDateAsync("2021:05:02 00:00:00", file, stub, ct))
+            // Process leaves the flag off, so an unchanged write succeeds there.
+            (
+                await MediaUtilities.WriteExifToolAsync(
+                    stub,
+                    [file],
+                    false,
+                    CancellationToken.None,
+                    ct
+                )
+            )
                 .Should()
                 .BeNull();
-            (await MediaUtilities.WriteExifToolAsync(stub, [file], true, ct))
+            (
+                await MediaUtilities.TrySetCreateDateAsync(
+                    "2021:05:02 00:00:00",
+                    file,
+                    stub,
+                    false,
+                    CancellationToken.None,
+                    ct
+                )
+            )
+                .Should()
+                .BeNull();
+            (
+                await MediaUtilities.WriteExifToolAsync(
+                    stub,
+                    [file],
+                    true,
+                    CancellationToken.None,
+                    ct
+                )
+            )
                 .Should()
                 .Contain("1 image files unchanged");
             (
@@ -1828,6 +1855,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
                     file,
                     stub,
                     true,
+                    CancellationToken.None,
                     ct
                 )
             )
@@ -2001,6 +2029,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             File.Exists(dest).Should().BeTrue();
             ExifToolJson? meta = await MediaUtilities.GetExifToolJsonAsync(
                 dest,
+                killToken: CancellationToken.None,
                 cancellationToken: TestContext.Current.CancellationToken
             );
             meta!.IsDateSet().Should().BeTrue();
@@ -2077,6 +2106,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.ThreeGpFile), clip);
             ExifToolJson? source = await MediaUtilities.GetExifToolJsonAsync(
                 clip,
+                killToken: CancellationToken.None,
                 cancellationToken: TestContext.Current.CancellationToken
             );
             source!.IsDateSet().Should().BeFalse();
@@ -2099,6 +2129,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             string dest = Path.Combine(outDir, "2021-05", "clip.3gp");
             ExifToolJson? meta = await MediaUtilities.GetExifToolJsonAsync(
                 dest,
+                killToken: CancellationToken.None,
                 cancellationToken: TestContext.Current.CancellationToken
             );
             meta!.QuickTimeCreateDate.Should().Be("2021:05:02 00:00:00");
@@ -2168,6 +2199,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.GifFile), gif);
             ExifToolJson? source = await MediaUtilities.GetExifToolJsonAsync(
                 gif,
+                killToken: CancellationToken.None,
                 cancellationToken: TestContext.Current.CancellationToken
             );
             source!.IsDateSet().Should().BeFalse();
@@ -2190,6 +2222,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             string dest = Path.Combine(outDir, "2021-05", "anim.gif");
             ExifToolJson? meta = await MediaUtilities.GetExifToolJsonAsync(
                 dest,
+                killToken: CancellationToken.None,
                 cancellationToken: TestContext.Current.CancellationToken
             );
             meta!.XMPCreateDate.Should().Be("2021:05:02 00:00:00");
@@ -2632,6 +2665,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         (
             await MediaUtilities.GetCatalogExifToolJsonAsync(
                 filePath,
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             )
         )?.ImageDataHash;
@@ -2881,6 +2915,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
 
             int exitCode = await new ImportCommand(
                 CreateOptions(outDir, dryRun: true, path: srcDir, dbFile: new FileInfo(dbPath)),
+                CancellationToken.None,
                 TestContext.Current.CancellationToken
             ).ExecuteAsync();
 

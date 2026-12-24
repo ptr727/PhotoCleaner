@@ -1,0 +1,358 @@
+using System.Diagnostics;
+using PhotoCleaner;
+
+namespace PhotoCleanerTests;
+
+// Signals the built app while a stub exiftool runs, since only a real process can die by a signal.
+public sealed class LifetimeTests : IDisposable
+{
+    private const string ReleaseImage = "photocleaner:local";
+
+    // The first line names the app and the tool, and each interrupt the tool sees adds one more.
+    // It lingers after the first, so a second one would show.
+    private const string StopsOnInterrupt = """
+        trap 'echo interrupted >> "$0.log"; stop=1' INT
+        echo "$PPID $$" >> "$0.log"
+        while [ -z "$stop" ]; do sleep 0.05; done
+        for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.05; done
+        exit 130
+        """;
+
+    private const string IgnoresInterrupt = """
+        trap '' INT
+        echo "$PPID $$" >> "$0.log"
+        while :; do sleep 0.05; done
+        """;
+
+    private readonly string _workDir = TempDirectoryFixture.CreateWorkDir();
+    private readonly CancellationTokenSource _timeout = new(TimeSpan.FromSeconds(60));
+
+    private string ToolLog => Path.Combine(_workDir, "bin", "exiftool.log");
+
+    public void Dispose()
+    {
+        _timeout.Dispose();
+        TempDirectoryFixture.DeleteWorkDir(_workDir);
+    }
+
+    [Theory]
+    [InlineData("INT", 130, null)]
+    [InlineData("TERM", 143, "Terminated")]
+    [InlineData("HUP", 129, "Hangup")]
+    public async Task Main_SignalToAppAlone_InterruptsToolOnceAndDiesBySignal(
+        string signal,
+        int status,
+        string? shellReport
+    )
+    {
+        using Process shell = StartApp(StopsOnInterrupt);
+        (Task<string> output, int app, int tool) = await WaitForToolAsync(shell);
+
+        await SendAsync(signal, $"{app}");
+        string log = await output;
+
+        log.Should().Contain($"SIG{signal} received, stopping");
+        log.Should().Contain("Index cancelled");
+        log.Should().Contain($"status {status}");
+
+        // Bash names the signal only when the child died by it, and stays silent for SIGINT.
+        if (shellReport is not null)
+        {
+            log.Should().Contain(shellReport);
+        }
+        IsRunning(tool).Should().BeFalse();
+        (await File.ReadAllLinesAsync(ToolLog, _timeout.Token))
+            .Skip(1)
+            .Should()
+            .Equal("interrupted");
+    }
+
+    [Fact]
+    public async Task Main_InterruptToProcessGroup_ReachesToolOnceAndStopsCallingLoop()
+    {
+        using Process shell = StartApp(StopsOnInterrupt);
+        (Task<string> output, _, int tool) = await WaitForToolAsync(shell);
+
+        await SendAsync("INT", $"-{shell.Id}");
+        string log = await output;
+
+        log.Should().Contain("Index cancelled");
+        log.Should().NotContain("status");
+        IsRunning(tool).Should().BeFalse();
+        (await File.ReadAllLinesAsync(ToolLog, _timeout.Token))
+            .Skip(1)
+            .Should()
+            .Equal("interrupted");
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Main_ToolIgnoresInterrupt_IsKilledAtTheBoundOrBySecondSignal(int signals)
+    {
+        using Process shell = StartApp(IgnoresInterrupt);
+        (Task<string> output, int app, int tool) = await WaitForToolAsync(shell);
+        Stopwatch elapsed = Stopwatch.StartNew();
+
+        await SendAsync("INT", $"{app}");
+        if (signals == 2)
+        {
+            await Task.Delay(500, _timeout.Token);
+            IsRunning(tool).Should().BeTrue();
+            await SendAsync("INT", $"{app}");
+        }
+        string log = await output;
+
+        log.Should().Contain("Index cancelled");
+        log.Should().Contain("status 130");
+        IsRunning(tool).Should().BeFalse();
+        if (signals == 1)
+        {
+            elapsed.Elapsed.Should().BeGreaterThan(Lifetime.KillBound - TimeSpan.FromSeconds(1));
+        }
+        else
+        {
+            log.Should().Contain("SIGINT received again, killing tools");
+            elapsed.Elapsed.Should().BeLessThan(Lifetime.KillBound);
+        }
+    }
+
+    [Fact]
+    public async Task Main_HangupIgnoredAtStart_SurvivesHangupAndStopsOnTerminate()
+    {
+        using Process shell = StartApp(StopsOnInterrupt, "--ignore-signal=HUP");
+        (Task<string> output, int app, int tool) = await WaitForToolAsync(shell);
+
+        await SendAsync("HUP", $"{app}");
+        await Task.Delay(500, _timeout.Token);
+        IsRunning(tool).Should().BeTrue();
+        await SendAsync("TERM", $"{app}");
+        string log = await output;
+
+        log.Should().NotContain("SIGHUP received");
+        log.Should().Contain("status 143");
+    }
+
+    [Fact]
+    public async Task Main_FailureBeforeTheLogger_IsPrinted()
+    {
+        if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess)
+        {
+            Assert.Skip("Requires a directory this user cannot delete from");
+            return;
+        }
+
+        // The log file cannot be cleared from a read-only directory, so building the logger throws.
+        string logDir = Path.Combine(_workDir, "log");
+        string logFile = Path.Combine(logDir, "app.log");
+        _ = Directory.CreateDirectory(logDir);
+        await File.WriteAllTextAsync(logFile, "old", _timeout.Token);
+        File.SetUnixFileMode(logDir, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        ProcessStartInfo start = new("dotnet")
+        {
+            ArgumentList =
+            {
+                AppPath,
+                "index",
+                "--path",
+                _workDir,
+                "--db",
+                Path.Combine(_workDir, "x.db"),
+                "--logfile",
+                logFile,
+                "--logclear",
+            },
+            RedirectStandardOutput = true,
+        };
+
+        using Process app = Process.Start(start)!;
+        string log = await app.StandardOutput.ReadToEndAsync(_timeout.Token);
+        await app.WaitForExitAsync(_timeout.Token);
+        File.SetUnixFileMode(
+            logDir,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+        );
+
+        app.ExitCode.Should().Be(ExitCode.Error);
+        log.Should().Contain("Exception in RunAsync");
+    }
+
+    // As PID 1 the kernel drops the default action, so the app has to return the status itself.
+    [Theory]
+    [InlineData("INT", 130)]
+    [InlineData("TERM", 143)]
+    [InlineData("HUP", 129)]
+    public async Task Image_SignalAsPidOne_ExitsWithSignalStatus(string signal, int status)
+    {
+        SkipUnlessLinux();
+        if ((await RunAsync("docker", "image", "inspect", ReleaseImage)).ExitCode != 0)
+        {
+            Assert.Skip($"Requires the image built as {ReleaseImage}, see Docker/Dockerfile");
+        }
+        WriteTool(StopsOnInterrupt);
+        string name = $"photocleaner-test-{Guid.NewGuid():N}";
+        try
+        {
+            (int started, string startLog) = await RunAsync(
+                "docker",
+                "run",
+                "--detach",
+                "--name",
+                name,
+                "--user",
+                $"{(await RunAsync("id", "-u")).Output.Trim()}",
+                "--volume",
+                $"{_workDir}:/work",
+                "--env",
+                "PATH=/work/bin:/usr/bin:/bin",
+                ReleaseImage,
+                "index",
+                "--path",
+                "/work/media",
+                "--db",
+                "/work/x.db"
+            );
+            started.Should().Be(0, startLog);
+            _ = await WaitForToolLogAsync();
+
+            (await RunAsync("docker", "kill", "--signal", signal, name)).ExitCode.Should().Be(0);
+
+            (await RunAsync("docker", "wait", name)).Output.Trim().Should().Be($"{status}");
+            string log = (await RunAsync("docker", "logs", name)).Output;
+            log.Should().Contain($"SIG{signal} received, stopping");
+            log.Should().Contain("Index cancelled");
+        }
+        finally
+        {
+            _ = await RunAsync("docker", "rm", "--force", name);
+        }
+    }
+
+    private static string AppPath => Path.Combine(AppContext.BaseDirectory, "PhotoCleaner.dll");
+
+    private static void SkipUnlessLinux() =>
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Requires setsid, env --default-signal, bash");
+
+    private void WriteTool(string script)
+    {
+        string bin = Path.Combine(_workDir, "bin");
+        File.Move(
+            TempDirectoryFixture.WriteExifToolStub(bin, script),
+            Path.Combine(bin, "exiftool")
+        );
+        _ = Directory.CreateDirectory(Path.Combine(_workDir, "media"));
+        File.WriteAllText(Path.Combine(_workDir, "media", "a.jpg"), "stub");
+    }
+
+    // The shell prints a status only when it outlives the app, so a missing one means it stopped too.
+    private Process StartApp(string tool, string disposition = "--default-signal=HUP")
+    {
+        SkipUnlessLinux();
+        WriteTool(tool);
+        ProcessStartInfo start = new("setsid")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            ArgumentList =
+            {
+                "env",
+                "--default-signal=INT,TERM,QUIT",
+                disposition,
+                "bash",
+                "-c",
+                "\"$@\"; echo \"status $?\"",
+                "bash",
+                "dotnet",
+                AppPath,
+                "index",
+                "--path",
+                Path.Combine(_workDir, "media"),
+                "--db",
+                Path.Combine(_workDir, "x.db"),
+            },
+        };
+        start.Environment["PATH"] =
+            $"{Path.Combine(_workDir, "bin")}:{Environment.GetEnvironmentVariable("PATH")}";
+        start.Environment["LC_ALL"] = "C";
+        return Process.Start(start)!;
+    }
+
+    private async Task<(Task<string> Output, int App, int Tool)> WaitForToolAsync(Process shell)
+    {
+        Task<string> output = ReadToExitAsync(shell);
+        string[] ids = (await WaitForToolLogAsync()).Split(' ');
+        return (
+            output,
+            int.Parse(ids[0], CultureInfo.InvariantCulture),
+            int.Parse(ids[1], CultureInfo.InvariantCulture)
+        );
+    }
+
+    private async Task<string> WaitForToolLogAsync()
+    {
+        while (true)
+        {
+            string log = File.Exists(ToolLog)
+                ? await File.ReadAllTextAsync(ToolLog, _timeout.Token)
+                : string.Empty;
+            if (log.EndsWith('\n', StringComparison.Ordinal))
+            {
+                return log.Trim();
+            }
+            await Task.Delay(50, _timeout.Token);
+        }
+    }
+
+    private async Task<string> ReadToExitAsync(Process process)
+    {
+        Task<string> output = process.StandardOutput.ReadToEndAsync(_timeout.Token);
+        Task<string> error = process.StandardError.ReadToEndAsync(_timeout.Token);
+        try
+        {
+            await process.WaitForExitAsync(_timeout.Token);
+            return await output + await error;
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+    }
+
+    private async Task SendAsync(string signal, string target) =>
+        (await RunAsync("kill", "-s", signal, "--", target)).ExitCode.Should().Be(0);
+
+    private async Task<(int ExitCode, string Output)> RunAsync(string tool, params string[] args)
+    {
+        ProcessStartInfo start = new(tool, args)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        try
+        {
+            using Process process = Process.Start(start)!;
+            string output = await ReadToExitAsync(process);
+            return (process.ExitCode, output);
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            return (127, ex.Message);
+        }
+    }
+
+    private static bool IsRunning(int processId)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(processId);
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+}

@@ -7,7 +7,8 @@ internal sealed class ImportTask(
     Database? database,
     Database? skipDatabase,
     TrashDatabase? trashDatabase,
-    SkippedExtensionTracker skippedExtensions
+    SkippedExtensionTracker skippedExtensions,
+    CancellationToken killToken = default
 )
 {
     private const string DestinationPrefix = "dest:";
@@ -607,6 +608,7 @@ internal sealed class ImportTask(
                         destFile,
                         ExifToolCommand,
                         true,
+                        killToken,
                         cancellationToken
                     )
                     .ConfigureAwait(false),
@@ -802,7 +804,7 @@ internal sealed class ImportTask(
     }
 
     // Only a run holding a database or matching by image hash asks for the image hash.
-    private static async Task<ExifToolJson?> GetFileMetaAsync(
+    private async Task<ExifToolJson?> GetFileMetaAsync(
         string filePath,
         bool imageHash,
         CancellationToken cancellationToken = default
@@ -812,10 +814,10 @@ internal sealed class ImportTask(
         {
             return imageHash
                 ? await MediaUtilities
-                    .GetCatalogExifToolJsonAsync(filePath, cancellationToken)
+                    .GetCatalogExifToolJsonAsync(filePath, killToken, cancellationToken)
                     .ConfigureAwait(false)
                 : await MediaUtilities
-                    .GetExifToolJsonAsync(filePath, cancellationToken)
+                    .GetExifToolJsonAsync(filePath, killToken, cancellationToken)
                     .ConfigureAwait(false);
         }
         catch (IOException ex)
@@ -867,6 +869,7 @@ internal sealed class ImportTask(
             ExifToolCommand,
             [.. args],
             true,
+            killToken,
             cancellationToken
         );
     }

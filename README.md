@@ -396,7 +396,10 @@ logs:
 | `0` | Success. The command completed and every file succeeded. |
 | `1` | Error. The command could not complete: unhandled exception, fatal configuration error, or a failed `verify` preflight. |
 | `2` | Completed with failures. The command ran to completion, but one or more files failed or failed verification, or `trash` synced only part of the server. |
-| `130`, `143` | Ended by a signal, `130` for SIGINT and `143` for SIGTERM. After its cleanup the process dies by the signal, which a shell reports as 128 plus the signal number. So a Ctrl+C also stops a calling shell loop. Where the signal cannot end the process, as PID 1 or on Windows, it exits with that code instead. |
+| `129`, `130`, `143` | Ended by a signal, `129` for SIGHUP, `130` for SIGINT, and `143` for SIGTERM. After its cleanup the process dies by the signal, which a shell reports as 128 plus the signal number. So a Ctrl+C also stops a calling shell loop. Where the signal cannot end the process, as PID 1 or on Windows, it exits with that code instead. |
+
+The first Ctrl+C asks the running tools to stop, and any still running after five seconds is killed.
+A second Ctrl+C kills them at once, and a third ends PhotoCleaner without cleanup.
 
 The distinction between `1` and `2` matters most for `verify`. A `1` means the check itself could
 not run at all, because Docker was unreachable or the Immich image could not be prepared, and it

@@ -7,11 +7,13 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
 - **Docker/**: Docker configuration
   - `Dockerfile`: Two-stage build (SDK Alpine build -> runtime Alpine final) that installs `exiftool` and `ffmpeg` in the final stage
 - **PhotoCleaner/**: Main console application
-  - `Program.cs`: Entry point with logger setup, signal handling, and the exit by signal
+  - `Program.cs`: Entry point with logger setup and the one catch for a failure outside a command
+  - `Lifetime.cs`: Owner of every stop, holding the signal handlers, the stop and kill tokens, the unhandled exception handler, and the exit by signal
+  - `ToolRunner.cs`: The one place that starts a child tool, being exiftool, ffprobe, ffmpeg, and docker
   - `CommandLine.cs`: System.CommandLine implementation for CLI parsing (`process`, `undo`, `import`, `index`, `trash`, and `verify` subcommands)
   - `MediaUtilities.cs`: Shared static utilities, `SupportedExtensions` (FrozenSet), `GetUniqueFileName`, `GetExifToolJsonAsync`, `TrySetCreateDateAsync`, `WriteExifToolAsync`, video/duration constants
   - `CommandRunner.cs`: Thin wrapper for command start/complete/error logging, taking `Func<Task<int>>` and returning the command's exit code
-  - `ExitCode.cs`: The shared exit-code contract, being `Success` (0), `Error` (1, command could not run), and `Failed` (2, ran to completion with per-file failures). `Interrupted` (130) and `Terminated` (143) report a signal that could not end the process
+  - `ExitCode.cs`: The shared exit-code contract, being `Success` (0), `Error` (1, command could not run), and `Failed` (2, ran to completion with per-file failures). `SignalBase` (128) plus the signal number reports a signal that could not end the process
   - `DatabaseScope.cs`: Generic async DB lifecycle helper (create, init, dispose)
   - `TrashDatabaseScope.cs`: Same lifecycle helper pattern for `TrashDatabase`
   - `FileEnumerator.cs`: Parallel file enumeration returning `(IReadOnlyList<string>, int)`
@@ -113,11 +115,11 @@ Conventions used in every diagram:
 
 ### Run Flow
 
-Program.Main parses the arguments before anything else. A parse error, `--help`, or `--version` skips logger setup and returns the System.CommandLine exit code.
+Program.Main creates the Lifetime first, then a console logger, then parses the arguments. A parse error, `--help`, or `--version` skips the options' logger and returns the System.CommandLine exit code.
 
 ```mermaid
 flowchart TD
-  main["Program.Main(): parse the arguments with System.CommandLine"]
+  main["Program.Main(): create the Lifetime and a console logger, then parse the arguments with System.CommandLine"]
   bypass{"CommandLine.BypassStartup(): parse error, --help or --version?"}
   scl["System.CommandLine prints help, version, or the parse errors"]
   sclEnd(["Exit 0 for help or version, exit 1 for a parse error"])
@@ -137,12 +139,13 @@ flowchart TD
   ok(["ExitCode.Success 0, logged complete"])
   failed(["ExitCode.Failed 2, logged complete with failures"])
   other(["Other code returned as is, logged as not complete"])
-  mainCatch(["Exit 1 from the catch in Program.Main, not logged since Log.Logger is not set yet"])
-  signal["Program.OnTerminationSignal(): the first SIGINT or SIGTERM at any point records it and cancels the token"]
+  mainCatch(["Exit 1 from the catch in Program.RunAsync, logged to the console"])
+  signal["Lifetime.OnSignal(): the first SIGINT, SIGTERM, or SIGHUP records it, cancels the stop token, and arms the kill token"]
+  kill["The kill token ends the child tools, and cleanup still runs"]
   killed(["Process ends at once by the signal's default action, no cleanup"])
-  reraise["Program.ExitBySignal(): after the log is flushed and the handlers are disposed, re-send the recorded signal with its default action"]
+  reraise["Lifetime.Exit(): after the log is flushed, re-send the recorded signal with its default action"]
   died(["Process dies by the signal, so a calling shell loop stops"])
-  signalCode(["Exit 130 for SIGINT or 143 for SIGTERM"])
+  signalCode(["Exit 128 plus the signal number"])
 
   main --> bypass
   bypass -->|"yes"| scl --> sclEnd
@@ -169,7 +172,8 @@ flowchart TD
   code -->|"2"| failed
   code -->|"anything else"| other
   signal -->|"the work throws OperationCanceledException"| how
-  signal -->|"a second signal, unless the process is PID 1"| killed
+  signal -->|"5 seconds later, or a second signal"| kill --> how
+  signal -->|"a third signal, unless the process is PID 1"| killed
   cancelled --> reraise
   signal -->|"whatever the run returned"| reraise
   reraise --> died
@@ -177,7 +181,18 @@ flowchart TD
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
-An exception outside CommandRunner.RunAsync, such as one while building the options, reaches the catch in Program.Main and exits 1. Program.Main registers its own SIGINT and SIGTERM handler and sets ProcessTerminationTimeout to null. That keeps System.CommandLine's own handler off. With a timeout set, that handler returns 130 or 143 once it expires, even while the cancel path still runs. The first signal cancels the token the command runs with, so CliWrap kills the child tool and the command's cleanup runs before the exit. Program.Main then re-sends that signal, so the process dies by it and a calling shell's loop stops. Where it cannot die by it, as PID 1 or on Windows, it exits 128 plus the signal number. A second signal takes the default action and ends the process at once, for a cancel path that hangs. Run as PID 1, as the container image's exec-form entrypoint runs it, the kernel drops that default action. There only a SIGKILL ends a hung cancel path, such as the one `docker kill` sends or the one `docker stop` sends after its timeout.
+An exception outside CommandRunner.RunAsync, such as one while building the options, reaches the catch in Program.RunAsync, is logged, and exits 1. An exception on another thread reaches Lifetime's unhandled exception handler. That handler logs it and ends the child tools, and the runtime then aborts.
+
+Lifetime handles SIGINT, SIGTERM, and SIGHUP, and Program sets ProcessTerminationTimeout to null to keep System.CommandLine's own handler off. A SIGHUP ignored at start, as `nohup` leaves it, stays ignored. A stop goes through these steps:
+
+- The first signal cancels the stop token. Each child tool then gets one SIGINT, and the command's cleanup runs once the tools end.
+- Five seconds later, or on a second signal, the kill token kills any tool still running. Cleanup still runs.
+- A third signal takes its default action and ends the process at once.
+- Lifetime.Exit re-sends the first signal, so the process dies by it and a calling shell's loop stops. Where it cannot die by it, as PID 1 or on Windows, it exits 128 plus the signal number.
+
+As PID 1, as the container image's entrypoint runs it, the kernel drops a signal's default action. The third signal then does nothing, and only SIGKILL ends the process at once. The five seconds stay below the ten that `docker stop` waits before it sends one.
+
+ToolRunner starts each tool in a session of its own on Linux and macOS. A terminal's Ctrl+C then reaches only the app, which passes it on once. On Linux and Windows a tool also ends when the app is killed. A tool that dies by a signal nobody asked for is a tool failure, never a cancel. Ending the docker client does not end its container. So `verify` names each container and, on a stop, removes it with `docker rm --force` under a three second bound.
 
 ### Process
 

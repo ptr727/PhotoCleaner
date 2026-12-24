@@ -27,6 +27,11 @@ Utility to prepare photos and videos for import into photo managers.
 - A date held only in `XMP:DateTimeOriginal`, `XMP:DateCreated`, or the IPTC date counts as an embedded date. A day with no time counts too, and reads as midnight.
 - An XMP date that holds a year alone no longer fails the import.
 - A converted video keeps the right moment when its source date has a time zone offset.
+- Ctrl+C, SIGTERM, and closing the terminal stop a run cleanly:
+  - Each running tool is asked to stop once, and is killed if it has not ended after five seconds. Before, a tool could get the signal twice, or keep running after PhotoCleaner ended.
+  - A stopped `verify` removes its Immich container.
+  - A tool that is killed by something else counts as a failed file.
+  - An error before the log is set up is printed. Before, the run exited `1` with no message.
 - Moved to .NET 11. The released executables now need the .NET 11 runtime, and the Docker image already holds it.
 - **Breaking**:
   - Commands now exit `2` when they complete with per-file failures, where `process` previously exited `0`. `0` still means success and `1` still means the command could not run.
