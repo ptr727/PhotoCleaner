@@ -171,11 +171,17 @@ internal sealed class VerifyTask(
             (IndexStatus status, _, _, bool wasVerified) = await _indexTask
                 .IndexFileAsync(file, cancellationToken)
                 .ConfigureAwait(false);
-            if (status == IndexStatus.Unchanged && wasVerified && !options.Reprocess)
+            if (status == IndexStatus.Unchanged && wasVerified)
             {
-                Log.Debug("Skipping already verified '{FilePath}'", file);
-                tally.Skipped();
-                return false;
+                if (!options.Reprocess)
+                {
+                    Log.Debug("Skipping already verified '{FilePath}'", file);
+                    tally.Skipped();
+                    return false;
+                }
+                await database!
+                    .SetProcessedAsync(file, false, cancellationToken)
+                    .ConfigureAwait(false);
             }
         }
 
@@ -298,12 +304,6 @@ internal sealed class VerifyTask(
 
                 Log.Error("Immich cannot render '{FilePath}': {Error}", host, line.Error);
                 tally.Invalid();
-                if (database is not null)
-                {
-                    await database
-                        .SetProcessedAsync(host, false, cancellationToken)
-                        .ConfigureAwait(false);
-                }
                 continue;
             }
 

@@ -366,7 +366,7 @@ Options:
   under Account Settings > API Keys. `--apikey` passes the key inline, while `--apikey-file` points to a
   file whose trimmed contents are the key, keeping the secret out of shell history and process
   arguments. The file must exist and be non-empty.
-- `--rehash`: optional (`process`, `import`, `index`). Forces SHA-256 recomputation for
+- `--rehash`: optional (`process`, `import`, `index`, `verify`). Forces SHA-256 recomputation for
   every file, bypassing the size/mtime cache. SHA-1 is also recomputed when `--trashdb` is
   in use. Use when file content may have changed without the modification timestamp being
   updated.
@@ -690,8 +690,8 @@ that changes the decode or transcode calls also exits `1`, rather than reporting
 `verify` works with Immich 3.4.2 or later, 4.x included. It uses the latest Immich release unless
 `--immichtag` names another image tag. Docker keeps using its local copy of a tag, so run
 `docker pull` on the image to pick up a newer one. A file already verified in `--db` is not checked
-again when the tag changes, so add `--reprocess` after moving to a new Immich version. A file the
-new version cannot render loses its verified state, so later runs check it again.
+again when the tag changes, so add `--reprocess` after moving to a new Immich version. A file
+that does not pass then loses its verified state, so later runs check it again.
 
 ## Supported File Types
 

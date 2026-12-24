@@ -1097,7 +1097,9 @@ flowchart TD
   V11 -->|"exception"| V9
   V11 --> V12{"row unchanged, is_processed set, no --reprocess?"}
   V12 -->|"yes"| V13(["Counted Skipped, flag shared with process"])
-  V12 -->|"no"| V14
+  V12 -->|"no"| V24["Database.SetProcessedAsync(): set is_processed to 0 on an unchanged, verified row"]
+  V24 -->|"exception"| V9
+  V24 --> V14
   V10 -->|"no"| V14["MediaUtilities.EnsureReadable(): open the file once"]
   V14 -->|"exception"| V9
   V14 --> V15["Add the file to the batch candidates"]
@@ -1143,11 +1145,7 @@ flowchart TD
   B14 -->|"no"| B15{"host file still exists?"}
   B15 -->|"no"| B2
   B15 -->|"yes"| B16["Log Immich cannot render, also for a symlink leaving the mount"]
-  B16 --> B22{"--db given?"}
-  B22 -->|"yes"| B23["Database.SetProcessedAsync(): set is_processed to 0"]
-  B23 -->|"exception"| B20
-  B23 --> B17(["Counted Invalid"])
-  B22 -->|"no"| B17
+  B16 --> B17(["Counted Invalid"])
   B14 -->|"yes"| B18{"--db given?"}
   B18 -->|"yes"| B19["Database.SetProcessedAsync(): set is_processed to 1"]
   B19 -->|"exception"| B20(["Exit 1, Error, the run aborts"])
@@ -1239,9 +1237,9 @@ BufferedCommandResult result = await Cli.Wrap("exiftool")
 - **Optional `--imagehash` Flag** (import, process): Opt-in matching by image data hash, stored in `CommandLine.Options.ImageHash`. It is not a `required` member, so an `Options` built without it matches by whole-file hash only. `ImportCommand` checks the ExifTool version once up front. In `import`, after the whole-file checks find nothing, `ImportTask` reads the source's catalog metadata once and reuses it for the rest of the file. A hash in Trash.db returns `TrashedInImmich`. A hash in Import.db returns `Skipped`, logging the matched row from `Database.FindPathByImageHashAsync`. With `--db`, an in-run claim set lets only the first of two matching files in one run import. It is keyed by SHA-256, and also by image hash under `--imagehash`. A file that meets a claim waits for its owner's outcome. It skips when the owner imported or kept its moved file, and tries again when the owner released the claim by not importing. The rest return `Skipped`, so the counts match a sequential run and a dry run. With more than one thread, which of the matching files imports depends on timing. In `process`, `ProcessTask` reads `image_hash` from the cataloged row and deletes the file when Trash.db holds it. Command validators require `--db` or `--trashdb` for `import`, and both for `process`.
 - **Optional `--processdb` Flag** (trash only): A Process.db opened read-only through `DatabaseScope`. After the sync, `TrashCommand` reads every `trash_hashes` row with no `image_hash`, including assets the server has purged. It looks each up with `Database.GetImageHashBySha1Async` and stores what it finds. The insert is an upsert that fills a missing `image_hash` and keeps everything else. Without the flag `trash` stores SHA-1 hashes only.
 - **Optional `--skipdb` Flag** (import only): SQLite database of files to skip (read-only SHA-256 check). Files whose SHA-256 matches a record in this DB are skipped without being recorded. Use this to skip files already present in another collection.
-- **Optional `--rehash` Flag** (process, import, index): Forces SHA-256 recomputation for every file, ignoring the size/mtime cache. SHA-1 is also recomputed when `--trashdb` is in use. Useful after filesystem operations that preserve mtime but change content.
+- **Optional `--rehash` Flag** (process, import, index, verify): Forces SHA-256 recomputation for every file, ignoring the size/mtime cache. SHA-1 is also recomputed when `--trashdb` is in use. Useful after filesystem operations that preserve mtime but change content.
 - **Optional `--duration` Flag** (process only): Overrides `ShortVideoDuration` (default `1.0`s). Videos in a live-photo-compatible format whose duration is <= this value are always deleted, and a GIF at or under it becomes a PNG. Must be `> 0`. Stored in `CommandLine.Options.ShortVideoDuration` and read by `DeleteLivePhotosAsync` and `IsStillOrShortGifAsync`.
-- **Optional `--reprocess` Flag** (process only): When set, ignores `is_processed` in the DB and forces every file to be processed again. Stored in `CommandLine.Options.Reprocess`, it disables the `IndexStatus.Unchanged && wasProcessed` early-return in `ExecuteAsync`.
+- **Optional `--reprocess` Flag** (process, verify): When set, ignores `is_processed` in the DB and forces every file to be processed again. Stored in `CommandLine.Options.Reprocess`, it disables the `IndexStatus.Unchanged && wasProcessed` early-return in `ProcessTask.ExecuteAsync` and the matching one in `VerifyTask.ShouldVerifyAsync`. `verify` also clears `is_processed` before it checks the file again, so only a passing verdict sets it.
 - **Command Construction**: `CommandLine.SetAction` handlers create the appropriate command class (e.g., `ProcessCommand`, `ImportCommand`) with `CommandLine.Options` and `CancellationToken`
 - **Built-in Help System**: Automatic help generation and validation
 

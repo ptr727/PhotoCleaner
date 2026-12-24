@@ -401,7 +401,7 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
     }
 
     [Fact]
-    public async Task ExecuteAsync_ReprocessRejectsVerifiedFile_ClearsVerified()
+    public async Task ExecuteAsync_ReprocessWithoutPassingVerdict_ClearsVerified()
     {
         if (!ImmichImageAvailable())
         {
@@ -413,12 +413,19 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
         try
         {
             string damaged = Path.Combine(workDir, "damaged.jpg");
-            await CreateGoodAndDamagedJpegAsync(Path.Combine(workDir, "good.jpg"), damaged);
+            string good = Path.Combine(workDir, "good.jpg");
+            string unjudged = Path.Combine(workDir, "line\nbreak.jpg");
+            await CreateGoodAndDamagedJpegAsync(good, damaged);
+            File.Copy(good, unjudged);
+            string[] files = [good, damaged, unjudged];
             await using Database database = new(Path.Combine(workDir, "Verify.db"));
             await database.InitializeAsync(TestContext.Current.CancellationToken);
             IndexTask index = new(CreateOptions(workDir), database, new SkippedExtensionTracker());
-            _ = await index.IndexFileAsync(damaged, TestContext.Current.CancellationToken);
-            await database.SetProcessedAsync(damaged, true, TestContext.Current.CancellationToken);
+            foreach (string file in files)
+            {
+                _ = await index.IndexFileAsync(file, TestContext.Current.CancellationToken);
+                await database.SetProcessedAsync(file, true, TestContext.Current.CancellationToken);
+            }
 
             VerifyTask task = new(
                 CreateOptions(workDir, reprocess: true),
@@ -426,16 +433,21 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
                 new SkippedExtensionTracker()
             );
             VerifyTask.Counts counts = await task.ExecuteAsync(
-                [damaged],
+                files,
                 TestContext.Current.CancellationToken
             );
 
+            counts.Verified.Should().Be(1);
             counts.Invalid.Should().Be(1);
-            FileRecord? record = await database.GetByPathAsync(
-                damaged,
-                TestContext.Current.CancellationToken
-            );
-            record!.IsProcessed.Should().BeFalse();
+            counts.Failed.Should().Be(1);
+            foreach (string file in files)
+            {
+                FileRecord? record = await database.GetByPathAsync(
+                    file,
+                    TestContext.Current.CancellationToken
+                );
+                record!.IsProcessed.Should().Be(file == good);
+            }
         }
         finally
         {
