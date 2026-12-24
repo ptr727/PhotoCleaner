@@ -2650,7 +2650,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             string group = toMp4 ? "Keys" : "Matroska";
             string output = Path.Combine(workDir, toMp4 ? "clip.mp4" : "clip.mkv");
             BufferedCommandResult camera = await Cli.Wrap("exiftool")
-                .WithArguments(["-s3", $"-{group}:Make", $"-{group}:Model", output])
+                .WithArguments(["-ee", "-s3", $"-{group}:Make", $"-{group}:Model", output])
                 .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
             camera
                 .StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries)

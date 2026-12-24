@@ -393,13 +393,10 @@ internal sealed class ProcessTask(
             .ConfigureAwait(false);
         ReadOnlySpan<char> duration = result.StandardOutput.AsSpan().Trim();
         // A live recorded MKV states no duration, so it never counts as short.
-        return IsMkv() && duration is "N/A"
+        return MediaUtilities.IsMkv(fileInfo.Extension) && duration is "N/A"
             ? double.PositiveInfinity
             : double.Parse(duration, CultureInfo.InvariantCulture);
     }
-
-    private bool IsMkv() =>
-        fileInfo.Extension.Equals(MediaUtilities.MkvExtension, StringComparison.OrdinalIgnoreCase);
 
     private async Task<IReadOnlyList<MediaStream>> ProbeStreamsAsync(string filePath)
     {
@@ -477,7 +474,10 @@ internal sealed class ProcessTask(
     {
         // Live photos are MOV or MP4 about ~3s long with a matching HEIC, HEIF, or JPEG file
         // An MKV is checked for the short clip rule alone.
-        if (!s_liveVideoExtensions.Contains(fileInfo.Extension) && !IsMkv())
+        if (
+            !s_liveVideoExtensions.Contains(fileInfo.Extension)
+            && !MediaUtilities.IsMkv(fileInfo.Extension)
+        )
         {
             return null;
         }
@@ -494,7 +494,7 @@ internal sealed class ProcessTask(
             return DeleteVideo();
         }
 
-        if (IsMkv())
+        if (MediaUtilities.IsMkv(fileInfo.Extension))
         {
             return null;
         }
@@ -686,7 +686,7 @@ internal sealed class ProcessTask(
                 ffmpegOutputOptions = output =>
                     output.Map("0:v?").Map("0:a?").Map("0:s?").CodecCopy().FastStart().FormatMp4();
             }
-            else if (IsMkv())
+            else if (MediaUtilities.IsMkv(fileInfo.Extension))
             {
                 Log.Debug(
                     "MP4 cannot hold every stream, so the MKV stays: '{FilePath}'",

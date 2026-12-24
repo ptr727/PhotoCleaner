@@ -374,7 +374,8 @@ internal sealed class ImportTask(
         string requestedDest = BuildDestinationPath(file, meta, newDate);
         string detectedExtension = "." + (meta?.FileTypeExtension ?? string.Empty);
         bool canWriteTags =
-            IsMkv(detectedExtension) || s_exiftoolWriteExtensions.Contains(detectedExtension);
+            MediaUtilities.IsMkv(detectedExtension)
+            || s_exiftoolWriteExtensions.Contains(detectedExtension);
         if (options.Date is not null && canWriteTags)
         {
             if (meta?.GetRecordedDateString() is { } replaced)
@@ -722,7 +723,7 @@ internal sealed class ImportTask(
         CancellationToken cancellationToken
     )
     {
-        if (IsMkv(detectedExtension))
+        if (MediaUtilities.IsMkv(detectedExtension))
         {
             return await WriteMkvMetadataAsync(
                     sourceFile,
@@ -772,13 +773,6 @@ internal sealed class ImportTask(
             : null;
     }
 
-    private static bool IsMkv(string detectedExtension) =>
-        string.Equals(
-            detectedExtension,
-            MediaUtilities.MkvExtension,
-            StringComparison.OrdinalIgnoreCase
-        );
-
     // The date and the tags go in one write, and the failure returns as for an exiftool write.
     private async Task<string?> WriteMkvMetadataAsync(
         string sourceFile,
@@ -799,17 +793,8 @@ internal sealed class ImportTask(
             : "created date and tags";
         string? failure = null;
         string? tempFile = null;
-        // The edit is made in place, and a copy of a read-only source is read-only too.
-        FileAttributes attributes = File.GetAttributes(destFile);
-        bool isReadOnly = attributes.HasFlag(FileAttributes.ReadOnly);
         try
         {
-            // Done before the copy below, since Windows replaces no read-only file.
-            if (isReadOnly)
-            {
-                File.SetAttributes(destFile, attributes & ~FileAttributes.ReadOnly);
-            }
-
             // The write is made in place, and a moved file can be the only copy.
             if (options.Move)
             {
@@ -817,9 +802,19 @@ internal sealed class ImportTask(
                     .ConfigureAwait(false);
             }
 
+            // The edit is made in place, and a copy of a read-only source is read-only too.
+            // A moved file is left alone, since another user can own it.
+            string edited = tempFile ?? destFile;
+            FileAttributes attributes = File.GetAttributes(edited);
+            bool isReadOnly = attributes.HasFlag(FileAttributes.ReadOnly);
+            if (isReadOnly)
+            {
+                File.SetAttributes(edited, attributes & ~FileAttributes.ReadOnly);
+            }
+
             await MkvMetadata
                 .WriteAsync(
-                    tempFile ?? destFile,
+                    edited,
                     createdDate,
                     tags,
                     null,
@@ -832,8 +827,18 @@ internal sealed class ImportTask(
 
             if (tempFile is not null)
             {
+                // Windows replaces no read-only file.
+                if (isReadOnly && OperatingSystem.IsWindows())
+                {
+                    File.SetAttributes(destFile, attributes & ~FileAttributes.ReadOnly);
+                }
                 await FlushAndRenameAsync(tempFile, destFile, killToken, true)
                     .ConfigureAwait(false);
+            }
+
+            if (isReadOnly)
+            {
+                File.SetAttributes(destFile, attributes);
             }
         }
         // A missing tool fails to start with a Win32Exception.
@@ -853,10 +858,6 @@ internal sealed class ImportTask(
             if (tempFile is not null)
             {
                 MediaUtilities.RemoveTemporaryFile(tempFile);
-            }
-            if (isReadOnly)
-            {
-                File.SetAttributes(destFile, attributes);
             }
         }
 

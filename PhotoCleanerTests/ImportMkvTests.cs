@@ -138,11 +138,16 @@ public sealed class ImportMkvTests(TempDirectoryFixture fixture)
     }
 
     // An ExifTool that misses the tag lets import infer a date for a file that holds one.
-    [Fact]
-    public async Task WriteAsync_DateThatDoesNotReplace_KeepsTheRecordedDate()
+    [Theory]
+    [InlineData("2001-02-03 04:05:06+02:00", "2001-02-03 04:05:06+02:00")]
+    [InlineData("2019-05", "2024-08-07 10:11:12")]
+    public async Task WriteAsync_DateThatDoesNotReplace_KeepsADateThatParses(
+        string recorded,
+        string expected
+    )
     {
         string source = await MakeMkvAsync("clip.mkv");
-        await SetTagsAsync(source, "global", ("DATE_RECORDED", "2001-02-03 04:05:06+02:00"));
+        await SetTagsAsync(source, "global", ("DATE_RECORDED", recorded));
 
         await MkvMetadata.WriteAsync(
             source,
@@ -158,7 +163,7 @@ public sealed class ImportMkvTests(TempDirectoryFixture fixture)
         (await ReadTagsAsync(source))
             .Where(tag => tag.Name == "DATE_RECORDED")
             .Should()
-            .Equal((false, "DATE_RECORDED", "2001-02-03 04:05:06+02:00"));
+            .Equal((false, "DATE_RECORDED", expected));
     }
 
     [Fact]
@@ -297,6 +302,23 @@ public sealed class ImportMkvTests(TempDirectoryFixture fixture)
     }
 
     [Fact]
+    public async Task ExecuteAsync_DatePathOnADigitizedDate_KeepsItAndFilesByIt()
+    {
+        Directory.CreateDirectory(Path.Combine(_srcDir, "2024-08-07"));
+        string source = await MakeMkvAsync(Path.Combine("2024-08-07", "clip.mkv"));
+        await SetTagsAsync(source, "global", ("DATE_DIGITIZED", "2001-02-03 04:05:06"));
+
+        (int imported, int failed) = await ImportAsync(
+            source,
+            ImportTaskTests.CreateOptions(_outDir, datePath: true)
+        );
+
+        (imported, failed).Should().Be((1, 0));
+        string copy = Path.Combine(_outDir, "2001-02", "clip.mkv");
+        (await ReadTagsAsync(copy)).Should().NotContain(tag => tag.Name == "DATE_RECORDED");
+    }
+
+    [Fact]
     public async Task ExecuteAsync_MatroskaNamedMp4_WritesItAsAnMkv()
     {
         string source = Path.Combine(_srcDir, "clip.mp4");
@@ -423,7 +445,7 @@ public sealed class ImportMkvTests(TempDirectoryFixture fixture)
     private static async Task<string> ReadTagAsync(string path, string tag)
     {
         BufferedCommandResult result = await Cli.Wrap("exiftool")
-            .WithArguments(["-s3", "-" + tag, path])
+            .WithArguments(["-ee", "-s3", "-" + tag, path])
             .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
         return result.StandardOutput.Trim();
     }

@@ -81,6 +81,7 @@ public sealed class ExifToolJsonTests
             new ExifToolJson { H264DateTimeOriginal = "2024:01:15 12:30:45" },
             new ExifToolJson { ASFCreationDate = "2024:01:15 12:30:45" },
             new ExifToolJson { MatroskaDateTimeOriginal = "2024:01:15 12:30:45" },
+            new ExifToolJson { MatroskaCreateDate = "2024:01:15 12:30:45" },
             new ExifToolJson { XMPDateTimeOriginal = "2024:01:15 12:30:45" },
             new ExifToolJson { XMPDateCreated = "2024:01:15 12:30:45" },
             new ExifToolJson { CompositeDateTimeCreated = "2024:01:15 12:30:45-08:00" },

@@ -31,6 +31,7 @@ Utility to prepare photos and videos for import into photo managers.
 - `import --date` sets one creation date on every file, for photos of old prints. It replaces any date a file has.
 - `import` writes dates and tags into MKV files, where it imported them without either before:
   - It now needs MKVToolNix for such a write, and `--failunwritable` accepts an MKV.
+  - A `DATE_DIGITIZED` tag now dates an MKV that has no other date.
   - Reading them back needs a newer ExifTool than 12.76. 13.25 is the oldest version checked that does.
 - `process` chooses the container of a remuxed video from its codecs:
   - Camera MTS and M2TS videos are converted, where they were kept before.

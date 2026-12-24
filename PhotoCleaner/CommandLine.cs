@@ -465,8 +465,7 @@ internal sealed class CommandLine
     private static Option<bool> CreateTagPathOption() =>
         new("--tagpath")
         {
-            Description =
-                "Apply path sub-directory components as XMP Subject tags to the organized file",
+            Description = "Apply path sub-directory components as tags to the organized file",
         };
 
     private static Option<bool> CreateFailUnwritableOption() =>
@@ -480,7 +479,7 @@ internal sealed class CommandLine
         new("--tags")
         {
             Description =
-                "Comma-separated XMP Subject tags to apply to every organized file (e.g. \"vacation,family\")",
+                "Comma-separated tags to apply to every organized file (e.g. \"vacation,family\")",
         };
 
     private static Option<FileInfo?> CreateDbFileOption() =>

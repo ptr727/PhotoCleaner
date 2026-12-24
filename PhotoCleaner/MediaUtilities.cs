@@ -69,6 +69,9 @@ internal static class MediaUtilities
         "DigitalCreationTime",
     ];
 
+    internal static bool IsMkv(string extension) =>
+        string.Equals(extension, MkvExtension, StringComparison.OrdinalIgnoreCase);
+
     internal static bool IsClearedDateTag(string name) =>
         s_clearDateTags.Contains(name, StringComparer.OrdinalIgnoreCase);
 

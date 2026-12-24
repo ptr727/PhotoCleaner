@@ -158,9 +158,7 @@ internal static class MkvMetadata
             // An older ExifTool misses this tag, so an inferred date must not replace it.
             else if (
                 Values(globalTags, DateRecordedName)
-                    .Any(value =>
-                        DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, out _)
-                    )
+                    .Any(value => ExifToolJson.ParseDate(ToExifDate(value)) is not null)
             )
             {
                 recordedDate = null;
@@ -216,6 +214,13 @@ internal static class MkvMetadata
 
         // A tag that holds no value is rejected by mkvpropedit.
         tags.Elements("Tag").Where(tag => !tag.Elements("Simple").Any()).Remove();
+    }
+
+    // ExifTool shows the day of a Matroska date with colons.
+    private static string ToExifDate(string value)
+    {
+        int day = Math.Min(value.Length, 10);
+        return string.Concat(value[..day].Replace('-', ':'), value.AsSpan(day));
     }
 
     private static IEnumerable<XElement> Named(IEnumerable<XElement> tags, string name) =>

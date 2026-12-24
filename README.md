@@ -202,8 +202,8 @@ Options:
   --format <format>              Date format for output subdirectory names; use '/' to create nested subdirectories (e.g. yyyy/MM/dd) [default: yyyy/MM/dd]
   --deleteempty                  Delete empty subdirectories under the target directory after the command completes
   --move                         Move files instead of copying (default: copy)
-  --tagpath                      Apply path sub-directory components as XMP Subject tags to the organized file
-  --tags <tags>                  Comma-separated XMP Subject tags to apply to every organized file (e.g. "vacation,family")
+  --tagpath                      Apply path sub-directory components as tags to the organized file
+  --tags <tags>                  Comma-separated tags to apply to every organized file (e.g. "vacation,family")
   --datepath                     Set missing creation date from file path
   --date <date>                  Set this creation date on every file, replacing any date it has (yyyy, yyyy-MM or yyyy-MM-dd)
   --failunwritable               Count a file as failed when its type cannot take a requested --tags, --tagpath, --datepath or --date write (default: warn)
@@ -283,7 +283,7 @@ Options:
   and duplicates are not created. An MKV takes the tags as keywords instead, see
   [MKV Dates and Tags](#mkv-dates-and-tags). Only MKV and the detected types in `import`'s exiftool
   write list are tagged. Any other type imports with a warning naming the tags it skipped.
-- `--tags`: optional (`import` only). A comma-separated list of `XMP:Subject` tags applied to
+- `--tags`: optional (`import` only). A comma-separated list of tags applied to
   every organized file (e.g. `--tags "vacation,family trip,2018"`). Tags are applied using the
   same remove-then-add pattern as `--tagpath`. Can be combined with `--tagpath`, and both sets of
   tags are merged. The same types are tagged as with `--tagpath`.

@@ -210,6 +210,10 @@ public sealed class ExifToolJson
     [JsonPropertyName("Matroska:DateTimeOriginal")]
     public string? MatroskaDateTimeOriginal { get; set; }
 
+    // Matroska calls this DATE_DIGITIZED.
+    [JsonPropertyName("Matroska:CreateDate")]
+    public string? MatroskaCreateDate { get; set; }
+
     [JsonConverter(typeof(StringOrNumberConverter))]
     [JsonPropertyName("QuickTime:CreationDate")]
     public string? QuickTimeCreationDate { get; set; }
@@ -398,6 +402,10 @@ public sealed class ExifToolJson
         if (!string.IsNullOrEmpty(MatroskaDateTimeOriginal))
         {
             yield return MatroskaDateTimeOriginal;
+        }
+        if (!string.IsNullOrEmpty(MatroskaCreateDate))
+        {
+            yield return MatroskaCreateDate;
         }
         if (!string.IsNullOrEmpty(RIFFDateTimeOriginal))
         {
