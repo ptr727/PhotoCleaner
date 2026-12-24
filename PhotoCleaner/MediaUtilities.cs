@@ -77,7 +77,8 @@ internal static class MediaUtilities
         return candidate;
     }
 
-    private const string StagedPrefix = ".temp-";
+    // Names the tool, so a file of the user's own does not match it by chance.
+    private const string StagedPrefix = ".photocleaner-";
 
     // The name a whole copy holds while its metadata is written, which every command skips.
     internal static string StagedFileName(string filePath) =>
