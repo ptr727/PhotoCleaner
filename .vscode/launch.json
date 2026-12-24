@@ -11,7 +11,7 @@
             "type": "coreclr",
             "request": "launch",
             "preLaunchTask": ".NET Build",
-            "program": "${workspaceFolder}/PhotoCleaner/bin/Debug/net10.0/PhotoCleaner.dll",
+            "program": "${workspaceFolder}/PhotoCleaner/bin/Debug/net11.0/PhotoCleaner.dll",
             "args": [
                 "trash",
                 "--url=http://localhost:2283",
@@ -21,7 +21,7 @@
                 "--logfile=/photos/db/trash.log",
                 "--logclear=true"
             ],
-            "cwd": "${workspaceFolder}/PhotoCleaner/bin/Debug/net10.0",
+            "cwd": "${workspaceFolder}/PhotoCleaner/bin/Debug/net11.0",
             "console": "internalConsole",
             "stopAtEntry": false
         },
@@ -30,7 +30,7 @@
             "type": "coreclr",
             "request": "launch",
             "preLaunchTask": ".NET Build",
-            "program": "${workspaceFolder}/PhotoCleaner/bin/Debug/net10.0/PhotoCleaner.dll",
+            "program": "${workspaceFolder}/PhotoCleaner/bin/Debug/net11.0/PhotoCleaner.dll",
             "args": [
                 "index",
                 "--path=/photos/skip",
@@ -41,7 +41,7 @@
                 "--logfile=/photos/db/skip.log",
                 "--logclear=true"
             ],
-            "cwd": "${workspaceFolder}/PhotoCleaner/bin/Debug/net10.0",
+            "cwd": "${workspaceFolder}/PhotoCleaner/bin/Debug/net11.0",
             "console": "internalConsole",
             "stopAtEntry": false
         },
@@ -50,7 +50,7 @@
             "type": "coreclr",
             "request": "launch",
             "preLaunchTask": ".NET Build",
-            "program": "${workspaceFolder}/PhotoCleaner/bin/Debug/net10.0/PhotoCleaner.dll",
+            "program": "${workspaceFolder}/PhotoCleaner/bin/Debug/net11.0/PhotoCleaner.dll",
             "args": [
                 "import",
                 "--path=/photos/originals",
@@ -71,7 +71,7 @@
                 "--logfile=/photos/db/import.log",
                 "--logclear=true"
             ],
-            "cwd": "${workspaceFolder}/PhotoCleaner/bin/Debug/net10.0",
+            "cwd": "${workspaceFolder}/PhotoCleaner/bin/Debug/net11.0",
             "console": "internalConsole",
             "stopAtEntry": false
         },
@@ -80,7 +80,7 @@
             "type": "coreclr",
             "request": "launch",
             "preLaunchTask": ".NET Build",
-            "program": "${workspaceFolder}/PhotoCleaner/bin/Debug/net10.0/PhotoCleaner.dll",
+            "program": "${workspaceFolder}/PhotoCleaner/bin/Debug/net11.0/PhotoCleaner.dll",
             "args": [
                 "process",
                 "--path=/photos/processed",
@@ -96,7 +96,7 @@
                 "--logfile=/photos/db/process.log",
                 "--logclear=true"
             ],
-            "cwd": "${workspaceFolder}/PhotoCleaner/bin/Debug/net10.0",
+            "cwd": "${workspaceFolder}/PhotoCleaner/bin/Debug/net11.0",
             "console": "internalConsole",
             "stopAtEntry": false
         },
@@ -105,7 +105,7 @@
             "type": "coreclr",
             "request": "launch",
             "preLaunchTask": ".NET Build",
-            "program": "${workspaceFolder}/PhotoCleaner/bin/Debug/net10.0/PhotoCleaner.dll",
+            "program": "${workspaceFolder}/PhotoCleaner/bin/Debug/net11.0/PhotoCleaner.dll",
             "args": [
                 "verify",
                 "--path=/photos/originals",
@@ -117,7 +117,7 @@
                 "--logfile=/photos/db/verify.log",
                 "--logclear=true"
             ],
-            "cwd": "${workspaceFolder}/PhotoCleaner/bin/Debug/net10.0",
+            "cwd": "${workspaceFolder}/PhotoCleaner/bin/Debug/net11.0",
             "console": "internalConsole",
             "stopAtEntry": false
         },
@@ -126,7 +126,7 @@
             "type": "coreclr",
             "request": "launch",
             "preLaunchTask": ".NET Build",
-            "program": "${workspaceFolder}/PhotoCleaner/bin/Debug/net10.0/PhotoCleaner.dll",
+            "program": "${workspaceFolder}/PhotoCleaner/bin/Debug/net11.0/PhotoCleaner.dll",
             "args": [
                 "verify",
                 "--path=/photos/originals",
@@ -135,7 +135,7 @@
                 "--logfile=/photos/db/verify.log",
                 "--logclear=true"
             ],
-            "cwd": "${workspaceFolder}/PhotoCleaner/bin/Debug/net10.0",
+            "cwd": "${workspaceFolder}/PhotoCleaner/bin/Debug/net11.0",
             "console": "internalConsole",
             "stopAtEntry": false
         },
@@ -144,7 +144,7 @@
             "type": "coreclr",
             "request": "launch",
             "preLaunchTask": ".NET Build",
-            "program": "${workspaceFolder}/PhotoCleaner/bin/Debug/net10.0/PhotoCleaner.dll",
+            "program": "${workspaceFolder}/PhotoCleaner/bin/Debug/net11.0/PhotoCleaner.dll",
             "args": [
                 "undo",
                 "--path=/photos/processed",
@@ -153,7 +153,7 @@
                 "--logfile=/photos/db/undo.log",
                 "--logclear=true"
             ],
-            "cwd": "${workspaceFolder}/PhotoCleaner/bin/Debug/net10.0",
+            "cwd": "${workspaceFolder}/PhotoCleaner/bin/Debug/net11.0",
             "console": "internalConsole",
             "stopAtEntry": false
         }

@@ -27,6 +27,7 @@ Utility to prepare photos and videos for import into photo managers.
 - A date held only in `XMP:DateTimeOriginal`, `XMP:DateCreated`, or the IPTC date counts as an embedded date. A day with no time counts too, and reads as midnight.
 - An XMP date that holds a year alone no longer fails the import.
 - A converted video keeps the right moment when its source date has a time zone offset.
+- Moved to .NET 11. The released executables now need the .NET 11 runtime, and the Docker image already holds it.
 - **Breaking**:
   - Commands now exit `2` when they complete with per-file failures, where `process` previously exited `0`. `0` still means success and `1` still means the command could not run.
   - `trash` exits `2` when pagination stops early and the trash database ends up short of the server, where it previously reported success.

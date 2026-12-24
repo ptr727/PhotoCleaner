@@ -847,7 +847,7 @@ internal sealed class ImportTask(
         CancellationToken cancellationToken
     )
     {
-        List<string> args = new((tags.Length * 2) + 2);
+        List<string> args = [with((tags.Length * 2) + 2)];
         foreach (string tag in tags)
         {
             args.Add($"-XMP:Subject-={tag}");
