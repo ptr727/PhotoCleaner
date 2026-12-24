@@ -957,21 +957,36 @@ internal sealed class ProcessTask(
         }
     }
 
-    // Returns why a write failed, or null once the metadata copy and the created date have landed.
+    // Returns why a write failed, or null once the metadata of the output has landed.
     private async Task<string?> WriteConvertedMetadataAsync(
         ExifToolJson metadata,
         string outputFile,
         string outputExtension
     )
     {
-        // ExifTool cannot write MKV, so an MKV output gets its date alone.
+        // ExifTool cannot write MKV, so mkvpropedit writes what an MKV output gets.
+        string? make = metadata.CameraMake;
+        string? model = metadata.CameraModel;
         if (outputExtension == MediaUtilities.MkvExtension)
         {
             string? recordedDate = metadata.GetDateString() ?? InferCreatedDate();
-            if (!string.IsNullOrEmpty(recordedDate))
+            if (
+                !string.IsNullOrEmpty(recordedDate)
+                || !string.IsNullOrEmpty(make)
+                || !string.IsNullOrEmpty(model)
+            )
             {
                 await MkvMetadata
-                    .WriteDateRecordedAsync(outputFile, recordedDate, killToken, cancellationToken)
+                    .WriteAsync(
+                        outputFile,
+                        recordedDate,
+                        [],
+                        make,
+                        model,
+                        false,
+                        killToken,
+                        cancellationToken
+                    )
                     .ConfigureAwait(false);
             }
             return null;
@@ -993,22 +1008,58 @@ internal sealed class ProcessTask(
                 cancellationToken
             )
             .ConfigureAwait(false);
-        string? createdDate = metadata.GetDateString() ?? InferCreatedDate();
-        if (failure is null && !string.IsNullOrEmpty(createdDate))
+        if (failure is not null)
         {
-            failure = await MediaUtilities
-                .TrySetCreateDateAsync(
-                    createdDate,
-                    outputFile,
-                    ExifToolCommand,
-                    false,
-                    killToken,
-                    cancellationToken,
-                    outputExtension
-                )
-                .ConfigureAwait(false);
+            return failure;
         }
-        return failure;
+
+        string? createdDate = metadata.GetDateString() ?? InferCreatedDate();
+        Action<ExifTool.Options>? setDate = string.IsNullOrEmpty(createdDate)
+            ? null
+            : MediaUtilities.CreateDateOptions(createdDate, outputFile, outputExtension);
+        // The copy above leaves out what a camera wrote in the video stream.
+        bool isVideo = outputExtension == MediaUtilities.VideoOutputExtension;
+        bool setCamera = isVideo && (!string.IsNullOrEmpty(make) || !string.IsNullOrEmpty(model));
+        if (setDate is null && !setCamera)
+        {
+            return null;
+        }
+
+        Log.Debug(
+            "exiftool: Setting created date '{CreatedDate}' and camera '{Make}' '{Model}' on '{DestinationPath}'",
+            createdDate,
+            make,
+            model,
+            outputFile
+        );
+        return await MediaUtilities
+            .WriteExifToolAsync(
+                ExifToolCommand,
+                outputFile,
+                exifTool =>
+                {
+                    if (setDate is null)
+                    {
+                        _ = exifTool.OverwriteOriginal();
+                    }
+                    else
+                    {
+                        setDate(exifTool);
+                    }
+                    if (setCamera && !string.IsNullOrEmpty(make))
+                    {
+                        _ = exifTool.SetTag("Keys:Make", make);
+                    }
+                    if (setCamera && !string.IsNullOrEmpty(model))
+                    {
+                        _ = exifTool.SetTag("Keys:Model", model);
+                    }
+                },
+                false,
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
     }
 
     private string? InferCreatedDate()

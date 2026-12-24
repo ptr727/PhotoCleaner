@@ -95,7 +95,7 @@ The application shells out to external tools rather than reimplementing them, so
 
 - **exiftool** reads and writes metadata, invoked through `MediaUtilities.GetExifToolJsonAsync`. It is installed in the Docker image, and a native run needs it on `PATH`. Catalog reads need version 12.63 or newer for `ImageDataHash`.
 - **ffmpeg** handles video, and is installed in the image alongside exiftool.
-- **MKVToolNix** writes the MKV files and their dates, through `mkvmerge` and `mkvpropedit`. A native run needs version 82 or newer on `PATH`, and the image holds it.
+- **MKVToolNix** writes the MKV files, their dates, and their tags, through `mkvmerge`, `mkvextract`, and `mkvpropedit`. A native run needs version 82 or newer on `PATH`, and the image holds it.
 - **Docker** is a runtime dependency of `verify` alone, which runs the Immich decoder inside the `immich-server` image. The preflight exits `1` when the `docker` command is missing or the image cannot be prepared, so an unreachable daemon fails the run rather than condemning files.
 
 Every other command runs natively, so outside `verify` Docker is a packaging and tooling concern only, meaning the shipped image and the containerized linters above.

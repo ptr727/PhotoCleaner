@@ -83,7 +83,8 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   MOV and MP4 files while preserving the video stream. A GIF with one frame, no duration, or one no longer than
   `--duration` becomes a PNG instead. Source metadata (including `ContentIdentifier` and other
   QuickTime tags) is copied to a converted MP4 or PNG using `exiftool -TagsFromFile`. A converted
-  MKV gets only the creation date.
+  MKV gets only the creation date and the camera make and model. An MP4 from a transport stream gets
+  the make and model too.
 - **Imports into date folders** (via `import` command): Copies (default) or moves supported
   media files from source directories into `outpath/date/filename` using EXIF date metadata.
   Falls back to a deterministic `0001/01` bucket when no date is found. Supports a custom
@@ -130,6 +131,7 @@ detailed logging of all operations.
 ## Usage
 
 A native `process` run needs ExifTool, FFmpeg with `ffprobe`, and MKVToolNix on the `PATH`. MKVToolNix 82 is the oldest version tested, and older versions are not supported. The Docker image holds all of them.
+An `import` that writes a date or tags to an MKV needs MKVToolNix too, `mkvextract` included.
 
 ### Command Line Syntax
 
@@ -278,12 +280,13 @@ Options:
   `--path` into tokens and writes each token as an `XMP:Subject` tag on the destination file
   using exiftool. Files at the root of `--path` receive no tags. Tags are applied with a
   remove-then-add pattern (`-XMP:Subject-= / -XMP:Subject+=`) so existing tags are preserved
-  and duplicates are not created. Only the detected types in `import`'s exiftool write list are
-  tagged, and any other type imports with a warning naming the tags it skipped.
+  and duplicates are not created. An MKV takes the tags as keywords instead, see
+  [MKV Dates and Tags](#mkv-dates-and-tags). Only MKV and the detected types in `import`'s exiftool
+  write list are tagged. Any other type imports with a warning naming the tags it skipped.
 - `--tags`: optional (`import` only). A comma-separated list of `XMP:Subject` tags applied to
   every organized file (e.g. `--tags "vacation,family trip,2018"`). Tags are applied using the
   same remove-then-add pattern as `--tagpath`. Can be combined with `--tagpath`, and both sets of
-  tags are merged. Only types in the same write list are tagged, as with `--tagpath`.
+  tags are merged. The same types are tagged as with `--tagpath`.
 - `--datepath`: optional (`import`, `process`). When a file has no embedded creation date, infers
   one from the filename or the directories below `--path` (via `DateFromPath`). It writes the
   inferred date to the destination file before restoring mtime. A date in `--path` itself or in a
@@ -292,8 +295,8 @@ Options:
   written with no offset, since its zone is unknown. A year directory gives
   January 1, and only when no directory in the path holds a full date. Opt-in because writing to
   files is destructive. Use it on `import`, since the source path can hold a date that the
-  organized path does not. A type outside that write list imports without the date, with a warning naming
-  the skipped date.
+  organized path does not. A type that is neither MKV nor in that write list imports without the date,
+  with a warning naming the skipped date.
   - For `process`, only a converted file is dated, and only when its source has no date. The date
     comes from the source's file name, or else from its folders below `--path`:
     - A folder named `2009-01-02`, `2009_01_02`, or `20090102` gives that day, and so do nested
@@ -314,16 +317,17 @@ Options:
     is touched. A date up to one day ahead passes, which a time zone ahead of UTC needs.
   - It wins over the date in the file name and over any date the file holds. The log names the date
     it replaces. A creation date held in another tag, such as an XMP or IPTC one, is cleared.
-  - In a video it also sets the modified date and the creation date of each track. The modified dates
-    of an image, the modified dates of a video's tracks, and all GPS times stay.
+  - In an MP4, MOV, or 3GP file it also sets the modified date and the creation date of each track.
+    The modified dates of an image, the modified dates of a video's tracks, and all GPS times stay.
+  - In an MKV it also removes the older dates, see [MKV Dates and Tags](#mkv-dates-and-tags).
   - The output directory uses the given date.
   - It cannot be combined with `--datepath`.
-  - A type outside that write list imports without the date, as with `--datepath`. Its output
-    directory still uses the given date.
+  - A type that is neither MKV nor in that write list imports without the date, as with
+    `--datepath`. Its output directory still uses the given date.
   - With `--db`, a file imported before is skipped, so its date does not change.
   - An MP4, MOV, or 3GP file cannot hold 1904-01-01 or an earlier date, and is left undated by one.
-- `--failunwritable`: optional (`import` only). A type outside that write list counts as
-  failed when given a `--tagpath`, `--tags`, `--datepath`, or `--date` write it cannot take. It is
+- `--failunwritable`: optional (`import` only). A type that is neither MKV nor in that write list
+  fails when given a `--tagpath`, `--tags`, `--datepath`, or `--date` write it cannot take. It is
   not copied or moved, where by default it imports with a warning.
 - `--db <path>`: optional for `import` and `process`, **required** for `index`. Path to a
   SQLite database file. Uses a single `files` table (`path` PRIMARY KEY, `sha256`, `sha1`,
@@ -585,7 +589,8 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
       - A short clip converted from MTS, M2TS, M2T, WMV, ASF, AVI, or 3GP is deleted by its next
         pass. Under `--skipbackup` nothing of it is kept
       - After a conversion to MP4 or PNG, source metadata is copied to the output via
-        `exiftool -TagsFromFile`. An MKV output gets only the creation date.
+        `exiftool -TagsFromFile`. An MKV output gets only the creation date and the camera make
+        and model. An MP4 from a transport stream gets the make and model too.
         With `--datepath`, a source with no date takes one from its name or folder
    5. Warn on DNG version > v1.4.
 5. **Reprocess loop**: Any file that was renamed or converted runs through the steps again until stable.
@@ -608,9 +613,23 @@ Any other codec, such as PCM, Vorbis, or SRT subtitles, keeps a file out of MP4,
 
 A data stream fits neither container. It is left out of a converted file, and the log names it. A remux whose output has fewer video, audio, or subtitle streams than the source fails, and the source stays.
 
-Of the source's metadata, PhotoCleaner writes only the creation date to a converted MKV. The original keeps every tag in its backup, so `--skipbackup` loses them. ExifTool 12.76 shows the date of a created MKV only with `-ee`.
+Of the source's metadata, PhotoCleaner writes only the creation date and the camera make and model to a converted MKV. The original keeps every tag in its backup, so `--skipbackup` loses them.
+
+A camera can record its make and model in the video stream of a transport stream. A converted MP4 or MKV gets what ExifTool reads there, which for some cameras is the make alone.
 
 A camera clip at or under `--duration` is converted first, and the next pass deletes it. Its original stays in a `.bak` file unless `--skipbackup` is set.
+
+### MKV Dates and Tags
+
+ExifTool cannot write MKV, so PhotoCleaner writes it with `mkvpropedit`, after `mkvextract` reads the tags the file holds. The other tags of the file stay.
+
+- A date goes into a `DATE_RECORDED` tag, with its offset when the date has one.
+- `import --date` also removes the segment date. It removes the other Matroska date tags, such as `DATE_DIGITIZED`, from the file and its tracks.
+- `import --datepath` dates only a file that has no date.
+- The `--tags` and `--tagpath` values join the keywords the file has, in one `KEYWORDS` tag separated by commas. A comma in a folder name therefore splits it into two keywords.
+- Under `--move`, `import` edits a copy beside the library file and renames it over that file, so it needs room for both.
+
+Reading the date or tags of an MKV back, as an `import` of one that `process` made does, needs a newer ExifTool than 12.76. 13.25 is the oldest version checked that does. With an older one, `import` files that MKV under the no-date folder, unless `--date` or `--datepath` gives a date. ExifTool can also miss tags in an MKV that another tool has edited.
 
 ## Undo Flow
 

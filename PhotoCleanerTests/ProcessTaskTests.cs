@@ -2630,6 +2630,89 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    // A camera writes its make and model beside the date in the video stream.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task ExecuteAsync_MtsWithCameraMakeAndModel_CarriesThemOver(bool toMp4, bool dated)
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string source = Path.Combine(workDir, "clip.mts");
+            await MakeSonyClipAsync(source, toMp4 ? s_ac3Sound : s_lpcmSound, dated);
+
+            (ProcessTask.ProcessResult result, _) = await CreateContext(source);
+
+            result.Should().Be(ProcessTask.ProcessResult.Reprocess);
+            string group = toMp4 ? "Keys" : "Matroska";
+            string output = Path.Combine(workDir, toMp4 ? "clip.mp4" : "clip.mkv");
+            BufferedCommandResult camera = await Cli.Wrap("exiftool")
+                .WithArguments(["-s3", $"-{group}:Make", $"-{group}:Model", output])
+                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+            camera
+                .StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => line.Trim())
+                .Should()
+                .Equal("Sony", "DSC-RX100M3A");
+            ExifToolJson? metadata = await MediaUtilities.GetExifToolJsonAsync(
+                output,
+                killToken: CancellationToken.None,
+                cancellationToken: TestContext.Current.CancellationToken
+            );
+            metadata!.IsDateSet().Should().Be(dated);
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    // A transport stream with sound that MP4 takes only after mkvmerge goes through an MKV.
+    [Fact]
+    public async Task ExecuteAsync_MkvWithCameraMake_CarriesItToTheMp4()
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string source = Path.Combine(workDir, "clip.mkv");
+            await MakeClipAsync(source, "-c:a", "aac");
+            await MkvMetadata.WriteAsync(
+                source,
+                null,
+                [],
+                "Sony",
+                "1000",
+                false,
+                CancellationToken.None,
+                TestContext.Current.CancellationToken
+            );
+
+            (ProcessTask.ProcessResult result, _) = await CreateContext(source);
+
+            result.Should().Be(ProcessTask.ProcessResult.Reprocess);
+            BufferedCommandResult camera = await Cli.Wrap("exiftool")
+                .WithArguments([
+                    "-s3",
+                    "-Keys:Make",
+                    "-Keys:Model",
+                    Path.Combine(workDir, "clip.mp4"),
+                ])
+                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+            camera
+                .StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => line.Trim())
+                .Should()
+                .Equal("Sony", "1000");
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
     [Fact]
     public async Task ExecuteAsync_MkvWithTwoAudioTracks_RemuxesToMp4WithBoth()
     {
@@ -2958,6 +3041,33 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             .. arguments,
             path,
         ]);
+
+    // The maker entries have bytes that no argument can carry, so they are patched in afterwards.
+    private static async Task MakeSonyClipAsync(string path, string[] sound, bool dated)
+    {
+        string date = dated ? "\u0018\u0004 $\u0008\u0019\u0007\u0010\u0011\u0012" : string.Empty;
+        // Each entry is a tag byte and four bytes, and the lower case letters stand for the tags.
+        string camera = "a\u0001\u0008\u0001\u0001bDSC-cRX10d0M3A";
+        char count = dated ? '\u0006' : '\u0004';
+        await MakeClipAsync(
+            path,
+            [
+                .. sound,
+                "-bsf:v",
+                $"filter_units=remove_types=6,h264_metadata=sei_user_data=17ee8c60f84d11d98cd60800200c9a66+MDPM{count}{date}{camera}",
+                .. s_cameraStream,
+            ]
+        );
+
+        byte[] bytes = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+        int entries = bytes.AsSpan().IndexOf("MDPM"u8) + 5 + (dated ? 10 : 0);
+        byte[] tags = [0xe0, 0xe4, 0xe5, 0xe6];
+        for (int index = 0; index < tags.Length; index++)
+        {
+            bytes[entries + (index * 5)] = tags[index];
+        }
+        await File.WriteAllBytesAsync(path, bytes, TestContext.Current.CancellationToken);
+    }
 
     private static async Task MakeClipWithSubtitlesAsync(string path)
     {

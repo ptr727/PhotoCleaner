@@ -5,13 +5,89 @@ namespace PhotoCleaner;
 // ExifTool cannot write MKV, so mkvpropedit writes its tags.
 internal static class MkvMetadata
 {
-    // The segment date stays unset, since Immich would report it in UTC and lose the offset.
-    internal static async Task WriteDateRecordedAsync(
+    private const string DateRecordedName = "DATE_RECORDED";
+    private const string DateDigitizedName = "DATE_DIGITIZED";
+    private const string KeywordsName = "KEYWORDS";
+
+    // The tags are merged here, since mkvpropedit replaces tags as a whole.
+    // The segment date is never set, since Immich would report it in UTC and lose the offset.
+    internal static async Task WriteAsync(
         string filePath,
-        string createdDate,
+        string? createdDate,
+        IReadOnlyCollection<string> keywords,
+        string? make,
+        string? model,
+        bool replaceDate,
         CancellationToken killToken,
         CancellationToken cancellationToken
     )
+    {
+        string? recordedDate = string.IsNullOrEmpty(createdDate)
+            ? null
+            : FormatDate(createdDate, filePath);
+        string tagsFile = Path.Combine(
+            Path.GetTempPath(),
+            $"PhotoCleaner_{Path.GetRandomFileName()}.xml"
+        );
+        try
+        {
+            XDocument document = await ReadTagsAsync(
+                    filePath,
+                    tagsFile,
+                    killToken,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            MergeTags(document.Root!, recordedDate, keywords, make, model, replaceDate);
+
+            await using (FileStream stream = File.Create(tagsFile))
+            {
+                await document
+                    .SaveAsync(stream, SaveOptions.None, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            await RunPropEditAsync(
+                    filePath,
+                    input => input.AllTags(tagsFile),
+                    killToken,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+            // Readers report the segment date first, so it would hide the new date.
+            // A call of its own, since one with the tags can leave ExifTool unable to find them.
+            if (replaceDate && recordedDate is not null)
+            {
+                await RunPropEditAsync(
+                        filePath,
+                        input => input.DeleteSegmentDate(),
+                        killToken,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            MediaUtilities.RemoveTemporaryFile(tagsFile);
+        }
+    }
+
+    private static Task RunPropEditAsync(
+        string filePath,
+        Action<MkvPropEdit.InputOptions> edit,
+        CancellationToken killToken,
+        CancellationToken cancellationToken
+    ) =>
+        ToolRunner.RunMkvToolNixAsync(
+            MkvPropEdit
+                .Builder.Create("mkvpropedit")
+                .InputOptions(input => edit(input.InputFile(filePath)))
+                .Build(),
+            killToken,
+            cancellationToken
+        );
+
+    private static string FormatDate(string createdDate, string filePath)
     {
         DateTimeOffset date = ExifToolJson.ParseDate(createdDate)
             ?? throw new InvalidOperationException(
@@ -20,46 +96,149 @@ internal static class MkvMetadata
         string format = ExifToolJson.HasOffset(createdDate)
             ? "yyyy-MM-dd HH:mm:sszzz"
             : "yyyy-MM-dd HH:mm:ss";
-        XDocument tags = new(
-            new XElement(
-                "Tags",
-                new XElement(
-                    "Tag",
-                    new XElement("Targets"),
-                    new XElement(
-                        "Simple",
-                        new XElement("Name", "DATE_RECORDED"),
-                        new XElement("String", date.ToString(format, CultureInfo.InvariantCulture))
-                    )
-                )
-            )
-        );
+        return date.ToString(format, CultureInfo.InvariantCulture);
+    }
 
-        string tagsFile = Path.Combine(
-            Path.GetTempPath(),
-            $"PhotoCleaner_{Path.GetRandomFileName()}.xml"
-        );
-        try
+    private static async Task<XDocument> ReadTagsAsync(
+        string filePath,
+        string tagsFile,
+        CancellationToken killToken,
+        CancellationToken cancellationToken
+    )
+    {
+        await ToolRunner
+            .RunMkvToolNixAsync(
+                MkvExtract
+                    .Builder.Create("mkvextract")
+                    .InputOptions(input => input.InputFile(filePath).Tags(tagsFile))
+                    .Build(),
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        if (!File.Exists(tagsFile))
         {
-            await using (FileStream stream = File.Create(tagsFile))
+            return new(new XElement("Tags"));
+        }
+
+        await using FileStream stream = File.OpenRead(tagsFile);
+        return await XDocument
+            .LoadAsync(stream, LoadOptions.None, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static void MergeTags(
+        XElement tags,
+        string? recordedDate,
+        IReadOnlyCollection<string> keywords,
+        string? make,
+        string? model,
+        bool replaceDate
+    )
+    {
+        // A tag that targets a track, chapter, edition, or attachment names it by a UID.
+        List<XElement> globalTags =
+        [
+            .. tags.Elements("Tag")
+                .Where(tag =>
+                    tag.Element("Targets")
+                        ?.Elements()
+                        .Any(target =>
+                            target.Name.LocalName.EndsWith("UID", StringComparison.Ordinal)
+                        ) != true
+                ),
+        ];
+
+        if (recordedDate is not null)
+        {
+            if (replaceDate)
             {
-                await tags.SaveAsync(stream, SaveOptions.None, cancellationToken)
-                    .ConfigureAwait(false);
+                tags.Descendants("Simple").Where(IsDate).Remove();
             }
-            await ToolRunner
-                .RunMkvToolNixAsync(
-                    MkvPropEdit
-                        .Builder.Create("mkvpropedit")
-                        .InputOptions(input => input.InputFile(filePath).GlobalTags(tagsFile))
-                        .Build(),
-                    killToken,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
+            // An older ExifTool misses this tag, so an inferred date must not replace it.
+            else if (
+                Values(globalTags, DateRecordedName)
+                    .Any(value =>
+                        DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, out _)
+                    )
+            )
+            {
+                recordedDate = null;
+            }
         }
-        finally
+
+        // Readers return one KEYWORDS tag alone, so every value goes into that one.
+        string? joined =
+            keywords.Count == 0
+                ? null
+                : string.Join(
+                    ',',
+                    Values(globalTags, KeywordsName)
+                        .SelectMany(value =>
+                            value.Split(
+                                ',',
+                                StringSplitOptions.RemoveEmptyEntries
+                                    | StringSplitOptions.TrimEntries
+                            )
+                        )
+                        .Concat(keywords)
+                        .Distinct(StringComparer.Ordinal)
+                );
+
+        XElement? target = tags.Elements("Tag")
+            .FirstOrDefault(tag => tag.Element("Targets")?.HasElements != true);
+        if (target is null)
         {
-            MediaUtilities.RemoveTemporaryFile(tagsFile);
+            target = new("Tag", new XElement("Targets"));
+            tags.Add(target);
         }
+
+        foreach (
+            (string name, string? value) in new[]
+            {
+                (DateRecordedName, recordedDate),
+                (KeywordsName, joined),
+                ("MAKE", make),
+                ("MODEL", model),
+            }
+        )
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                continue;
+            }
+
+            Named(globalTags, name).Remove();
+            target.Add(
+                new XElement("Simple", new XElement("Name", name), new XElement("String", value))
+            );
+        }
+
+        // A tag that holds no value is rejected by mkvpropedit.
+        tags.Elements("Tag").Where(tag => !tag.Elements("Simple").Any()).Remove();
+    }
+
+    private static IEnumerable<XElement> Named(IEnumerable<XElement> tags, string name) =>
+        tags.Elements("Simple")
+            .Where(simple =>
+                string.Equals(
+                    (string?)simple.Element("Name"),
+                    name,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            );
+
+    private static IEnumerable<string> Values(IEnumerable<XElement> tags, string name) =>
+        Named(tags, name).Select(simple => (string?)simple.Element("String") ?? string.Empty);
+
+    // ExifTool shows these two under other names, and drops the underscores of any other.
+    private static bool IsDate(XElement simple)
+    {
+        string name = (string?)simple.Element("Name") ?? string.Empty;
+        return string.Equals(name, DateRecordedName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, DateDigitizedName, StringComparison.OrdinalIgnoreCase)
+            || MediaUtilities.IsClearedDateTag(
+                name.Replace("_", string.Empty, StringComparison.Ordinal)
+            );
     }
 }

@@ -651,4 +651,12 @@ public sealed class ExifToolJsonTests
 
         metadata.GetDateString().Should().Be("2024:08:07 10:11:12+02:00");
     }
+
+    [Theory]
+    [InlineData("Canon", "Canon")]
+    [InlineData("Unknown (0x313)", null)]
+    public void CameraMake_ForEachH264Make_LeavesOutAnUnknownCode(string make, string? expected) =>
+        new ExifToolJson { H264Make = make }
+            .CameraMake.Should()
+            .Be(expected);
 }
