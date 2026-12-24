@@ -215,6 +215,7 @@ public sealed class DatabaseTests
             );
             await db.SetProcessedAsync(
                 path,
+                true,
                 cancellationToken: TestContext.Current.CancellationToken
             );
 
@@ -262,6 +263,7 @@ public sealed class DatabaseTests
 
             await db.SetProcessedAsync(
                 path,
+                true,
                 cancellationToken: TestContext.Current.CancellationToken
             );
 
@@ -830,6 +832,7 @@ public sealed class DatabaseTests
                 );
                 await copy.SetProcessedAsync(
                     "/source/a.jpg",
+                    true,
                     TestContext.Current.CancellationToken
                 );
                 (await copy.Sha256ExistsAsync("sha256-b", TestContext.Current.CancellationToken))

@@ -362,6 +362,153 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    [Theory]
+    [InlineData("v3")]
+    [InlineData("v4")]
+    [InlineData(VerifyTask.DefaultImmichTag)]
+    public async Task ExecuteAsync_EachImmichMajor_JudgesGoodAndDamagedFiles(string tag)
+    {
+        if (!ImmichImageAvailable(tag))
+        {
+            Assert.Skip(ImageSkipReason);
+            return;
+        }
+
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string image = Path.Combine(workDir, "good.jpg");
+            string damaged = Path.Combine(workDir, "damaged.jpg");
+            string video = Path.Combine(workDir, "good.mp4");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.LiveVideoFile), video);
+            await CreateGoodAndDamagedJpegAsync(image, damaged);
+
+            VerifyTask task = new(CreateOptions(workDir, tag), null, new SkippedExtensionTracker());
+
+            VerifyTask.Counts counts = await task.ExecuteAsync(
+                [image, video, damaged],
+                TestContext.Current.CancellationToken
+            );
+
+            counts.Verified.Should().Be(2);
+            counts.Invalid.Should().Be(1);
+            counts.Failed.Should().Be(0);
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ReprocessMissingFile_ClearsVerified()
+    {
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string missing = Path.Combine(workDir, "gone.jpg");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), missing);
+            await using Database database = new(Path.Combine(workDir, "Verify.db"));
+            await database.InitializeAsync(TestContext.Current.CancellationToken);
+            IndexTask index = new(CreateOptions(workDir), database, new SkippedExtensionTracker());
+            _ = await index.IndexFileAsync(missing, TestContext.Current.CancellationToken);
+            await database.SetProcessedAsync(missing, true, TestContext.Current.CancellationToken);
+            File.Delete(missing);
+
+            VerifyTask task = new(
+                CreateOptions(workDir, reprocess: true),
+                database,
+                new SkippedExtensionTracker()
+            );
+            VerifyTask.Counts counts = await task.ExecuteAsync(
+                [missing],
+                TestContext.Current.CancellationToken
+            );
+
+            counts.Failed.Should().Be(1);
+            FileRecord? record = await database.GetByPathAsync(
+                missing,
+                TestContext.Current.CancellationToken
+            );
+            record!.IsProcessed.Should().BeFalse();
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ReprocessWithoutPassingVerdict_ClearsVerified()
+    {
+        if (!ImmichImageAvailable())
+        {
+            Assert.Skip(ImageSkipReason);
+            return;
+        }
+
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string damaged = Path.Combine(workDir, "damaged.jpg");
+            string good = Path.Combine(workDir, "good.jpg");
+            await CreateGoodAndDamagedJpegAsync(good, damaged);
+            string[] files = [good, damaged];
+            await using Database database = new(Path.Combine(workDir, "Verify.db"));
+            await database.InitializeAsync(TestContext.Current.CancellationToken);
+            IndexTask index = new(CreateOptions(workDir), database, new SkippedExtensionTracker());
+            foreach (string file in files)
+            {
+                _ = await index.IndexFileAsync(file, TestContext.Current.CancellationToken);
+                await database.SetProcessedAsync(file, true, TestContext.Current.CancellationToken);
+            }
+
+            VerifyTask task = new(
+                CreateOptions(workDir, reprocess: true),
+                database,
+                new SkippedExtensionTracker()
+            );
+            VerifyTask.Counts counts = await task.ExecuteAsync(
+                files,
+                TestContext.Current.CancellationToken
+            );
+
+            counts.Verified.Should().Be(1);
+            counts.Invalid.Should().Be(1);
+            foreach (string file in files)
+            {
+                FileRecord? record = await database.GetByPathAsync(
+                    file,
+                    TestContext.Current.CancellationToken
+                );
+                record!.IsProcessed.Should().Be(file == good);
+            }
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+        }
+    }
+
+    private static async Task CreateGoodAndDamagedJpegAsync(string good, string damaged)
+    {
+        await TempDirectoryFixture.RunFfmpegAsync([
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=s=640x480",
+            "-frames:v",
+            "1",
+            good,
+        ]);
+        byte[] bytes = await File.ReadAllBytesAsync(good, TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(
+            damaged,
+            bytes[..(bytes.Length / 2)],
+            TestContext.Current.CancellationToken
+        );
+    }
+
     // Verify only reads, so a file that vanished mid-run means the tree changed underneath it.
     [Fact]
     public async Task ExecuteAsync_FileMissingSinceIndexing_CountsFailed()
@@ -474,7 +621,7 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
         "Docker or the Immich image is unavailable, and verify has no offline mode";
 
     // Verify runs Immich's decoder for every file, so these cases cannot run without the image.
-    private static bool ImmichImageAvailable()
+    private static bool ImmichImageAvailable(string tag = VerifyTask.DefaultImmichTag)
     {
         try
         {
@@ -482,7 +629,14 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
                 new System.Diagnostics.ProcessStartInfo("docker")
                 {
                     // Only the exit code is wanted, so render nothing rather than the manifest.
-                    ArgumentList = { "image", "inspect", "--format", "", VerifyTask.ImmichImage },
+                    ArgumentList =
+                    {
+                        "image",
+                        "inspect",
+                        "--format",
+                        "",
+                        VerifyTask.ImmichImage(tag),
+                    },
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                 }
@@ -534,7 +688,11 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
         }
     }
 
-    private static CommandLine.Options CreateOptions(string path) =>
+    private static CommandLine.Options CreateOptions(
+        string path,
+        string tag = VerifyTask.DefaultImmichTag,
+        bool reprocess = false
+    ) =>
         new()
         {
             Path = new DirectoryInfo(path),
@@ -551,12 +709,13 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
             DbFile = null,
             Rehash = false,
             ShortVideoDuration = MediaUtilities.ShortVideoDuration,
-            Reprocess = false,
+            Reprocess = reprocess,
             MarkProcessed = false,
             ImmichUrl = null,
             ImmichApiKey = null,
             TrashDbFile = null,
             SkipDbFile = null,
+            ImmichTag = tag,
             LogOptions = new LoggerFactory.Options
             {
                 Level = LogEventLevel.Information,
@@ -568,7 +727,10 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
     [Fact]
     public void ImmichImage_UsesReleaseTag() =>
         // Immich publishes no :latest tag, so a wrong tag here fails preflight on every run.
-        VerifyTask.ImmichImage.Should().Be("ghcr.io/immich-app/immich-server:release");
+        VerifyTask
+            .ImmichImage(VerifyTask.DefaultImmichTag)
+            .Should()
+            .Be("ghcr.io/immich-app/immich-server:release");
 
     [Fact]
     public void VerifyScript_ReferencesImmichOwnModules()
@@ -583,6 +745,7 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
         ImmichVerifyScript.Verify.Should().NotContain("/config.js\"");
         ImmichVerifyScript.Verify.Should().Contain("repo.decodeImage(file");
         ImmichVerifyScript.Verify.Should().Contain("repo.generateThumbnail(decoded");
+        ImmichVerifyScript.Verify.Should().Contain("decoded.close?.()");
         ImmichVerifyScript.Preflight.Should().Contain(ImmichVerifyScript.PreflightSentinel);
 
         // A preflight that only loads modules passes a changed call, and every file is then judged invalid.

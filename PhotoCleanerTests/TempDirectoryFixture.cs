@@ -381,7 +381,7 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
         ]);
     }
 
-    private static async Task RunFfmpegAsync(string[] arguments) =>
+    internal static async Task RunFfmpegAsync(string[] arguments) =>
         await Cli.Wrap("ffmpeg").WithArguments(["-nostdin", "-y", .. arguments]).ExecuteAsync();
 
     private static async Task RunExiftoolAsync(string[] arguments) =>

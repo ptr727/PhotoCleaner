@@ -239,6 +239,7 @@ Options:
   --db <db>                     SQLite database file for file state tracking
   --rehash                      Force rehashing of all files, ignoring size/mtime cache
   --reprocess                   Re-run every file even if the database marks it done
+  --immichtag <immichtag>       Immich server image tag to verify with (e.g. v3 or v4.0.1) [default: release]
 ```
 
 **Option notes:**
@@ -365,7 +366,7 @@ Options:
   under Account Settings > API Keys. `--apikey` passes the key inline, while `--apikey-file` points to a
   file whose trimmed contents are the key, keeping the secret out of shell history and process
   arguments. The file must exist and be non-empty.
-- `--rehash`: optional (`process`, `import`, `index`). Forces SHA-256 recomputation for
+- `--rehash`: optional (`process`, `import`, `index`, `verify`). Forces SHA-256 recomputation for
   every file, bypassing the size/mtime cache. SHA-1 is also recomputed when `--trashdb` is
   in use. Use when file content may have changed without the modification timestamp being
   updated.
@@ -376,6 +377,9 @@ Options:
 - `--reprocess`: optional (`process`, `verify`). When set, ignores the `is_processed` flag in
   the database and processes every file regardless of prior run history. Useful after changing
   pipeline settings (e.g. `--duration`) without wiping the database.
+- `--immichtag`: optional (`verify` only). The tag of the `immich-server` image to verify with
+  (default `release`, the latest Immich release). Set it to the version your server runs, such as
+  `v3` or `v4.0.1`, so the verdict is the one your server will reach.
 - `--processed`: optional (`index` only). Marks newly inserted rows with `is_processed = 1`.
   Use this when seeding a Process.db from existing files so a subsequent `process` run treats
   them as already processed and only touches new arrivals. The flag does not flip the bit on
@@ -682,6 +686,12 @@ Before any file is judged, the command runs a preflight against the image. If Do
 unreachable or the image cannot be prepared, it exits `1` without marking a single file invalid.
 The preflight runs the image and video checks on a generated JPEG and MP4. So an Immich update
 that changes the decode or transcode calls also exits `1`, rather than reporting every file invalid.
+
+`verify` works with Immich 3.4.2 or later, 4.x included. It uses the latest Immich release unless
+`--immichtag` names another image tag. Docker keeps using its local copy of a tag, so run
+`docker pull` on the image to pick up a newer one. A file already verified in `--db` is not checked
+again when the tag changes, so add `--reprocess` after moving to a new Immich version. A file
+that does not pass then loses its verified state, so later runs check it again.
 
 ## Supported File Types
 

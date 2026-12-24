@@ -530,11 +530,16 @@ internal sealed class Database(string dbPath, bool readOnly = false, bool inMemo
             cancellationToken
         );
 
-    internal Task SetProcessedAsync(string path, CancellationToken cancellationToken = default) =>
+    internal Task SetProcessedAsync(
+        string path,
+        bool processed,
+        CancellationToken cancellationToken = default
+    ) =>
         ExecuteAsync(
             async cmd =>
             {
-                cmd.CommandText = "UPDATE files SET is_processed = 1 WHERE path = @path";
+                cmd.CommandText = "UPDATE files SET is_processed = @isProcessed WHERE path = @path";
+                _ = cmd.Parameters.AddWithValue("@isProcessed", processed ? 1 : 0);
                 _ = cmd.Parameters.AddWithValue("@path", path);
                 _ = await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             },

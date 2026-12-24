@@ -215,7 +215,7 @@ internal sealed class ProcessTask(
                 preProcessHash
             );
             await database!
-                .SetProcessedAsync(fileInfo.FullName, cancellationToken)
+                .SetProcessedAsync(fileInfo.FullName, true, cancellationToken)
                 .ConfigureAwait(false);
         }
 

@@ -58,6 +58,23 @@ public sealed class CommandLineTests
     }
 
     [Fact]
+    public void VerifyCommand_WithoutImmichTag_UsesRelease()
+    {
+        CommandLine cli = new(["verify", "--path", ExistingDir]);
+
+        cli.CreateOptions(cli.Result).ImmichTag.Should().Be("release");
+    }
+
+    [Fact]
+    public void VerifyCommand_ImmichTag_ParsesOption()
+    {
+        CommandLine cli = new(["verify", "--path", ExistingDir, "--immichtag", "v4.0.1"]);
+
+        cli.Result.Errors.Should().BeEmpty();
+        cli.CreateOptions(cli.Result).ImmichTag.Should().Be("v4.0.1");
+    }
+
+    [Fact]
     public void VerifyCommand_IsRegisteredAsSubcommand()
     {
         CommandLine cli = new(["--help"]);
