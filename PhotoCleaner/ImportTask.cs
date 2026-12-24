@@ -143,7 +143,7 @@ internal sealed class ImportTask(
     }
 
     // A file that does not import releases its claims, and a file waiting on one of them tries again.
-    // A file kept in the library after a failure holds its claims instead, unless a cancel kept a moved file.
+    // A file found in the library, or kept there after a failure, holds its claims instead, unless a cancel kept a moved file.
     private async Task<ImportResult> ImportFileAsync(
         string file,
         DirectoryInfo sourceDir,
