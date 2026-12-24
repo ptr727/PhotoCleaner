@@ -850,6 +850,7 @@ internal sealed class ProcessTask(
                     "Deleting original after conversion: '{FilePath}'",
                     sourceForMetadata
                 );
+                MediaUtilities.FlushToDisk(outputFile);
                 File.Delete(sourceForMetadata);
             }
             else

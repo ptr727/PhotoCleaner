@@ -580,21 +580,24 @@ internal sealed class ImportTask(
     internal static void PlaceFile(string sourceFile, string destFile, bool move)
     {
         string tempFile = MediaUtilities.GetUniqueFileName(destFile + ".temp");
+        bool moved = false;
         try
         {
             if (move)
             {
                 File.Move(sourceFile, tempFile);
+                moved = true;
             }
             else
             {
                 File.Copy(sourceFile, tempFile);
             }
+            MediaUtilities.FlushToDisk(tempFile);
             File.Move(tempFile, destFile);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            if (!File.Exists(sourceFile) && File.Exists(tempFile))
+            if (moved)
             {
                 throw new IOException($"The moved file is held as '{tempFile}'", ex);
             }

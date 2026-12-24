@@ -1324,7 +1324,7 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 ### Error Handling Strategy
 
 - Console output uses structured prefixes: `WARNING:`, `INFORMATION:`
-- External command failures throw `CommandExecutionException`
+- `ToolRunner.RunCheckedAsync` throws `InvalidOperationException` when an external command fails. `ToolRunner.RunAsync` returns the exit code for its caller to judge
 - Methods return `false` to skip file processing rather than throwing exceptions
 
 ## File Processing Extensions

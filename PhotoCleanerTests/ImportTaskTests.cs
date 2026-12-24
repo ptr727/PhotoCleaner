@@ -3873,28 +3873,15 @@ public sealed class PlaceFileTests : IDisposable
     [Fact]
     public async Task PlaceFile_CopyInProgress_HoldsOnlyTheTemporaryName()
     {
-        // A named pipe holds the copy open for as long as the test writes to it.
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Requires mkfifo");
-        using (System.Diagnostics.Process pipe = System.Diagnostics.Process.Start("mkfifo", Source))
-        {
-            await pipe.WaitForExitAsync(TestContext.Current.CancellationToken);
-            pipe.ExitCode.Should().Be(0);
-        }
+        await MakePipeAsync();
 
         Task copy = Task.Run(
             () => ImportTask.PlaceFile(Source, Dest, false),
             TestContext.Current.CancellationToken
         );
-        await using (
-            FileStream writer = new(Source, FileMode.Open, FileAccess.Write, FileShare.ReadWrite)
-        )
+        await using (await WriteToPipeAsync())
         {
-            await writer.WriteAsync("media"u8.ToArray(), TestContext.Current.CancellationToken);
-            await writer.FlushAsync(TestContext.Current.CancellationToken);
-            while (!File.Exists(Dest + ".temp"))
-            {
-                await Task.Delay(20, TestContext.Current.CancellationToken);
-            }
             File.Exists(Dest).Should().BeFalse();
         }
         await copy;
@@ -3902,6 +3889,28 @@ public sealed class PlaceFileTests : IDisposable
         (await File.ReadAllTextAsync(Dest, TestContext.Current.CancellationToken))
             .Should()
             .Be("media");
+        File.Exists(Dest + ".temp").Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task PlaceFile_SourceGoneMidCopy_RemovesTheTemporaryFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Requires mkfifo");
+        await MakePipeAsync();
+        await File.WriteAllTextAsync(Dest, "old", TestContext.Current.CancellationToken);
+
+        Task copy = Task.Run(
+            () => ImportTask.PlaceFile(Source, Dest, false),
+            TestContext.Current.CancellationToken
+        );
+        await using (await WriteToPipeAsync())
+        {
+            File.Delete(Source);
+        }
+
+        (await copy.Invoking(task => task).Should().ThrowAsync<IOException>())
+            .Which.Message.Should()
+            .NotContain(".temp");
         File.Exists(Dest + ".temp").Should().BeFalse();
     }
 
@@ -3924,6 +3933,26 @@ public sealed class PlaceFileTests : IDisposable
         {
             message.Should().Contain(Dest + ".temp");
         }
+    }
+
+    private async Task MakePipeAsync()
+    {
+        using System.Diagnostics.Process pipe = System.Diagnostics.Process.Start("mkfifo", Source);
+        await pipe.WaitForExitAsync(TestContext.Current.CancellationToken);
+        pipe.ExitCode.Should().Be(0);
+    }
+
+    // The copy stays open until the caller disposes the writer.
+    private async Task<FileStream> WriteToPipeAsync()
+    {
+        FileStream writer = new(Source, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
+        await writer.WriteAsync("media"u8.ToArray(), TestContext.Current.CancellationToken);
+        await writer.FlushAsync(TestContext.Current.CancellationToken);
+        while (!File.Exists(Dest + ".temp"))
+        {
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+        return writer;
     }
 }
 

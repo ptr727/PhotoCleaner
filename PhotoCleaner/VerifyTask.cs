@@ -470,18 +470,14 @@ internal sealed class VerifyTask(
         using CancellationTokenSource bound = new(s_removeBound);
         try
         {
-            BufferedCommandResult result = await ToolRunner
-                .RunAsync(
+            _ = await ToolRunner
+                .RunCheckedAsync(
                     Cli.Wrap("docker").WithArguments(["rm", "--force", name]),
                     bound.Token,
                     CancellationToken.None
                 )
                 .ConfigureAwait(false);
-            Log.Debug(
-                "docker: Removed container '{Name}' (exit {ExitCode})",
-                name,
-                result.ExitCode
-            );
+            Log.Debug("docker: Removed container '{Name}'", name);
         }
         catch (Exception ex)
         {
