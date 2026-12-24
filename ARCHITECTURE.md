@@ -1233,6 +1233,7 @@ BufferedCommandResult result = await ToolRunner
 ```
 
 - Always start a tool through `ToolRunner`, which passes a stop on to it. `RunAsync` returns any exit code, and `RunCheckedAsync` throws on a failure.
+- Always write metadata through `MediaUtilities.WriteExifToolAsync()`. After each write, a killed one included, it warns about an `_exiftool_tmp` file beside the output. It never deletes that file, which can be the only copy of a moved photo.
 - Always use array syntax for arguments: `["-arg1", "value"]`
 - JSON trimming pattern: `result.StandardOutput.AsSpan().Trim([' ', '\n', '\r', '[', ']'])`
 
