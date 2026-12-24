@@ -1,4 +1,3 @@
-using CliWrap;
 using CliWrap.Buffered;
 
 namespace PhotoCleaner;
@@ -332,18 +331,17 @@ internal sealed class ProcessTask(
         Log.Debug("ffprobe: Checking for PCM audio stream in '{FilePath}'", fileInfo.FullName);
         BufferedCommandResult result = await ToolRunner
             .RunCheckedAsync(
-                Cli.Wrap("ffprobe")
-                    .WithArguments([
-                        "-loglevel",
-                        "error",
-                        "-select_streams",
-                        "a:0",
-                        "-show_entries",
-                        "stream=codec_name",
-                        "-of",
-                        "default=nw=1:nk=1",
-                        fileInfo.FullName,
-                    ]),
+                FfProbe
+                    .Builder.Create("ffprobe")
+                    .GlobalOptions(options => options.LogLevelError())
+                    .InputOptions(options =>
+                        options
+                            .SelectStreams("a:0")
+                            .ShowEntries("stream=codec_name")
+                            .OutputFormat("default=nw=1:nk=1")
+                            .InputFile(fileInfo.FullName)
+                    )
+                    .Build(),
                 killToken,
                 cancellationToken
             )
@@ -359,18 +357,17 @@ internal sealed class ProcessTask(
         Log.Debug("ffprobe: Getting play duration for '{FilePath}'", fileInfo.FullName);
         BufferedCommandResult result = await ToolRunner
             .RunCheckedAsync(
-                Cli.Wrap("ffprobe")
-                    .WithArguments([
-                        "-loglevel",
-                        "error",
-                        "-select_streams",
-                        "v:0",
-                        "-show_entries",
-                        "format=duration",
-                        "-of",
-                        "default=nw=1:nk=1",
-                        fileInfo.FullName,
-                    ]),
+                FfProbe
+                    .Builder.Create("ffprobe")
+                    .GlobalOptions(options => options.LogLevelError())
+                    .InputOptions(options =>
+                        options
+                            .SelectStreams("v:0")
+                            .ShowEntries("format=duration")
+                            .OutputFormat("default=nw=1:nk=1")
+                            .InputFile(fileInfo.FullName)
+                    )
+                    .Build(),
                 killToken,
                 cancellationToken
             )
@@ -388,19 +385,18 @@ internal sealed class ProcessTask(
         Log.Debug("ffprobe: Counting frames and duration for '{FilePath}'", fileInfo.FullName);
         BufferedCommandResult result = await ToolRunner
             .RunCheckedAsync(
-                Cli.Wrap("ffprobe")
-                    .WithArguments([
-                        "-loglevel",
-                        "error",
-                        "-count_packets",
-                        "-select_streams",
-                        "v:0",
-                        "-show_entries",
-                        "stream=nb_read_packets:format=duration",
-                        "-of",
-                        "default=nw=1",
-                        fileInfo.FullName,
-                    ]),
+                FfProbe
+                    .Builder.Create("ffprobe")
+                    .GlobalOptions(options => options.LogLevelError())
+                    .InputOptions(options =>
+                        options
+                            .CountPackets()
+                            .SelectStreams("v:0")
+                            .ShowEntries("stream=nb_read_packets:format=duration")
+                            .OutputFormat("default=nw=1")
+                            .InputFile(fileInfo.FullName)
+                    )
+                    .Build(),
                 killToken,
                 cancellationToken
             )
@@ -618,7 +614,7 @@ internal sealed class ProcessTask(
     {
         // Output to temp file
         string tempFile = Path.ChangeExtension(fileInfo.FullName, ".temp");
-        string[] ffmpegArguments;
+        Action<FfMpeg.OutputOptions> ffmpegOutputOptions;
         string outputExtension = MediaUtilities.VideoOutputExtension;
         if (s_remuxExtensions.Contains(fileInfo.Extension))
         {
@@ -627,20 +623,7 @@ internal sealed class ProcessTask(
                 "ffmpeg: Remuxing audio and video by file extension: '{FilePath}'",
                 fileInfo.FullName
             );
-            ffmpegArguments =
-            [
-                "-nostdin",
-                "-y",
-                "-i",
-                fileInfo.FullName,
-                "-c",
-                "copy",
-                "-movflags",
-                "+faststart",
-                "-f",
-                "mp4",
-                tempFile,
-            ];
+            ffmpegOutputOptions = output => output.CodecCopy().FastStart().FormatMp4();
         }
         else if (await IsStillOrShortGifAsync().ConfigureAwait(false))
         {
@@ -649,20 +632,8 @@ internal sealed class ProcessTask(
                 fileInfo.FullName
             );
             outputExtension = MediaUtilities.StillOutputExtension;
-            ffmpegArguments =
-            [
-                "-nostdin",
-                "-y",
-                "-i",
-                fileInfo.FullName,
-                "-frames:v",
-                "1",
-                "-c:v",
-                "png",
-                "-f",
-                "image2",
-                tempFile,
-            ];
+            ffmpegOutputOptions = output =>
+                output.VideoFrames("1").CodecVideo("png").Format("image2");
         }
         else if (s_reencodeExtensions.Contains(fileInfo.Extension))
         {
@@ -671,33 +642,18 @@ internal sealed class ProcessTask(
                 "ffmpeg: Reencode audio and video by file extension: '{FilePath}'",
                 fileInfo.FullName
             );
-            ffmpegArguments =
-            [
-                "-nostdin",
-                "-y",
-                "-i",
-                fileInfo.FullName,
-                // The libx264 encoder at yuv420p needs even dimensions, so the pad rounds each odd edge up by one.
-                "-vf",
-                "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-                "-c:v",
-                "libx264",
-                "-crf",
-                "21",
-                "-preset",
-                "medium",
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "128k",
-                "-movflags",
-                "+faststart",
-                "-f",
-                "mp4",
-                tempFile,
-            ];
+            // The libx264 encoder at yuv420p needs even dimensions, so the pad rounds each odd edge up by one.
+            ffmpegOutputOptions = output =>
+                output
+                    .VideoFilter("pad=ceil(iw/2)*2:ceil(ih/2)*2")
+                    .CodecVideo("libx264")
+                    .Crf("21")
+                    .Preset("medium")
+                    .PixelFormat("yuv420p")
+                    .CodecAudio("aac")
+                    .BitrateAudio("128k")
+                    .FastStart()
+                    .FormatMp4();
         }
         else if (s_reencodeAudioExtensions.Contains(fileInfo.Extension))
         {
@@ -712,24 +668,13 @@ internal sealed class ProcessTask(
                 "ffmpeg: Reencode PCM audio and remux video: '{FilePath}'",
                 fileInfo.FullName
             );
-            ffmpegArguments =
-            [
-                "-nostdin",
-                "-y",
-                "-i",
-                fileInfo.FullName,
-                "-c:v",
-                "copy",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "128k",
-                "-movflags",
-                "+faststart",
-                "-f",
-                "mp4",
-                tempFile,
-            ];
+            ffmpegOutputOptions = output =>
+                output
+                    .CodecVideo("copy")
+                    .CodecAudio("aac")
+                    .BitrateAudio("128k")
+                    .FastStart()
+                    .FormatMp4();
         }
         else
         {
@@ -754,7 +699,16 @@ internal sealed class ProcessTask(
             // Run ffmpeg
             _ = await ToolRunner
                 .RunCheckedAsync(
-                    Cli.Wrap("ffmpeg").WithArguments(ffmpegArguments),
+                    FfMpeg
+                        .Builder.Create("ffmpeg")
+                        .GlobalOptions(global => global.NoStdIn().OverwriteOutput())
+                        .InputOptions(input => input.InputFile(fileInfo.FullName))
+                        .OutputOptions(output =>
+                        {
+                            ffmpegOutputOptions(output);
+                            _ = output.OutputFile(tempFile);
+                        })
+                        .Build(),
                     killToken,
                     cancellationToken
                 )
@@ -897,7 +851,9 @@ internal sealed class ProcessTask(
         string? failure = await MediaUtilities
             .WriteExifToolAsync(
                 ExifToolCommand,
-                ["-TagsFromFile", fileInfo.FullName, "-all:all", "-overwrite_original", outputFile],
+                outputFile,
+                exifTool =>
+                    exifTool.TagsFromFile(fileInfo.FullName).CopyAllTags().OverwriteOriginal(),
                 false,
                 killToken,
                 cancellationToken

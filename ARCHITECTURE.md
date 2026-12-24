@@ -10,6 +10,7 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `Program.cs`: Entry point with logger setup and the one catch for a failure outside a command
   - `Lifetime.cs`: Owner of every stop, holding the signal handlers, the stop and kill tokens, the unhandled exception handler, and the exit by signal
   - `ToolRunner.cs`: The one place that starts a child tool, being exiftool, ffprobe, ffmpeg, and docker
+  - `FfMpegBuilder.cs`, `FfProbeBuilder.cs`, `ExifToolBuilder.cs`: Fluent builders for the media tool command lines, escaping every argument
   - `CommandLine.cs`: System.CommandLine implementation for CLI parsing (`process`, `undo`, `import`, `index`, `trash`, and `verify` subcommands)
   - `MediaUtilities.cs`: Shared static utilities, `SupportedExtensions` (FrozenSet), `GetUniqueFileName`, `GetExifToolJsonAsync`, `TrySetCreateDateAsync`, `WriteExifToolAsync`, video/duration constants
   - `CommandRunner.cs`: Thin wrapper for command start/complete/error logging, taking `Func<Task<int>>` and returning the command's exit code
@@ -59,6 +60,7 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `CatalogSchemaTests.cs`: In-place schema upgrade and metadata mapping tests, need no external tools
   - `LifetimeTests.cs`: Signals the built app while a stub tool runs, and as PID 1 in the locally built image
   - `ToolRunnerTests.cs`: How a child tool's exit reads with and without a stop
+  - `ToolBuilderTests.cs`: The exact argument string each tool builder yields
   - `ArchitectureDiagramTests.cs`: Checks that each `Type.Method()` a Command Logic diagram names exists, and that the suspect marks match the Suspect Branches list
 
 ## Core Processing Pipeline

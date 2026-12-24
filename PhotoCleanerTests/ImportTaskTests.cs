@@ -1820,7 +1820,8 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             (
                 await MediaUtilities.WriteExifToolAsync(
                     stub,
-                    [file],
+                    file,
+                    _ => { },
                     false,
                     CancellationToken.None,
                     ct
@@ -1843,7 +1844,8 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             (
                 await MediaUtilities.WriteExifToolAsync(
                     stub,
-                    [file],
+                    file,
+                    _ => { },
                     true,
                     CancellationToken.None,
                     ct
@@ -1879,18 +1881,28 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
     [InlineData("a.jpg", "2021:05:02 20:01:52Z", "-EXIF:OffsetTimeDigitized=+00:00")]
     [InlineData("a.jpg", "2021:05:02 20:01:52-03:30", "-EXIF:OffsetTimeOriginal=-03:30")]
     [InlineData("a.gif", "2021:05:02 20:01:52+00:00", "-XMP:CreateDate=2021:05:02 20:01:52+00:00")]
-    public void CreateDateArguments_KeepsTheInstant(string file, string date, string expected) =>
-        MediaUtilities.CreateDateArguments(date, file).Should().Contain(expected);
+    public void CreateDateOptions_KeepsTheInstant(string file, string date, string expected) =>
+        CreateDateCommandLine(file, date)
+            .Should()
+            .Contain($" {Cli.Wrap("exiftool").WithArguments([expected]).Arguments} ");
 
     [Theory]
     [InlineData("a.jpg", "2021:05:02 20:01:52")]
     [InlineData("a.gif", "2021:05:02 20:01:52+00:00")]
     [InlineData("a.mp4", "2021:05:02 20:01:52+02:00")]
-    public void CreateDateArguments_WithoutAnExifOffset_WritesNone(string file, string date) =>
-        MediaUtilities
-            .CreateDateArguments(date, file)
-            .Should()
-            .NotContain(argument => argument.Contains("OffsetTime", StringComparison.Ordinal));
+    public void CreateDateOptions_WithoutAnExifOffset_WritesNone(string file, string date) =>
+        CreateDateCommandLine(file, date).Should().NotContain("OffsetTime");
+
+    // Padded with spaces, so an assertion can match one whole argument.
+    private static string CreateDateCommandLine(string file, string date)
+    {
+        Command command = ExifTool
+            .Builder.Create("exiftool")
+            .Options(MediaUtilities.CreateDateOptions(date, file))
+            .TargetFile(file)
+            .Build();
+        return $" {command.Arguments} ";
+    }
 
     // -- datePath: missing EXIF date inferred from path -----------------------
 
@@ -4107,7 +4119,8 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
 
             Task<string?> write = MediaUtilities.WriteExifToolAsync(
                 stub,
-                ["-overwrite_original", file],
+                file,
+                options => options.OverwriteOriginal(),
                 false,
                 killSource.Token,
                 TestContext.Current.CancellationToken
