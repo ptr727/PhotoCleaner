@@ -922,7 +922,6 @@ internal sealed class ProcessTask(
         return failure;
     }
 
-    // Reads the path below --path alone, since a date in a folder above it says nothing about the file.
     private string? InferCreatedDate()
     {
         if (!options.DatePath)
@@ -931,11 +930,13 @@ internal sealed class ProcessTask(
         }
 
         string createdDate = string.Empty;
-        // A folder name counts only between separators, so the first one needs its own.
-        string relativePath =
-            Path.DirectorySeparatorChar
-            + Path.GetRelativePath(options.Path.FullName, fileInfo.FullName);
-        if (!DateFromPath.InferCreatedDate(relativePath, ref createdDate))
+        if (
+            !DateFromPath.InferCreatedDateBelow(
+                options.Path.FullName,
+                fileInfo.FullName,
+                ref createdDate
+            )
+        )
         {
             Log.Warning("Failed to infer date from path: '{FilePath}'", fileInfo.FullName);
             return null;
