@@ -3889,7 +3889,7 @@ public sealed class CopyIntoPlaceTests : IDisposable
             }
             File.Exists(Dest).Should().BeFalse();
         }
-        await copy;
+        await copy.WaitAsync(timeout.Token);
 
         (await File.ReadAllTextAsync(Dest, TestContext.Current.CancellationToken))
             .Should()
