@@ -3934,7 +3934,8 @@ public sealed class CopyIntoPlaceTests : IDisposable
     // The copy stays open until the caller disposes the writer.
     private async Task<FileStream> WriteToPipeAsync()
     {
-        FileStream writer = new(Source, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
+        // Opening a pipe only to write waits for a reader, with no time limit.
+        FileStream writer = new(Source, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
         await writer.WriteAsync("media"u8.ToArray(), TestContext.Current.CancellationToken);
         await writer.FlushAsync(TestContext.Current.CancellationToken);
         return writer;
