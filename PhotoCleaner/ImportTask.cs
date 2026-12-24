@@ -14,7 +14,7 @@ internal sealed class ImportTask(
     private const string DestinationPrefix = "dest:";
     private readonly ConcurrentDictionary<string, Claim> _claims = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Claim> _destinations = new(
-        MediaUtilities.PathComparer
+        StringComparer.OrdinalIgnoreCase
     );
 
     internal string ExifToolCommand { get; init; } = "exiftool";
@@ -845,7 +845,8 @@ internal sealed class ImportTask(
         List<(string Key, Claim Claim)> claimed
     ) =>
         MediaUtilities.GetUniqueFileName(requestedDest, candidate =>
-            File.Exists(candidate) || !TryReserve(candidate, file, claimed)
+            MediaUtilities.FindFilesIgnoringCase(candidate).Count > 0
+            || !TryReserve(candidate, file, claimed)
         );
 
     // A kill between the rename and the row leaves a whole library file that no row names.
@@ -865,13 +866,9 @@ internal sealed class ImportTask(
                 return true;
             }
 
-            if (!File.Exists(candidate))
-            {
-                return false;
-            }
-
-            taken.Add(candidate);
-            return true;
+            List<string> existing = MediaUtilities.FindFilesIgnoringCase(candidate);
+            taken.AddRange(existing);
+            return existing.Count > 0;
         });
 
         long length = new FileInfo(file).Length;
@@ -965,12 +962,12 @@ internal sealed class ImportTask(
         DateTime date = overrideDate ?? meta?.GetDate() ?? DateTime.MinValue;
         string dateDir = date.ToString(options.Format, CultureInfo.InvariantCulture)
             .Replace('/', Path.DirectorySeparatorChar);
-        string destPath = Path.Combine(
+        string fileName = Path.GetFileName(filePath);
+        return Path.Combine(
             options.OutPath!.FullName,
             dateDir,
-            Path.GetFileName(filePath)
+            Path.ChangeExtension(fileName, Path.GetExtension(fileName).ToLowerInvariant())
         );
-        return destPath;
     }
 
     // Only a run holding a database or matching by image hash asks for the image hash.

@@ -45,13 +45,6 @@ internal sealed class ProcessTask(
         ".mkv",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    // Some camera files named in capitals lose their sound in mkvmerge, so these names are lowered.
-    private static readonly FrozenSet<string> s_lowercasedExtensions = new[]
-    {
-        ".m2t",
-        ".m2ts",
-        ".mts",
-    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
     private static readonly FrozenSet<string> s_reencodeExtensions = new[]
     {
         ".asf",
@@ -184,7 +177,7 @@ internal sealed class ProcessTask(
 
         // Each step returns null to pass the file on, and the first outcome ends the pass.
         ProcessOutcome? outcome = RenameMismatchedMimeExtensions(metadata)
-            ?? RenameMixedCaseExtensions()
+            ?? LowercaseExtension()
             ?? await DeleteLivePhotosAsync(metadata, catalogEntry).ConfigureAwait(false)
             ?? await ConvertVideoAsync(metadata).ConfigureAwait(false);
         if (outcome is not null)
@@ -255,13 +248,11 @@ internal sealed class ProcessTask(
         return new(ProcessResult.Deleted);
     }
 
-    private ProcessOutcome? RenameMixedCaseExtensions()
+    // Tools can go by the name, and mkvmerge can read an .MTS file as raw H.264 and lose its sound.
+    private ProcessOutcome? LowercaseExtension()
     {
         string lowercase = fileInfo.Extension.ToLowerInvariant();
-        bool cameraCapitals =
-            s_lowercasedExtensions.Contains(fileInfo.Extension)
-            && !string.Equals(fileInfo.Extension, lowercase, StringComparison.Ordinal);
-        if (!cameraCapitals && !IsMixedCaseExtension(fileInfo.Extension.AsSpan()))
+        if (string.Equals(fileInfo.Extension, lowercase, StringComparison.Ordinal))
         {
             return null;
         }
@@ -1133,21 +1124,17 @@ internal sealed class ProcessTask(
 
     private static bool IsNameTaken(string sourceFileName, string targetFileName)
     {
-        if (!File.Exists(targetFileName))
-        {
-            return false;
-        }
         if (!string.Equals(sourceFileName, targetFileName, StringComparison.OrdinalIgnoreCase))
         {
-            return true;
+            return MediaUtilities.FindFilesIgnoringCase(targetFileName).Count > 0;
         }
 
-        // A case-insensitive filesystem reports the source itself under a case-only variant of its name.
-        string targetName = Path.GetFileName(targetFileName);
-        return Directory
-            .EnumerateFiles(Path.GetDirectoryName(targetFileName)!)
+        // The source is itself a variant of the target, so only another variant holds the name.
+        string sourceName = Path.GetFileName(sourceFileName);
+        return MediaUtilities
+            .EnumerateFilesIgnoringCase(targetFileName)
             .Any(file =>
-                string.Equals(Path.GetFileName(file), targetName, StringComparison.Ordinal)
+                !string.Equals(Path.GetFileName(file), sourceName, StringComparison.Ordinal)
             );
     }
 
@@ -1205,28 +1192,6 @@ internal sealed class ProcessTask(
         }
 
         return null;
-    }
-
-    internal static bool IsMixedCaseExtension(ReadOnlySpan<char> extension)
-    {
-        bool hasLower = false,
-            hasUpper = false;
-        foreach (char c in extension)
-        {
-            if (char.IsLower(c))
-            {
-                hasLower = true;
-            }
-            else if (char.IsUpper(c))
-            {
-                hasUpper = true;
-            }
-            if (hasLower && hasUpper)
-            {
-                return true;
-            }
-        }
-        return false;
     }
 
     internal static void GetFileMediaExtension(
