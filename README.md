@@ -401,15 +401,22 @@ logs:
 The first Ctrl+C asks the running tools to stop, and any still running after five seconds is killed.
 A second Ctrl+C kills them at once, and a third ends PhotoCleaner without cleanup. In the Docker
 image the third does nothing, so use `docker kill` there. A stopped `import` first finishes copying
-the current file. It then removes that copy if the date, the tags, or the `--db` row is still to be
-written. The next run imports the file again. With `--move` the file stays in the library instead,
-and what was still to be written stays missing.
+the current file, unless that takes longer than five seconds. It then removes that copy if the date
+or the tags are still to be written, and the next run imports the file again. With `--move` a file
+that has reached the library stays there, and what was still to be written stays missing.
+
+When PhotoCleaner itself is killed, no cleanup runs. A copied or converted file gets its final name
+only once it is whole and has its date and tags. So the next run starts again from the original.
+Only a kill between the two renames that end a conversion leaves that original as a `.bak` file.
+`import` can leave a copy whose name ends in `.temp` or starts with `.temp-`, and every command skips
+both. With `--move` the date and the tags are written after the move, so a kill can leave the file
+without them. A source on another volume is deleted only once its whole copy has its final name.
 
 A killed `exiftool` can leave a file ending in `_exiftool_tmp` beside the photo. Every later write to
 that photo name then fails while that file is there. Move that file out of the library, and do not
 delete it yet. It is usually cut off, but after `import --move` it can be the only copy of its photo.
-To open it, take `_exiftool_tmp` off its name. Delete it only once you have opened the same photo
-somewhere else. The same name is not enough, since another photo can have it.
+To open it, rename it to the name its photo or video should have. Delete it only once you have opened
+the same photo somewhere else. The same name is not enough, since another photo can have it.
 
 The distinction between `1` and `2` matters most for `verify`. A `1` means the check itself could
 not run at all, because Docker was unreachable or the Immich image could not be prepared, and it

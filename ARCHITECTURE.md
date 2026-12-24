@@ -568,6 +568,9 @@ flowchart TD
   tmp["Delete any existing stem.temp beside the file"]
   ff["ffmpeg writes stem.temp"]
   ffEnd(["Exception to the per-file catch, stem.temp removed, counted Failed"])
+  meta["ProcessTask.WriteConvertedMetadataAsync(): put the metadata on stem.temp, see below"]
+  metaEnd(["Failure or exception, stem.temp removed, original untouched, counted Failed"])
+  flush["Set the original mtime on stem.temp, then MediaUtilities.FlushToDisk()"]
   bak["ProcessTask.BackupFile(): rename the original to name.bak"]
   outName["ProcessRunState.ReserveFreeName(): stem.mp4 or stem.png, or stem_N with it"]
   sb{"--skipbackup?"}
@@ -593,7 +596,10 @@ flowchart TD
   dry -->|"yes"| dryEnd
   dry -->|"no"| tmp --> ff
   ff -->|"non-zero exit or exception"| ffEnd
-  ff -->|"exit 0"| bak --> outName --> sb
+  ff -->|"exit 0"| meta
+  meta -->|"a write fails"| metaEnd
+  meta --> flush --> bak --> outName --> sb
+  flush -->|"exception"| metaEnd
   sb -->|"no"| marker --> mv
   sb -->|"yes"| mv
   marker -->|"exception"| left
@@ -603,58 +609,47 @@ flowchart TD
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
-The original is renamed aside in both modes before the output takes a name. Under `--skipbackup` no marker records the pairing. From that rename until the metadata writes land, a failure puts the original back under its own name. An output that cannot be removed leaves both files in place.
+The original stays under its own name until the output is whole, has its metadata, and is flushed. So a kill before that leaves the original for the next run, which deletes stem.temp and converts again. The original is then renamed aside in both modes before the output takes a name. Under `--skipbackup` no marker records the pairing. A failure between those two renames puts the original back under its own name. A kill between them leaves the original as name.bak and the finished output as stem.temp, and the next run takes neither.
 
 #### Process Video Commit
 
-The original is deleted under `--skipbackup` only after both metadata writes land. A failed write rolls the swap back and fails the file.
+The metadata goes on stem.temp before either file is renamed, so a failed write removes only that file. ExifTool reads the type of an MP4 or a PNG from its content, so the temporary extension does not matter to it. The original is deleted under `--skipbackup` only after the output has its final name.
 
 ```mermaid
 flowchart TD
   w0["ProcessTask.WriteConvertedMetadataAsync(): put the metadata on the output"]
-  w1["MediaUtilities.WriteExifToolAsync(): copy all tags from name.bak"]
+  w1["MediaUtilities.WriteExifToolAsync(): copy all tags from the original"]
   w2{"Copy failed?"}
   w3{"Source has a created date, or --datepath infers one?"}
   w4["MediaUtilities.TrySetCreateDateAsync(): write the created date tags"]
   w5{"Date write failed?"}
-  wx["ProcessTask.RollBackConversion(): undo the swap, then rethrow"]
-  wxEnd(["Exception to the per-file catch, counted Failed"])
-  f0["Log an error naming the output and the original"]
-  rb["ProcessTask.RollBackConversion(): undo the swap"]
-  rb1{"MediaUtilities.TryDeleteFile(): output removed?"}
-  rbKeep["Log an error, the output and name.bak both stay"]
-  rb2["ProcessTask.RenameFile(): move name.bak back to the original name"]
-  rb3["MediaUtilities.TryDeleteFile(): remove name.bak.out, warn on failure"]
-  failEnd(["Failure, counted Failed"])
+  wxEnd(["Exception to the per-file catch, stem.temp removed, counted Failed"])
+  f0["Log an error naming stem.temp and the original"]
+  failEnd(["Failure, stem.temp removed, counted Failed"])
+  swap["Flush stem.temp and swap the names, see Process Video Conversion"]
   sb{"--skipbackup?"}
-  flush["MediaUtilities.FlushToDisk(): flush the output"]
+  cxEnd(["Exception to the per-file catch, output in place, counted Failed"])
   delOrig["File.Delete name.bak, the original"]
   rec["ProcessTask.RecordConvertedOutputAsync(): record the output; when this run converted the source, point the original's marker at it and delete the intermediate and its marker"]
-  stamp["File.SetLastWriteTimeUtc on the output from the original time"]
   rq["ProcessTask.ReProcess(): return Reprocess with the output name"]
   rqEnd(["Reprocess, counted Modified"])
 
   w0 --> w1 --> w2
-  w1 -->|"exception"| wx
+  w1 -->|"exception"| wxEnd
   w2 -->|"yes"| f0
   w2 -->|"no"| w3
-  w3 -->|"no"| sb
+  w3 -->|"no"| swap
   w3 -->|"yes"| w4 --> w5
-  w4 -->|"exception"| wx
+  w4 -->|"exception"| wxEnd
   w5 -->|"yes"| f0
-  w5 -->|"no"| sb
-  wx --> wxEnd
-  f0 --> rb --> rb1
-  rb1 -->|"no"| rbKeep --> failEnd
-  rb1 -->|"yes"| rb2 --> rb3 --> failEnd
-  rb2 -->|"exception"| wxEnd
-  sb -->|"yes"| flush --> delOrig --> stamp
-  flush -->|"exception"| wx
-  sb -->|"no"| rec --> stamp
-  rec -->|"exception"| wxEnd
-  delOrig -->|"exception"| wxEnd
-  stamp -->|"exception"| wxEnd
-  stamp --> rq --> rqEnd
+  w5 -->|"no"| swap
+  f0 --> failEnd
+  swap --> sb
+  sb -->|"yes"| delOrig --> rq
+  sb -->|"no"| rec --> rq
+  rec -->|"exception"| cxEnd
+  delOrig -->|"exception"| cxEnd
+  rq --> rqEnd
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
@@ -794,17 +789,27 @@ The destination name is one of the file's claims, so a parallel file with the sa
 
 The created-date write runs before the tag write, and the mtime restore runs after both. The database row describes the source path and its hashes, not the destination.
 
+A copy gets its library name last, so a kill before that leaves no unfinished file under it. It is first copied to `name.ext.temp`, an extension other tools ignore. Where a date or tags are to be written, the whole copy is then renamed to `.temp-name.ext`. ExifTool tells RAW types apart by extension, and writes a NEF named `.temp` as a plain TIFF. `FileEnumerator` skips the `.temp-` names with a warning, so no command takes one for a finished file.
+
+A move is one rename, since a temporary name could strand the only copy. `MediaUtilities.TryRename()` uses `Directory.Move`, which never copies. Only its refusal shows that the names are on different volumes, since two mounts of one disk refuse a rename as well. The file is then copied, flushed, and renamed, and the source is deleted last. The metadata writes follow the move in both cases, so a kill can leave a moved file without them.
+
+`File.Copy` takes no token, so it runs on a pool thread and the kill token abandons it. It stays in use because it clones the file where the volume can. On Windows an abandoned copy holds its temporary file open, so that file can stay.
+
 ```mermaid
 flowchart TD
   start["ImportTask.ImportFileAsync(): read source size and mtime, create the date folder"]
   start --> mvQ{"--move?"}
-  mvQ -->|"yes"| move["Move the source to the destination"]
-  mvQ -->|"no"| copy["ImportTask.CopyIntoPlace(): copy to a temporary name, then rename to the destination"]
+  mvQ -->|"yes"| move["ImportTask.MoveIntoPlaceAsync(): rename, or between volumes copy, flush, rename, and delete the source"]
+  mvQ -->|"no"| copy["ImportTask.CopyToTemporaryAsync(): copy to name.ext.temp"]
   move -->|"IOException or access denied"| ioCatch["Log failed to copy or move"]
   copy -->|"IOException or access denied"| ioCatch
+  move -->|"kill"| killed["Temporary copy removed, source kept"]
+  copy -->|"kill"| killed
+  killed --> exitError
   ioCatch --> failed(["Counted Failed"])
   move --> dateQ{"Inferred date and writable type?"}
-  copy --> dateQ
+  copy --> stage["With a date or tags to write, rename to MediaUtilities.StagedFileName"]
+  stage --> dateQ
   dateQ -->|"yes"| dateW["MediaUtilities.TrySetCreateDateAsync(): write the created date"]
   dateW --> dateOk{"ImportTask.ReportWrite(): created-date write succeeded, not reported unchanged?"}
   dateQ -->|"no"| tagQ{"Any tags to apply?"}
@@ -815,16 +820,20 @@ flowchart TD
   tagOk -->|"no"| writeMvQ
   writeMvQ -->|"no"| rollback["ImportTask.RemoveCopy(): undo the copy"]
   writeMvQ -->|"yes, keep the moved file"| mtime
-  tagQ -->|"no"| mtime["ImportTask.RestoreSourceTime(): restore the source mtime on the destination"]
+  tagQ -->|"no"| mtime["ImportTask.RestoreSourceTime(): restore the source mtime"]
   tagOk -->|"yes"| mtime
   mtime -->|"IOException or access denied"| timeMvQ{"--move?"}
   timeMvQ -->|"no"| rollback
   timeMvQ -->|"yes, keep the moved file"| rowQ
-  rollback --> delQ{"Copy removed?"}
+  rollback --> delQ{"Copy removed, or still under a temporary name?"}
   delQ -->|"yes"| failed
-  delQ -->|"no"| copyLeft["Log an error naming the copy, copy kept with the source mtime unless that write failed, row written under --db unless the row write failed, claims kept, S12"]:::suspect
+  delQ -->|"no"| copyLeft["Log an error naming the copy, copy kept with no row, claims kept, S12"]:::suspect
   copyLeft --> failed
-  mtime --> rowQ{"ImportTask.WriteRowAsync(): --db given?"}
+  mtime --> placeQ{"--move?"}
+  placeQ -->|"no"| place["ImportTask.FlushAndRenameAsync(): flush, then rename to the library name"]
+  placeQ -->|"yes"| rowQ
+  place -->|"exception"| rollback
+  place --> rowQ{"ImportTask.WriteRowAsync(): --db given?"}
   rowQ -->|"no"| keptQ
   rowQ -->|"yes"| cachedQ{"Cached row for the source path?"}
   cachedQ -->|"no"| insert["Database.InsertAsync(): insert or ignore the source row"]
@@ -839,20 +848,19 @@ flowchart TD
   rowMvQ -->|"no"| rollback
   rowMvQ -->|"yes"| rowFail["Log an error naming the destination, moved file kept, no row, claims kept, S16"]:::suspect
   rowFail --> failed
-  insert -->|"cancel"| cancelQ
-  update -->|"cancel"| cancelQ
+  insert -->|"kill"| cancelQ
+  update -->|"kill"| cancelQ
+  place -->|"kill"| cancelQ
   dateW -->|"cancel"| cancelQ{"--move?"}
   tagW -->|"cancel"| cancelQ
   cancelQ -->|"no"| cancelDel["ImportTask.RemoveCopy(): remove the copy"]
   cancelDel --> exitError(["Rethrown, continues in Run Flow"])
-  cancelDel -->|"removal fails"| cancelLeft["Log an error naming the copy, copy kept with the source mtime, row written under --db despite the cancel unless the row write failed, claims kept, S12"]:::suspect
-  cancelLeft --> exitError
   cancelQ -->|"yes"| cancelMoved["Moved file stays, no row"]
   cancelMoved --> exitError
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
-Inside this stage a cancel removes the copy in copy mode and rethrows, even when the copy completed. In copy mode any other failure after the copy also removes the copy, before the file's claims are freed. So a failed write, a failed mtime restore, or a `SqliteException` from the row write leaves the source to import cleanly on the next run. A `SqliteException` still reaches the per-file catch in `ImportTask.ExecuteAsync()`, which counts the file Failed. A copy that cannot be removed stays instead, and the error names it. Like a kept moved file, it gets the source mtime unless that write failed. It also gets its row and keeps its claims, even after a cancel. So a matching file is skipped in this run and the next. Where the row write is itself the failure, the copy stays with no row, S12.
+Inside this stage a stop during the metadata writes removes the copy in copy mode and rethrows. Once those writes are done, only the kill token ends the rename and the row write, so a first stop still completes the file. In copy mode any other failure after the copy also removes the copy, before the file's claims are freed. So a failed write, a failed mtime restore, or a `SqliteException` from the row write leaves the source to import cleanly on the next run. A `SqliteException` still reaches the per-file catch in `ImportTask.ExecuteAsync()`, which counts the file Failed. A copy that cannot be removed stays instead, and the error names it. Under a temporary name it is not in the library, so it gets no row and frees its claims. Only a failed row write can leave one under its library name. That copy keeps its claims, so a matching file is skipped in this run, and it has no row, S12.
 
 A moved file has no source left to return to, so a failed write keeps it in `--outpath`. It gets the source mtime unless the mtime restore is the write that failed. Its row is still written, keyed by source path and hash as for an import, so a later copy is skipped. The file is counted Failed, and the error names the write that failed. Its claims stay held, so a matching file later in the run is skipped too. Any other exception after a move, such as a failed row write, also keeps the file and its claims. The moved file is in the library without its row. The error names the destination, S16.
 
@@ -1020,16 +1028,17 @@ flowchart TD
   P6 --> P7(["On disk: backup only, no .out marker"])
   P1 -->|"convert video"| P8["ProcessTask.ConvertVideoAsync(): ffmpeg writes name.temp"]
   P8 -->|"ffmpeg fails"| P9(["Original untouched, temp removed, file fails"])
-  P8 --> P10["ProcessTask.BackupFile(): rename the original to .bak or .bakN"]
+  P8 --> P14["ProcessTask.WriteConvertedMetadataAsync(): copy tags, set created date on the temp"]
+  P14 -->|"fails or throws"| P9
+  P14 --> P10["ProcessTask.BackupFile(): rename the original to .bak or .bakN"]
   P10 --> P11{"--skipbackup?"}
   P11 -->|"no"| P12["ProcessTask.ConvertVideoAsync(): write backup.out holding the absolute output path"]
   P11 -->|"yes"| P13
   P12 --> P13["ProcessTask.ConvertVideoAsync(): rename temp to name.mp4, name.png for a GIF still, or name_N"]
-  P13 --> P14["ProcessTask.WriteConvertedMetadataAsync(): copy tags, set created date"]
-  P14 -->|"fails or throws"| P15["ProcessTask.RollBackConversion(): delete output, rename backup back, drop marker"]
-  P15 -->|"output delete fails"| P16(["On disk: backup and output, plus the marker without --skipbackup, file fails"])
+  P12 -->|"throws"| P15["ProcessTask.RollBackConversion(): rename backup back, drop marker"]
+  P13 -->|"throws"| P15
   P15 --> P17(["Original back under its name, file fails"])
-  P14 -->|"ok"| P18{"--skipbackup?"}
+  P13 --> P18{"--skipbackup?"}
   P18 -->|"yes"| P19(["Original deleted, output only, nothing for undo"])
   P18 -->|"no"| P18a{"this run converted the source too?"}
   P18a -->|"yes"| P18b["ProcessTask.RecordConvertedOutputAsync(): point the original's marker at the new output, delete the intermediate and its marker"]
@@ -1311,8 +1320,8 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 - **Still GIF**: A GIF with one frame, no duration at all, or one no longer than `--duration` skips the re-encode tier. Its first frame becomes a PNG. As an MP4 it would meet the short clip rule in the next pass and be deleted, the original with it under `--skipbackup`.
 - **Even Dimensions**: The re-encode tier pads with `pad=ceil(iw/2)*2:ceil(ih/2)*2`, because libx264 at `yuv420p` rejects an odd width or height. Nothing is scaled. A GIF keeps every pixel and gains one edge row or column. An odd-sized subsampled source, such as a `yuv420p` AVI, loses its last odd row or column to the pad color instead.
 - **Rename Collisions**: The mixed-case and MIME extension renames go through `RenameToFreeName`. A file already holding the target name is never deleted or backed up. The renamed file takes the next free `_N` name from `ProcessRunState.ReserveFreeName`, and a warning names both files. This holds with and without `--skipbackup`. A case-only rename on a case-insensitive filesystem is not a collision with itself. A `_N` name belongs to another stem, whose own flow can want the same name. So `ReserveFreeName` also reserves the name inside the run until the file is in place. Nothing is reserved on disk against another process.
-- **Backup Strategy**: Original files renamed to `.bak` extension after successful conversion, and `BackupFile()` returns the backup path. A `{backup}.out` companion file (e.g. `img.gif.bak.out`) beside the backup holds the full output path, which may carry a `GetUniqueFileName` counter suffix (e.g. `img_1.mp4`). It is the only record undo has of a converted output. An output that this run converted and then culls is deleted with its marker, with no backup of its own. A second conversion of it deletes the intermediate and points the original's marker at the new output. When `options.SkipBackup` is true, the original still moves to its `.bak` name first, so a same-name output such as a PCM `.mp4` keeps its name. No `.bak.out` is written, and the `.bak` is deleted once the metadata copy and the created-date write have both landed.
-- **Metadata Preservation**: After every ffmpeg conversion, `exiftool -TagsFromFile <source> <output> -all:all -overwrite_original` copies all source metadata to the output file. The source is the `.bak` file in both modes. A failed copy or date write removes the output, returns the `.bak` to the original name, and fails the file. When the output cannot be removed, both stay and an error names them. So `--skipbackup` never deletes an original after a failed exiftool write. Tags the MP4 cannot hold are skipped with exit 0, which counts as landed. `ffmpeg -map_metadata` is not used, it is unreliable for Apple QuickTime-specific tags (e.g. `ContentIdentifier` in the `mdta`/`keys` atom). `TagsFromFile` does not reliably set the output's create date across every format pairing. So a separate `TrySetCreateDateAsync` call follows it, writing the date from the already-parsed `ExifToolJson` to the output. When that holds no date and `--datepath` is set, `ProcessTask.InferCreatedDate()` takes one from the source's name or its folders below `--path` through `DateFromPath`.
+- **Backup Strategy**: Original files renamed to `.bak` extension after successful conversion, and `BackupFile()` returns the backup path. A `{backup}.out` companion file (e.g. `img.gif.bak.out`) beside the backup holds the full output path, which may carry a `GetUniqueFileName` counter suffix (e.g. `img_1.mp4`). It is the only record undo has of a converted output. An output that this run converted and then culls is deleted with its marker, with no backup of its own. A second conversion of it deletes the intermediate and points the original's marker at the new output. When `options.SkipBackup` is true, the original still moves to its `.bak` name first, so a same-name output such as a PCM `.mp4` keeps its name. No `.bak.out` is written, and the `.bak` is deleted once the output has its final name.
+- **Metadata Preservation**: After every ffmpeg conversion, `exiftool -TagsFromFile <source> <output> -all:all -overwrite_original` copies all source metadata to the output file. It runs on the `.temp` output while the source still has its own name. A failed copy or date write removes the `.temp` file and fails the file. So `--skipbackup` never deletes an original after a failed exiftool write. Tags the MP4 cannot hold are skipped with exit 0, which counts as landed. `ffmpeg -map_metadata` is not used, it is unreliable for Apple QuickTime-specific tags (e.g. `ContentIdentifier` in the `mdta`/`keys` atom). `TagsFromFile` does not reliably set the output's create date across every format pairing. So a separate `TrySetCreateDateAsync` call follows it, writing the date from the already-parsed `ExifToolJson` to the output. When that holds no date and `--datepath` is set, `ProcessTask.InferCreatedDate()` takes one from the source's name or its folders below `--path` through `DateFromPath`.
 - **Re-queue Pattern**: `ProcessDispatcher` runs a converted file again from the top, for validation
 
 ### Live Photo Detection

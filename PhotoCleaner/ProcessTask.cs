@@ -760,15 +760,32 @@ internal sealed class ProcessTask(
                 )
                 .ConfigureAwait(false);
 
-            // The original moves aside to a backup name in both modes, so the output can take its name.
-            string sourceForMetadata = BackupFile(fileInfo.FullName, false);
+            // The output gets its final name last, so a kill during these writes leaves only the original.
+            string? failure = await WriteConvertedMetadataAsync(metadata, tempFile, outputExtension)
+                .ConfigureAwait(false);
+            if (failure is not null)
+            {
+                Log.Error(
+                    "exiftool: Failed to write metadata to '{DestinationPath}' converted from '{SourcePath}' ({Failure})",
+                    tempFile,
+                    fileInfo.FullName,
+                    failure
+                );
+                return new(ProcessResult.Failure);
+            }
 
-            // A failure before the metadata writes land returns the original to its own name.
-            // An output that cannot be removed keeps both files, and the error names them.
-            // The original is deleted only after every metadata write to the output has landed.
-            string? placedOutput = null;
+            // Restore original file's modified timestamp on the converted output
+            File.SetLastWriteTimeUtc(tempFile, sourceLastWriteTimeUtc);
+            await MediaUtilities
+                .RunBlockingAsync(() => MediaUtilities.FlushToDisk(tempFile), killToken)
+                .ConfigureAwait(false);
+
+            // The original moves aside to a backup name in both modes, so the output can take its name.
+            string backupFile = BackupFile(fileInfo.FullName, false);
+
+            // A failure before the output is in place returns the original to its own name.
+            string outputFile;
             string? reservedName = null;
-            string? failure;
             try
             {
                 string target = runState.ReserveFreeName(
@@ -779,29 +796,18 @@ internal sealed class ProcessTask(
                 if (!options.SkipBackup)
                 {
                     await File.WriteAllTextAsync(
-                            sourceForMetadata + UndoTask.MarkerExtension,
+                            backupFile + UndoTask.MarkerExtension,
                             target,
                             cancellationToken
                         )
                         .ConfigureAwait(false);
                 }
                 RenameFile(tempFile, target);
-                placedOutput = target;
-
-                failure = await WriteConvertedMetadataAsync(
-                        metadata,
-                        sourceForMetadata,
-                        placedOutput
-                    )
-                    .ConfigureAwait(false);
-                if (failure is null && options.SkipBackup)
-                {
-                    MediaUtilities.FlushToDisk(placedOutput);
-                }
+                outputFile = target;
             }
             catch
             {
-                RollBackConversion(sourceForMetadata, placedOutput);
+                RollBackConversion(backupFile);
                 throw;
             }
             finally
@@ -811,44 +817,27 @@ internal sealed class ProcessTask(
                     runState.ReleaseName(reservedName);
                 }
             }
-            string outputFile = placedOutput;
-            if (failure is not null)
-            {
-                Log.Error(
-                    "exiftool: Failed to write metadata to '{DestinationPath}' converted from '{SourcePath}' ({Failure})",
-                    outputFile,
-                    sourceForMetadata,
-                    failure
-                );
-                RollBackConversion(sourceForMetadata, outputFile);
-                return new(ProcessResult.Failure);
-            }
 
             if (options.SkipBackup)
             {
-                Log.Information(
-                    "Deleting original after conversion: '{FilePath}'",
-                    sourceForMetadata
-                );
-                File.Delete(sourceForMetadata);
+                Log.Information("Deleting original after conversion: '{FilePath}'", backupFile);
+                File.Delete(backupFile);
             }
             else
             {
-                await RecordConvertedOutputAsync(sourceForMetadata, outputFile)
-                    .ConfigureAwait(false);
+                await RecordConvertedOutputAsync(backupFile, outputFile).ConfigureAwait(false);
             }
-
-            // Restore original file's modified timestamp on the converted output
-            File.SetLastWriteTimeUtc(outputFile, sourceLastWriteTimeUtc);
 
             return ReProcess(outputFile);
         }
         finally
         {
             // Clean up temp file if conversion did not complete (rename did not happen)
-            if (File.Exists(tempFile) && MediaUtilities.TryDeleteFile(tempFile) is { } failure)
+            if (
+                File.Exists(tempFile) && MediaUtilities.TryDeleteFile(tempFile) is { } deleteFailure
+            )
             {
-                Log.Warning(failure, "Failed to clean up temp file: '{FilePath}'", tempFile);
+                Log.Warning(deleteFailure, "Failed to clean up temp file: '{FilePath}'", tempFile);
             }
         }
     }
@@ -901,19 +890,19 @@ internal sealed class ProcessTask(
     // Returns why a write failed, or null once the metadata copy and the created date have landed.
     private async Task<string?> WriteConvertedMetadataAsync(
         ExifToolJson metadata,
-        string sourceFile,
-        string outputFile
+        string outputFile,
+        string outputExtension
     )
     {
         Log.Debug(
             "exiftool: Copying metadata from '{SourcePath}' to '{DestinationPath}'",
-            sourceFile,
+            fileInfo.FullName,
             outputFile
         );
         string? failure = await MediaUtilities
             .WriteExifToolAsync(
                 ExifToolCommand,
-                ["-TagsFromFile", sourceFile, "-all:all", "-overwrite_original", outputFile],
+                ["-TagsFromFile", fileInfo.FullName, "-all:all", "-overwrite_original", outputFile],
                 false,
                 killToken,
                 cancellationToken
@@ -929,7 +918,8 @@ internal sealed class ProcessTask(
                     ExifToolCommand,
                     false,
                     killToken,
-                    cancellationToken
+                    cancellationToken,
+                    outputExtension
                 )
                 .ConfigureAwait(false);
         }
@@ -982,18 +972,8 @@ internal sealed class ProcessTask(
     }
 
     // Puts the original back under its own name, so the next run converts it from the start.
-    private void RollBackConversion(string backupFile, string? outputFile)
+    private void RollBackConversion(string backupFile)
     {
-        if (outputFile is not null && MediaUtilities.TryDeleteFile(outputFile) is { } failure)
-        {
-            Log.Error(
-                failure,
-                "Failed to remove '{FilePath}', the original stays at '{BackupPath}'",
-                outputFile,
-                backupFile
-            );
-            return;
-        }
         RenameFile(backupFile, fileInfo.FullName);
         if (
             MediaUtilities.TryDeleteFile(backupFile + UndoTask.MarkerExtension) is { } markerFailure

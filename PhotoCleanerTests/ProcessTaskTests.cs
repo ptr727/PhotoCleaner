@@ -1212,6 +1212,69 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task ExecuteAsync_ConvertedMetadataWrites_RunBeforeTheOriginalMoves(
+        bool skipBackup
+    )
+    {
+        // Arrange
+        string workDir = TempDirectoryFixture.CreateWorkDir();
+        string stubDir = TempDirectoryFixture.CreateWorkDir();
+        try
+        {
+            string filePath = Path.Combine(workDir, TempDirectoryFixture.PcmMovFile);
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.PcmMovFile), filePath);
+            _ = await Cli.Wrap("exiftool")
+                .WithArguments([
+                    "-overwrite_original",
+                    "-QuickTime:CreateDate=2021:05:02 00:00:00",
+                    filePath,
+                ])
+                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+            DateTime sourceTime = new(2020, 3, 4, 5, 6, 7, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(filePath, sourceTime);
+            string listing = Path.Combine(stubDir, "listing");
+            ProcessTask task = new(
+                CreateOptions(skipBackup: skipBackup),
+                new FileInfo(filePath),
+                null,
+                null,
+                new ProcessRunState(),
+                CancellationToken.None,
+                TestContext.Current.CancellationToken
+            )
+            {
+                ExifToolCommand = TempDirectoryFixture.WriteListingExifToolStub(stubDir, listing),
+            };
+
+            // Act
+            (ProcessTask.ProcessResult result, string? output) = await task.ExecuteAsync();
+
+            // Assert
+            result.Should().Be(ProcessTask.ProcessResult.Reprocess);
+            string temp = Path.GetFileName(Path.ChangeExtension(filePath, ".temp"));
+            string[] names = await File.ReadAllLinesAsync(
+                listing,
+                TestContext.Current.CancellationToken
+            );
+            names.Distinct().Should().BeEquivalentTo([Path.GetFileName(filePath), temp]);
+            File.GetLastWriteTimeUtc(output!).Should().Be(sourceTime);
+            ExifToolJson? metadata = await MediaUtilities.GetExifToolJsonAsync(
+                output!,
+                CancellationToken.None,
+                TestContext.Current.CancellationToken
+            );
+            metadata!.GetDateString().Should().StartWith("2021:05:02");
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(workDir);
+            TempDirectoryFixture.DeleteWorkDir(stubDir);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task ExecuteAsync_ConvertedOutputCannotBePlaced_KeepsOriginal(bool skipBackup)
     {
         // Arrange
