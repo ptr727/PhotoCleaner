@@ -408,9 +408,12 @@ that has reached the library stays there, and what was still to be written stays
 When PhotoCleaner itself is killed, no cleanup runs. A copied or converted file gets its final name
 only once it is whole and has its date and tags. So the next run starts again from the original.
 Only a kill between the two renames that end a conversion leaves that original as a `.bak` file.
-`import` can leave a copy whose name ends in `.temp` or starts with `.temp-`, and every command skips
-both. With `--move` the date and the tags are written after the move, so a kill can leave the file
-without them. A source on another volume is deleted only once its whole copy has its final name.
+`import` can leave a copy whose name ends in `.temp` or starts with `.photocleaner-`, and every
+command skips both. With `--move` the date and the tags are written after the move, so a kill can
+leave the file without them. A source on another volume is deleted only once its whole copy has its
+final name. When that source cannot be deleted, both files stay, the file is counted as failed, and
+the log names the source. Delete that source by hand before the next run. Otherwise a run with `--db`
+skips it without an error, and a run without `--db` adds it to the library again.
 
 A killed `exiftool` can leave a file ending in `_exiftool_tmp` beside the photo. Every later write to
 that photo name then fails while that file is there. Move that file out of the library, and do not

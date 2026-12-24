@@ -3323,7 +3323,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             // The name keeps the extension, which exiftool needs to write a RAW file as its own type.
             (await File.ReadAllLinesAsync(listing, TestContext.Current.CancellationToken))
                 .Should()
-                .Equal(".temp-photo.jpg");
+                .Equal(".photocleaner-photo.jpg");
             Directory
                 .GetFiles(outDir, "*", SearchOption.AllDirectories)
                 .Should()
@@ -4189,7 +4189,7 @@ public sealed class ImportCopyAndMoveTests : IDisposable
     }
 
     [Fact]
-    public async Task MoveIntoPlaceAsync_OtherVolumeSourceCannotBeDeleted_KeepsOnlyTheSource()
+    public async Task MoveIntoPlaceAsync_OtherVolumeSourceCannotBeDeleted_KeepsBoth()
     {
         if (OperatingSystem.IsWindows())
         {
@@ -4202,11 +4202,13 @@ public sealed class ImportCopyAndMoveTests : IDisposable
         await WriteAsync(source, "media");
         File.SetUnixFileMode(_otherDir!, UnixFileMode.UserRead | UnixFileMode.UserExecute);
 
-        Func<Task> move = () => ImportTask.MoveIntoPlaceAsync(source, Dest, CancellationToken.None);
+        (await ImportTask.MoveIntoPlaceAsync(source, Dest, CancellationToken.None))
+            .Should()
+            .BeFalse();
 
-        _ = await move.Should().ThrowAsync<IOException>();
         (await ReadAsync(source)).Should().Be("media");
-        Directory.GetFiles(_workDir).Should().BeEmpty();
+        Directory.GetFiles(_workDir).Should().Equal([Dest]);
+        (await ReadAsync(Dest)).Should().Be("media");
     }
 
     [Fact]

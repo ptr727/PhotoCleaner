@@ -481,7 +481,7 @@ internal sealed class ImportTask(
                 )
                 .ConfigureAwait(false);
 
-            // A moved file has no source left to return to, so it stays and keeps the source time.
+            // A moved file can be the only copy, so it stays and keeps the source time.
             if (failedWrite is null || options.Move)
             {
                 string? timeFailure = RestoreSourceTime(file, current, sourceInfo.LastWriteTimeUtc);
@@ -616,12 +616,7 @@ internal sealed class ImportTask(
             return true;
         }
 
-        // The copy goes only while the source is seen to exist, since it may otherwise be the only one left.
-        if (File.Exists(sourceFile) && RemoveCopy(sourceFile, destFile))
-        {
-            throw new IOException($"Failed to delete '{sourceFile}' after its copy", failure);
-        }
-
+        // The library file stays, since no check can prove that the source will still be there afterwards.
         Log.Error(
             failure,
             "Kept '{DestinationPath}', and failed to delete its source '{SourcePath}'",

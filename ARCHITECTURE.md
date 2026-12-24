@@ -789,9 +789,9 @@ The destination name is one of the file's claims, so a parallel file with the sa
 
 The created-date write runs before the tag write, and the mtime restore runs after both. The database row describes the source path and its hashes, not the destination.
 
-A copy gets its library name last, so a kill before that leaves no unfinished file under it. It is first copied to `name.ext.temp`, an extension other tools ignore. Where a date or tags are to be written, the whole copy is then renamed to `.temp-name.ext`. The run reserves that name, as it does a library name. ExifTool tells RAW types apart by extension, and writes a NEF named `.temp` as a plain TIFF. `FileEnumerator` skips the `.temp-` names with a warning, so no command takes one for a finished file.
+A copy gets its library name last, so a kill before that leaves no unfinished file under it. It is first copied to `name.ext.temp`, an extension other tools ignore. Where a date or tags are to be written, the whole copy is then renamed to `.photocleaner-name.ext`. The run reserves that name, as it does a library name. ExifTool tells RAW types apart by extension, and writes a NEF named `.temp` as a plain TIFF. `FileEnumerator` skips the `.photocleaner-` names with a warning, so no command takes one for a finished file.
 
-A move is one rename, since a temporary name could strand the only copy. `MediaUtilities.TryRename()` uses `Directory.Move`, which never copies. Only its refusal shows that the names are on different volumes, since two mounts of one disk refuse a rename as well. The file is then copied, flushed, and renamed, and the source is deleted last. Where the source cannot be deleted, the library file is removed again and the file is counted Failed. Where that file cannot be removed, or the source is no longer seen, it stays like any moved file. It keeps its writes, its row, and its claims. It is counted Failed too, and an error names the source. The metadata writes follow the move in both cases, so a kill can leave a moved file without them.
+A move is one rename, since a temporary name could strand the only copy. `MediaUtilities.TryRename()` uses `Directory.Move`, which never copies. Only its refusal shows that the names are on different volumes, since two mounts of one disk refuse a rename as well. The file is then copied, flushed, and renamed, and the source is deleted last. Where the source cannot be deleted, the library file stays like any moved file, with its writes, its row, and its claims. The file is counted Failed, and an error names the source. Removing the library file instead could delete the only copy, if the source is lost in between. The metadata writes follow the move in both cases, so a kill can leave a moved file without them.
 
 `File.Copy` takes no token, so it runs on a pool thread and the kill token abandons it. It stays in use because it clones the file where the volume can. On Windows an abandoned copy holds its temporary file open, so that file can stay.
 
@@ -841,7 +841,7 @@ flowchart TD
   insert --> keptQ{"Moved file kept after a failed write or source delete?"}
   update --> keptQ
   keptQ -->|"no"| imported(["Counted Imported"])
-  keptQ -->|"yes"| keepMoved["Moved file kept in --outpath, row written under --db, writes missing, claims kept"]
+  keptQ -->|"yes"| keepMoved["Moved file kept in --outpath, row written under --db, claims kept, error names the missing write or the source left behind"]
   keepMoved --> failed
   insert -->|"other exception"| rowMvQ{"--move?"}
   update -->|"other exception"| rowMvQ
@@ -862,7 +862,7 @@ flowchart TD
 
 Inside this stage a stop during the metadata writes removes the copy in copy mode and rethrows. Once those writes are done, only the kill token ends the rename and the row write, so a first stop still completes the file. In copy mode any other failure after the copy also removes the copy, before the file's claims are freed. So a failed write, a failed mtime restore, or a `SqliteException` from the row write leaves the source to import cleanly on the next run. A `SqliteException` still reaches the per-file catch in `ImportTask.ExecuteAsync()`, which counts the file Failed. A copy that cannot be removed stays instead, and the error names it. Under a temporary name it is not in the library, so it gets no row and frees its claims. Only a failed row write can leave a copy under its library name. That copy keeps its claims, so a matching file is skipped in this run, and it has no row, S12.
 
-A moved file has no source left to return to, so a failed write keeps it in `--outpath`. It gets the source mtime unless the mtime restore is the write that failed. Its row is still written, keyed by source path and hash as for an import, so a later copy is skipped. The file is counted Failed, and the error names the write that failed. Its claims stay held, so a matching file later in the run is skipped too. Any other exception after a move, such as a failed row write, also keeps the file and its claims. The moved file is in the library without its row. The error names the destination, S16.
+A moved file can be the only copy, so a failed write keeps it in `--outpath`. It gets the source mtime unless the mtime restore is the write that failed. Its row is still written, keyed by source path and hash as for an import, so a later copy is skipped. The file is counted Failed, and the error names the write that failed. Its claims stay held, so a matching file later in the run is skipped too. Any other exception after a move, such as a failed row write, also keeps the file and its claims. The moved file is in the library without its row. The error names the destination, S16.
 
 ### Index
 
