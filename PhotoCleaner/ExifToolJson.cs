@@ -208,6 +208,18 @@ public sealed class ExifToolJson
     [JsonPropertyName("PNG:CreationTime")]
     public string? PNGCreationTime { get; set; }
 
+    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonPropertyName("QuickTime:CreationTime")]
+    public string? QuickTimeCreationTime { get; set; }
+
+    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonPropertyName("XMP:CreationDate")]
+    public string? XMPCreationDate { get; set; }
+
+    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonPropertyName("PNG:CreateDate")]
+    public string? PNGCreateDate { get; set; }
+
     [JsonPropertyName("ExifTool:Validate")]
     public string? Validate { get; set; }
 
@@ -306,11 +318,14 @@ public sealed class ExifToolJson
         ?? GetDateStrings()
             .Concat([
                 QuickTimeCreationDate,
+                QuickTimeCreationTime,
                 QuickTimeContentCreateDate,
                 QuickTimeDateTimeOriginal,
                 QuickTimeMediaCreateDate,
                 QuickTimeTrackCreateDate,
                 XMPDateTimeDigitized,
+                XMPCreationDate,
+                PNGCreateDate,
                 PNGCreationTime,
                 IPTCDigitalCreationDate,
             ])

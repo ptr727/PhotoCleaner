@@ -256,7 +256,8 @@ Options:
 - `--outpath`: required for `import`. Target directory (created on demand).
 - `--format`: optional (`import` only). A C# date format string used to name date
   subdirectories (default `"yyyy/MM/dd"`). Must be date-only, so time components are rejected.
-  Files with no EXIF date land in a `"0001/01/01"` fallback bucket.
+  Files with no embedded date land in a `"0001/01/01"` fallback bucket, unless `--datepath` or
+  `--date` gives them one.
 - `--deleteempty`: optional (`import`, `process`). After the command completes, deletes
   empty child subdirectories from the target directory (deepest first). For `import` the
   target is `--outpath`, and for `process` it is `--path` (which is operated on in-place). The
@@ -644,8 +645,9 @@ directories to `outpath/date/filename`:
      Import.db counts as skipped, and the log names the matched row.
 3. **Date resolution**: reads the embedded metadata via `exiftool`. Uses the first date tag that
    parses, starting with `EXIF:DateTimeOriginal`, then the other EXIF, XMP, and video creation
-   date tags, and the IPTC date last. A modification date is not used. Falls back to
-   `DateTime.MinValue` when no date is found.
+   date tags, and the IPTC date last. A modification date is not used. A date from `--date` replaces
+   that one, and `--datepath` can fill in a missing one. Falls back to `DateTime.MinValue` when no
+   date is found.
    Those files land in a `"0001/01/01"` bucket (with the default `yyyy/MM/dd` format),
    making undated files easy to locate and handle manually.
 4. **Subdirectory naming**: the date is formatted using `--format` (default `"yyyy/MM/dd"`).
