@@ -101,7 +101,7 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   components as `XMP:Subject` tags on the destination file, or as `KEYWORDS` in an MKV. `--tags`
   applies explicit comma-separated tags to every imported file the same way. `--datepath` infers
   creation dates from filenames or directory path structures when metadata is absent. It writes EXIF
-  (XMP for a GIF) or QuickTime dates, or a `DATE_RECORDED` tag in an MKV. It is opt-in, and
+  (XMP for a GIF) or QuickTime dates (XMP up to 1970-01-01), or a `DATE_RECORDED` tag in an MKV. It is opt-in, and
   it applies before the file is moved to a date-based directory so the source path is still available.
   `--date` sets one creation date on every file instead, replacing any date a file has.
   A failed `--tagpath`, `--tags`, `--datepath`, or `--date` write, including one ExifTool reports as
@@ -335,7 +335,9 @@ Options:
   - For a type that is neither MKV nor in that write list, the date goes into an
     [XMP sidecar](#xmp-sidecars), as with `--datepath`.
   - With `--db`, a file imported before is skipped, so its date does not change.
-  - An MP4, MOV, or 3GP file cannot hold 1904-01-01 or an earlier date, and is left undated by one.
+  - An MP4, MOV, or 3GP file gets a date up to 1970-01-01 in XMP, and its QuickTime UTC dates stay
+    empty. The same holds for one that `--datepath` or `process` dates. ExifTool and FFmpeg read an
+    older QuickTime date wrongly. One from 1965 reads as 2031.
 - `--failunwritable`: optional (`import` only). A file fails when its
   [XMP sidecar](#xmp-sidecars) cannot take a `--tagpath`, `--tags`, `--datepath`, or `--date` write
   that belongs there. It is not copied or moved, where by default it imports with a warning.
@@ -542,7 +544,7 @@ a file more than once, and its one entry holds the final result.
 | `sha256` | The SHA-256 of the source as the run found it. It is `null` only for a file that could not be read. |
 | `sha1` | The SHA-1 of `output`, which Immich uses as its checksum. |
 | `image_hash` | The hash of the image data of `output`. It is `null` when ExifTool gives none, as for a type it cannot hash or an invalid file. It is also `null` when ExifTool never read the file, as for an ignored one. |
-| `date` | The creation date the run found or was given, with no time zone. `import` files the output under it. The output itself can lack it, as with `MetadataNotWritten`, a failed file, or a year too early for its type. It is `null` when there is none, or when the result was known before the date was read. |
+| `date` | The creation date the run found or was given, with no time zone. `import` files the output under it. The output itself can lack it, as with `MetadataNotWritten` or a failed file. It is `null` when there is none, or when the result was known before the date was read. |
 | `date_source` | Where `date` came from: `Embedded` for the file or its sidecar, `FileName`, `Folder`, or `Option` for `--date`. |
 | `warnings` | Codes for what the run warned about, see below. |
 

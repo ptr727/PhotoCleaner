@@ -182,7 +182,15 @@ internal sealed class ProcessCommand(
             FileTrace trace = _traces[file];
             if (!options.DryRun)
             {
-                Sidecar.MoveWithFile(file, uniqueFileName);
+                // An XMP file beside an unsupported type is in the list as a file of its own, so it stays.
+                if (Sidecar.Find(file) is { } sidecar && _traces.ContainsKey(sidecar))
+                {
+                    File.Move(file, uniqueFileName, false);
+                }
+                else
+                {
+                    Sidecar.MoveWithFile(file, uniqueFileName);
+                }
                 _ = _traces.Remove(file);
                 _traces[uniqueFileName] = trace;
             }

@@ -66,6 +66,47 @@ public sealed class ProcessSidecarTests(TempDirectoryFixture fixture)
         Names().Should().BeEquivalentTo(expected);
     }
 
+    // A QuickTime date from before 1970 would read back 66 years late.
+    [Theory]
+    [InlineData(1965)]
+    [InlineData(1890)]
+    public async Task Process_SidecarDateBefore1970_KeepsTheDate(int year)
+    {
+        string source = Path.Combine(_dir, "clip.avi");
+        File.Copy(fixture.SourceFile(TempDirectoryFixture.AviFile), source);
+        await TempDirectoryFixture.TagAsync(
+            source + ".xmp",
+            $"-XMP:DateTimeOriginal={year}:07:14 10:11:12"
+        );
+
+        _ = await ProcessAsync(source);
+
+        string output = Path.Combine(_dir, "clip.mp4");
+        (await ReadDateAsync(output)).Should().Be(new DateTime(year, 7, 14, 10, 11, 12));
+        (await ImportTaskTests.ReadTagAsync(output, "XMP:DateTimeOriginal"))
+            .Should()
+            .Be($"{year}:07:14 10:11:12");
+    }
+
+    // An unsupported type has no sidecar, so the XMP file is one of the listed files.
+    [Fact]
+    public async Task ProcessCommand_CaseVariantsOfAnUnsupportedType_LeaveTheXmpFile()
+    {
+        Assert.SkipWhen(
+            MediaUtilities.PathComparer.Equals("a", "A"),
+            "Needs a case sensitive volume"
+        );
+        foreach (string name in new[] { "raw.CR3", "Raw.CR3", "raw.CR3.xmp" })
+        {
+            await File.WriteAllTextAsync(Path.Combine(_dir, name), name, Token);
+        }
+
+        int exitCode = await ProcessTaskTests.RunCommandAsync(_dir);
+
+        exitCode.Should().Be(ExitCode.Success);
+        Names().Should().HaveCount(3).And.Contain("raw.CR3.xmp");
+    }
+
     // Immich reads the first of the tag fields, so an older one from the video would hide the sidecar's.
     [Fact]
     public async Task Process_VideoWithTagsOfItsOwn_ShowsThoseOfTheSidecar()

@@ -662,7 +662,7 @@ The metadata goes on stem.temp before either file is renamed, so a failed write 
 
 `ProcessTask.MergeSidecarAsync()` copies the sidecar over what came from the original. When the sidecar holds tags, it first clears the tag fields of the output, since one left over could hide them. A sidecar date replaces every other date. For an MKV output the sidecar is copied to `stem.temp.xmp`, so it takes its final name with the output. A sidecar that ExifTool cannot read fails the conversion before it starts.
 
-`Sidecar.MoveWithFile()` does every rename in `process` and `undo`, the backup included. It moves the sidecar first, and back again when the file cannot follow. `Sidecar.IsNameTaken()` counts a name as taken when only a sidecar holds it. `ProcessTask.FindOutputSidecar()` sets the path for the report after each pass.
+`Sidecar.MoveWithFile()` does every rename in `process` and `undo`, the backup included. It moves the sidecar first, and back again when the file cannot follow. The case variant rename is an exception for an unsupported type. `FileEnumerator` lists the XMP file of such a type, so `ProcessCommand` renames the media file alone. The XMP file keeps its name unless it has a case variant too. `Sidecar.IsNameTaken()` counts a name as taken when only a sidecar holds it. `ProcessTask.FindOutputSidecar()` sets the path for the report after each pass.
 
 ```mermaid
 flowchart TD
@@ -861,7 +861,7 @@ Before the transfer, `ImportTask.StageSidecarAsync()` builds the sidecar under a
 
 An MKV takes its date and tags in one `MkvMetadata` write. `mkvpropedit` replaces tags as a whole, so `mkvextract` reads them first and the new values are merged in. A replaced date also removes the segment date, in a second `mkvpropedit` call. One call for both can leave ExifTool unable to find the tags. `mkvpropedit` edits in place and a moved file can be the only copy, so `--move` edits a copy and renames it over the file.
 
-For any other type, a `--date` write replaces the date the file holds. `MediaUtilities.CreateDateOptions()` first clears the tags in `s_clearDateTags`, with their offsets and sub-seconds, in every group ExifTool can write. Otherwise an XMP, IPTC, or Apple `CreationDate` tag could keep the old date, and a reader may prefer that tag. In a video, `ModifyDate`, `TrackCreateDate`, and `MediaCreateDate` are set to the new date. The modified dates of an image, the `TrackModifyDate` and `MediaModifyDate` of a video, and the GPS times stay. Import picks the tags by the detected type, since ExifTool writes image tags to a video named `.heic` without an error. A `--datepath` write clears nothing, since it runs only where no date parses.
+For any other type, a `--date` write replaces the date the file holds. `MediaUtilities.CreateDateOptions()` first clears the tags in `s_clearDateTags`, with their offsets and sub-seconds, in every group ExifTool can write. Otherwise an XMP, IPTC, or Apple `CreationDate` tag could keep the old date, and a reader may prefer that tag. In a video, `ModifyDate`, `TrackCreateDate`, and `MediaCreateDate` are set to the new date, or cleared for a date up to 1970-01-01. The modified dates of an image, the `TrackModifyDate` and `MediaModifyDate` of a video, and the GPS times stay. Import picks the tags by the detected type, since ExifTool writes image tags to a video named `.heic` without an error. A `--datepath` write clears nothing, since it runs only where no date parses.
 
 For those types the created-date write runs before the tag write. The mtime restore runs after every write. The database row describes the source path and its hashes, not the destination.
 
@@ -1358,6 +1358,7 @@ BufferedCommandResult result = await ToolRunner
 - **UTC times**: The time in an `_iOS` name is UTC, so `InferCreatedDate()` returns it with a `+00:00` offset. No other name says which zone its time is in, so those dates carry no offset. No zone is ever assumed
 - **DateFromPath.ExtractDateFromPath()**: Extracts from directory structures. The nearest directory that holds a full date wins. A year directory gives January 1 of that year, and only when no directory holds a full date
 - **DateFromPath.IsDateValid()**: Accepts dates from 1900 to one day ahead of now
+- **Old video dates**: ExifTool and FFmpeg read a QuickTime date from before 1970 as one 66 years later, and it cannot hold one before 1904. For a video date up to 1970-01-01, `MediaUtilities.CreateDateOptions()` therefore clears the QuickTime dates it sets. It writes the date to `XMP:CreateDate` and `XMP:DateTimeOriginal` instead, which Immich reads.
 - **Offsets on write**: `MediaUtilities.CreateDateOptions()` writes a date's offset to `EXIF:OffsetTimeOriginal` and `EXIF:OffsetTimeDigitized`. QuickTime dates are UTC with no offset, so a date with an offset is converted to UTC for a video. `Keys:CreationDate` then keeps the local time with its offset, which Immich prefers. It is left alone for an offset of zero, since that date is known in UTC only
 
 ### Command Line Interface (CommandLine.cs)
