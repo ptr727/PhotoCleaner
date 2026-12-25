@@ -33,6 +33,10 @@ Utility to prepare photos and videos for import into photo managers.
   - It names the outcome of each file, the reason, the matched file, the output with its hashes, and the date.
   - The debug log now holds the same result for each file, and a skip message names the file it matched.
 - `import --date` sets one creation date on every file, for photos of old prints. It replaces any date a file has.
+- `import --tags` and `import --tagpath` write tags where Immich shows them:
+  - A file with `TagsList` or `HierarchicalSubject` gets the new tags there too. Before, Immich showed only the old ones.
+  - A file with its tags only in `IPTC:Keywords`, or in the `Keywords` of a video, keeps them in Immich. Before, it showed only the new ones.
+  - A tag given twice is written once.
 - `import` writes dates and tags into MKV files, where it imported them without either before:
   - It now needs MKVToolNix for such a write, and `--failunwritable` accepts an MKV.
   - A `DATE_DIGITIZED` tag now dates an MKV that has no other date.

@@ -397,12 +397,58 @@ internal static class MediaUtilities
         }
     }
 
-    // Remove-then-add per value replaces an existing copy instead of doubling it.
-    internal static void AddSubjects(ExifTool.Options options, IEnumerable<string> subjects)
+    internal static void AddSubjects(ExifTool.Options options, IEnumerable<string> subjects) =>
+        AddListValues(options, "XMP:Subject", subjects);
+
+    // Immich shows one tag field alone, so each field that can hide XMP:Subject gets the tags too.
+    // The order it uses is TagsList, HierarchicalSubject, then the keywords by the MWG rules.
+    internal static void AddTags(ExifTool.Options options, string[] tags, ExifToolJson? metadata)
     {
-        foreach (string subject in subjects)
+        bool hasDigest = metadata?.IPTCDigest is not null;
+        bool readsIptcFirst = hasDigest && metadata!.IPTCDigest != metadata.CurrentIPTCDigest;
+        string[] keywords = metadata?.IPTCKeywords
+            ?? metadata?.QuickTimeKeywords
+            ?? metadata?.XMPKeywords
+            ?? [];
+        string[] olderTags =
+            readsIptcFirst && metadata!.IPTCKeywords is not null
+                ? keywords
+                : metadata?.XMPSubject ?? keywords;
+
+        // A first XMP:Subject hides the keywords stored elsewhere, so it takes them along.
+        AddSubjects(options, metadata?.XMPSubject is null ? [.. olderTags, .. tags] : tags);
+
+        if (metadata?.XMPHierarchicalSubject is not null)
         {
-            _ = options.RemoveTagValue("XMP:Subject", subject).AddTagValue("XMP:Subject", subject);
+            AddListValues(options, "XMP:HierarchicalSubject", tags.Select(SwapLevelSeparator));
+        }
+        if (metadata?.XMPTagsList is not null)
+        {
+            AddListValues(options, "XMP:TagsList", tags);
+        }
+        else if (hasDigest && metadata?.XMPHierarchicalSubject is null)
+        {
+            // Any IPTC change makes a stored digest stale, and IPTC:Keywords is read first from then on.
+            // IPTC cannot hold every character, so TagsList goes in front of it instead.
+            AddListValues(options, "XMP:TagsList", [.. olderTags, .. tags]);
+        }
+    }
+
+    // HierarchicalSubject separates levels with a bar, and the other fields use a slash.
+    private static string SwapLevelSeparator(string tag) =>
+        string.Join('/', tag.Split('|').Select(part => part.Replace('/', '|')));
+
+    // Remove-then-add per value replaces an existing copy instead of doubling it.
+    // A value given twice would still be added twice.
+    private static void AddListValues(
+        ExifTool.Options options,
+        string tag,
+        IEnumerable<string> values
+    )
+    {
+        foreach (string value in values.Distinct(StringComparer.Ordinal))
+        {
+            _ = options.RemoveTagValue(tag, value).AddTagValue(tag, value);
         }
     }
 

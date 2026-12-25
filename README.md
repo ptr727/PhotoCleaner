@@ -47,6 +47,7 @@ See [Release History][history] for complete release notes and older versions.
   - [Examples](#examples)
 - [Processing Flow](#processing-flow)
   - [Video Containers](#video-containers)
+  - [Tag Fields](#tag-fields)
   - [MKV Dates and Tags](#mkv-dates-and-tags)
 - [Undo Flow](#undo-flow)
 - [Import Flow](#import-flow)
@@ -286,7 +287,8 @@ Options:
   `--path` into tokens and writes each token as an `XMP:Subject` tag on the destination file
   using ExifTool. Files at the root of `--path` receive no tags. Tags are applied with a
   remove-then-add pattern (`-XMP:Subject-= / -XMP:Subject+=`) so existing tags are preserved
-  and duplicates are not created. An MKV takes the tags as keywords instead, see
+  and duplicates are not created. Other tag fields of the file can get them too, see
+  [Tag Fields](#tag-fields). An MKV takes the tags as keywords instead, see
   [MKV Dates and Tags](#mkv-dates-and-tags). Only MKV and the detected types in `import`'s ExifTool
   write list are tagged. Any other type imports with a warning naming the tags it skipped.
 - `--tags`: optional (`import` only). A comma-separated list of tags applied to
@@ -730,6 +732,17 @@ A camera can record its make and model in the video stream of a transport stream
 
 A camera clip at or under `--duration` is converted first, and the next pass deletes it. Its original stays in a `.bak` file unless `--skipbackup` is set.
 
+### Tag Fields
+
+A photo or video can hold its tags in several fields, and Immich shows only one of them. `import` therefore writes the `--tags` and `--tagpath` values so that Immich shows them beside the tags the file has:
+
+- `XMP:Subject` always gets them.
+- `XMP:TagsList` and `XMP:HierarchicalSubject` get them when the file has that field.
+- A new `XMP:TagsList` gets them, with the older tags, when the file stores an IPTC digest and has neither of those two fields. Any later IPTC change makes that digest stale, and Immich then prefers `IPTC:Keywords` to `XMP:Subject`.
+- A file without `XMP:Subject` also gets its older keywords copied there, from `IPTC:Keywords`, the QuickTime `Keywords` of a video, or `XMP-pdf:Keywords`. A new `XMP:Subject` would hide them otherwise.
+
+A slash in a tag, as in `--tags "Trips/Beach"`, makes a tag below another one in Immich. `HierarchicalSubject` uses a bar for that, so the tag is written there as `Trips|Beach`.
+
 ### MKV Dates and Tags
 
 ExifTool cannot write MKV, so PhotoCleaner writes it with `mkvpropedit`, after `mkvextract` reads the tags the file holds. The other tags of the file stay.
@@ -815,7 +828,7 @@ directories to `outpath/date/filename`:
    so `IMG_0001.JPG` lands as `IMG_0001.jpg`. The rest of the source name is kept, and only the
    last extension changes. Existing library files are not renamed.
 6. **Tagging**: `--tagpath` splits the source sub-directory path relative to `--path` into
-   tokens and writes each as an `XMP:Subject` tag. An MKV takes keywords instead. `--tags` applies explicit comma-separated
+   tokens and writes each as an `XMP:Subject` tag. Other [tag fields](#tag-fields) can get it too. An MKV takes keywords instead. `--tags` applies explicit comma-separated
    tags to every file. Both can be combined, and tags are merged and deduplicated. Applied after
    copy/move, before mtime restore. Files at the root of `--path` receive no path tags.
 7. **Collision handling**: a taken name gets a `_1`, `_2`, ... suffix (e.g. `photo_1.jpg`),
