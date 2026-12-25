@@ -1209,9 +1209,7 @@ internal sealed class ImportTask(
         List<(string Key, Claim Claim)> claimed
     ) =>
         MediaUtilities.GetUniqueFileName(requestedDest, candidate =>
-            MediaUtilities.ExistsIgnoringCase(candidate)
-            || MediaUtilities.ExistsIgnoringCase(Sidecar.NameFor(candidate))
-            || !TryReserve(candidate, file, claimed)
+            Sidecar.IsNameTaken(candidate) || !TryReserve(candidate, file, claimed)
         );
 
     // A kill between the rename and the row leaves a whole library file that no row names.

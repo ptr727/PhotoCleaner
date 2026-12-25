@@ -182,7 +182,7 @@ internal sealed class ProcessCommand(
             FileTrace trace = _traces[file];
             if (!options.DryRun)
             {
-                File.Move(file, uniqueFileName, false);
+                Sidecar.MoveWithFile(file, uniqueFileName);
                 _ = _traces.Remove(file);
                 _traces[uniqueFileName] = trace;
             }
@@ -202,7 +202,7 @@ internal sealed class ProcessCommand(
         {
             uniqueFileName = Path.Combine(directory, $"{name}_{counter}{extension}");
             counter++;
-        } while (MediaUtilities.ExistsIgnoringCase(uniqueFileName));
+        } while (Sidecar.IsNameTaken(uniqueFileName));
         return uniqueFileName;
     }
 }

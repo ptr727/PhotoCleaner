@@ -21,8 +21,45 @@ internal static class Sidecar
         }
 
         string mediaFile = path[..^Extension.Length];
-        return MediaUtilities.SupportedExtensions.Contains(Path.GetExtension(mediaFile))
-            && File.Exists(mediaFile);
+        return (
+                MediaUtilities.SupportedExtensions.Contains(Path.GetExtension(mediaFile))
+                || UndoTask.IsUndoableBackup(mediaFile)
+            ) && File.Exists(mediaFile);
+    }
+
+    // A name that only a sidecar holds is taken too, since the next file there would get its values.
+    internal static bool IsNameTaken(string mediaFile) =>
+        MediaUtilities.ExistsIgnoringCase(mediaFile)
+        || MediaUtilities.ExistsIgnoringCase(NameFor(mediaFile));
+
+    // The sidecar goes first, and back again when its file cannot follow.
+    internal static void MoveWithFile(string mediaFile, string targetFile)
+    {
+        string? sidecar = Find(mediaFile);
+        string targetSidecar = NameFor(targetFile);
+        if (sidecar is not null)
+        {
+            File.Move(sidecar, targetSidecar, false);
+        }
+
+        try
+        {
+            File.Move(mediaFile, targetFile, false);
+        }
+        catch when (sidecar is not null)
+        {
+            File.Move(targetSidecar, sidecar, false);
+            throw;
+        }
+    }
+
+    // For a media file that is gone, so a sidecar that stays is only worth a warning.
+    internal static void DeleteOf(string mediaFile)
+    {
+        if (Find(mediaFile) is { } sidecar && MediaUtilities.TryDeleteFile(sidecar) is { } failure)
+        {
+            Log.Warning(failure, "Failed to remove the sidecar '{SidecarPath}'", sidecar);
+        }
     }
 
     // ExifTool reports a sidecar cut short as a warning, and a text file under this name as another type.
@@ -35,12 +72,16 @@ internal static class Sidecar
     internal static bool HoldsDate(ExifToolJson? metadata) =>
         metadata?.GetRecordedDateString() is not null;
 
-    internal static bool HoldsTags(ExifToolJson? metadata) =>
-        new[]
-        {
-            metadata?.XMPTagsList,
-            metadata?.XMPHierarchicalSubject,
-            metadata?.XMPSubject,
-            metadata?.XMPKeywords,
-        }.Any(values => MediaUtilities.HeldValues(values) is not null);
+    internal static bool HoldsTags(ExifToolJson? metadata) => GetTags(metadata).Length > 0;
+
+    // Takes the first field that holds tags, in the order Immich reads them.
+    internal static string[] GetTags(ExifToolJson? metadata) =>
+        MediaUtilities.HeldValues(metadata?.XMPTagsList)
+        ?? MediaUtilities
+            .HeldValues(metadata?.XMPHierarchicalSubject)
+            ?.Select(MediaUtilities.SwapLevelSeparator)
+            .ToArray()
+        ?? MediaUtilities.HeldValues(metadata?.XMPSubject)
+        ?? MediaUtilities.HeldValues(metadata?.XMPKeywords)
+        ?? [];
 }

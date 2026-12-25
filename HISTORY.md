@@ -41,6 +41,8 @@ Utility to prepare photos and videos for import into photo managers.
   - Before, an AVI, WMV, or MTS file was imported without them, with a warning.
   - A sidecar beside a source file is carried along, and its date and tags count as those of the file.
   - `--failunwritable` now fails a file only when its sidecar cannot be written either.
+  - `process` merges the sidecar into the MP4 or PNG it converts the file to. A converted MKV keeps it beside it.
+  - `process` renames, backs up, and deletes a sidecar with its file, and `undo` brings it back.
   - The report names the sidecar in a new `sidecar` field, and its schema version is now 1.1.
 - `import` writes dates and tags into MKV files, where it imported them without either before:
   - It now needs MKVToolNix for such a write, and `--failunwritable` accepts an MKV.
@@ -52,10 +54,11 @@ Utility to prepare photos and videos for import into photo managers.
   - MP4 is used when it can hold every stream. Otherwise a transport stream becomes MKV, and an MKV stays as it is.
   - The MP4 remux keeps every video, audio, and subtitle stream. Before, it kept one of each type, so an MKV lost its other audio tracks and its SRT subtitles.
   - A remux whose output has fewer streams fails, and the source stays.
-  - A converted MKV gets the creation date and the camera make and model, and no other tag.
+  - A converted MKV gets the creation date and the camera make and model, and no other tag of its source.
   - A converted MP4 from a transport stream now gets the camera make and model too.
   - The keywords of an MKV become `XMP:Subject` tags in its MP4.
   - An MTS or M2TS clip at or under `--duration` is now deleted too, once it is converted. A `.bak` file keeps it unless `--skipbackup` is set.
+- `process` copies the metadata to a converted file whose name holds a percent sign, such as `Trip%20day.avi`. Before, it silently copied none.
 - A conversion that re-encodes keeps every video, audio, and subtitle stream. Before, it kept one of each type:
   - PCM audio in any stream of a MOV or MP4 starts its conversion. The PCM streams become AAC, and so does audio that MP4 cannot hold.
   - Subtitles become `mov_text`. A file with a bitmap subtitle fails, and the source stays.
