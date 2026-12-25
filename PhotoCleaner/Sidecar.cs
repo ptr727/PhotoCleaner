@@ -25,6 +25,12 @@ internal static class Sidecar
             && File.Exists(mediaFile);
     }
 
+    // ExifTool reports a sidecar cut short as a warning, and a text file under this name as another type.
+    internal static bool IsReadable(ExifToolJson metadata) =>
+        metadata.FileType == "XMP"
+        && metadata.ExifToolWarning?.StartsWith("XMP format error", StringComparison.Ordinal)
+            != true;
+
     // A photo manager reads a date or tag in the sidecar ahead of the one in the media file.
     internal static bool HoldsDate(ExifToolJson? metadata) =>
         metadata?.GetRecordedDateString() is not null;

@@ -420,6 +420,7 @@ internal static class MediaUtilities
             && metadata.IPTCDigest != metadata.CurrentIPTCDigest;
         string[] keywords = metadata?.IPTCKeywords
             ?? metadata?.QuickTimeKeywords
+            ?? metadata?.RIFFKeywords
             ?? metadata?.XMPKeywords
             ?? [];
         string[] olderTags =

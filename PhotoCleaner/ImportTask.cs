@@ -490,13 +490,20 @@ internal sealed class ImportTask(
         bool writesSidecar = sidecarDate.Length > 0 || sidecarTags.Length > 0;
         bool writesMedia = dateToWrite.Length > 0 || allTags.Length > 0;
 
+        bool hasSidecar = sourceSidecar is not null || writesSidecar;
+
         // A library file equal to a source that still needs a date or tags lacks them, so it does not count.
-        bool writesMetadata = writesMedia || writesSidecar;
         if (
             database is not null
             && sha256 is not null
-            && !writesMetadata
-            && await FindLibraryCopyAsync(file, requestedDest, sha256, cancellationToken)
+            && !writesMedia
+            && await FindLibraryCopyAsync(
+                    file,
+                    requestedDest,
+                    sha256,
+                    hasSidecar,
+                    cancellationToken
+                )
                 .ConfigureAwait(false)
                 is { } libraryCopy
         )
@@ -557,7 +564,6 @@ internal sealed class ImportTask(
         {
             trace.SetRewritten();
         }
-        bool hasSidecar = sourceSidecar is not null || writesSidecar;
         string sidecarDest = Sidecar.NameFor(finalDest);
         if (writesSidecar)
         {
@@ -859,7 +865,7 @@ internal sealed class ImportTask(
     {
         ExifToolJson? metadata = await GetFileMetaAsync(sidecar, false, cancellationToken)
             .ConfigureAwait(false);
-        if (ExifToolJson.ParseValidate(metadata?.Validate).Errors == 0)
+        if (metadata is null || Sidecar.IsReadable(metadata))
         {
             return metadata;
         }
@@ -867,7 +873,7 @@ internal sealed class ImportTask(
         Log.Warning(
             "Ignoring the date and tags of the sidecar '{SidecarPath}', which exiftool cannot read: {Error}",
             sidecar,
-            metadata!.ExifToolError
+            metadata.ExifToolError ?? metadata.ExifToolWarning
         );
         return null;
     }
@@ -1213,6 +1219,7 @@ internal sealed class ImportTask(
         string file,
         string requestedDest,
         string sha256,
+        bool needsSidecar,
         CancellationToken cancellationToken
     )
     {
@@ -1234,7 +1241,11 @@ internal sealed class ImportTask(
         long length = new FileInfo(file).Length;
         foreach (string candidate in taken)
         {
-            if (new FileInfo(candidate).Length != length)
+            // The sidecar lands before its media file, so a copy without one never had these values.
+            if (
+                new FileInfo(candidate).Length != length
+                || (needsSidecar && Sidecar.Find(candidate) is null)
+            )
             {
                 continue;
             }

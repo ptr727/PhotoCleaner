@@ -1,8 +1,11 @@
 using PhotoCleaner;
+using Serilog;
+using Serilog.Events;
 
 namespace PhotoCleanerTests;
 
 // ExifTool cannot write an AVI, so its date and tags go to an XMP file beside it.
+[Collection(GlobalLoggerDefinition.Name)]
 public sealed class SidecarTests(TempDirectoryFixture fixture)
     : IClassFixture<TempDirectoryFixture>,
         IAsyncLifetime
@@ -171,9 +174,9 @@ public sealed class SidecarTests(TempDirectoryFixture fixture)
     [InlineData(true)]
     public async Task Import_TransferFails_LeavesNoSidecarAndKeepsTheSource(bool move)
     {
-        if (OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess)
         {
-            Assert.Skip("Windows has no Unix file modes");
+            Assert.Skip("Unix file modes do not hold back Windows or a privileged process");
             return;
         }
 
@@ -198,6 +201,55 @@ public sealed class SidecarTests(TempDirectoryFixture fixture)
         LibraryFiles().Should().BeEmpty();
         File.Exists(source).Should().BeTrue();
         (await ImportTaskTests.GetShownTagsAsync(source + ".xmp")).Should().Equal("Old");
+    }
+
+    // A kill after the library name and before the row leaves the copy and its sidecar with no row.
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    public async Task Import_CopyWithoutARow_CountsOnlyWithItsSidecar(bool keep, int expected)
+    {
+        _ = Add(TempDirectoryFixture.AviFile, "clip.avi");
+        (await ImportAsync("New", s_date)).Should().Be((1, 0));
+        string output = Path.Combine(_outDir, "1995-07", "clip.avi");
+        if (!keep)
+        {
+            File.Delete(output + ".xmp");
+        }
+
+        await using Database database = new(Path.Combine(_toolDir, "import.db"));
+        await database.InitializeAsync(Token);
+        (await ImportAsync("New", s_date, database: database)).Should().Be((expected, 0));
+
+        LibraryFiles().Should().HaveCount(keep ? 2 : 3);
+    }
+
+    [Theory]
+    [InlineData("<x:xmpmeta xmlns:x='adobe:ns:meta/'>")]
+    [InlineData("not XMP")]
+    [InlineData("")]
+    public async Task Import_DamagedSidecar_IsCarriedAsItIsWithAWarning(string content)
+    {
+        string source = Add(TempDirectoryFixture.AviFile, "clip.avi");
+        await File.WriteAllTextAsync(source + ".xmp", content, Token);
+        CapturingSink sink = new();
+        ILogger savedLogger = Log.Logger;
+        try
+        {
+            Log.Logger = new LoggerConfiguration().WriteTo.Sink(sink).CreateLogger();
+            (await ImportAsync()).Should().Be((1, 0));
+        }
+        finally
+        {
+            Log.Logger = savedLogger;
+        }
+
+        string sidecar = LibraryFiles().Should().ContainSingle(file => file.EndsWith(".xmp")).Which;
+        (await File.ReadAllTextAsync(sidecar, Token)).Should().Be(content);
+        sink.Events.Should()
+            .Contain(e =>
+                e.Level == LogEventLevel.Warning && e.Properties.ContainsKey("SidecarPath")
+            );
     }
 
     [Fact]
@@ -283,6 +335,12 @@ public sealed class SidecarTests(TempDirectoryFixture fixture)
         arguments.Should().Contain("Subject+=Old").And.Contain("HierarchicalSubject+=P|Old");
     }
 
+    [Fact]
+    public void AddTags_NewSidecarOfAnAvi_TakesItsKeywordsAlong() =>
+        TagArguments(new() { RIFFKeywords = ["Old"] }, isNewSidecar: true)
+            .Should()
+            .Contain("Subject+=Old");
+
     private static string TagArguments(ExifToolJson metadata, bool isNewSidecar = false) =>
         ExifTool
             .Builder.Create("exiftool")
@@ -320,7 +378,8 @@ public sealed class SidecarTests(TempDirectoryFixture fixture)
         bool move = false,
         bool failUnwritable = false,
         bool datePath = false,
-        string exifTool = "exiftool"
+        string exifTool = "exiftool",
+        Database? database = null
     )
     {
         ImportTask task = new(
@@ -332,7 +391,7 @@ public sealed class SidecarTests(TempDirectoryFixture fixture)
                 failUnwritable: failUnwritable,
                 datePath: datePath
             ),
-            database: null,
+            database,
             skipDatabase: null,
             trashDatabase: null,
             new()
