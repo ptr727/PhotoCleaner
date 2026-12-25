@@ -42,7 +42,7 @@ internal static class DatabaseScope
             await database.InitializeAsync(cancellationToken).ConfigureAwait(false);
             if (!readOnly && catalogsMetadata)
             {
-                // A command that catalogs files stops here on an unsupported exiftool.
+                // A command that catalogs files stops here on an unsupported ExifTool.
                 await MediaUtilities
                     .EnsureImageHashSupportAsync(killToken, cancellationToken)
                     .ConfigureAwait(false);

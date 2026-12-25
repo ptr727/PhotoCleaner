@@ -29,7 +29,7 @@ Utility to prepare photos and videos for import into photo managers.
 **Summary**:
 
 - Added `verify` command to detect possibly corrupt images, e.g. Immich fails to generate a preview image.
-- Added `-validate` to exiftool to report metadata warnings and errors.
+- Added `-validate` to ExifTool to report metadata warnings and errors.
 - Added `--report` to `import` and `process`, which writes a JSON report of what happened to each file.
 - `process` now converts camera MTS and M2TS videos, to MP4 or MKV by their codecs. A native run needs MKVToolNix 82 or newer.
 
@@ -46,6 +46,8 @@ See [Release History][history] for complete release notes and older versions.
   - [Run Report](#run-report)
   - [Examples](#examples)
 - [Processing Flow](#processing-flow)
+  - [Video Containers](#video-containers)
+  - [MKV Dates and Tags](#mkv-dates-and-tags)
 - [Undo Flow](#undo-flow)
 - [Import Flow](#import-flow)
 - [Trash Flow](#trash-flow)
@@ -99,7 +101,7 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   (XMP for a GIF) or QuickTime dates, or a `DATE_RECORDED` tag in an MKV. It is opt-in, and
   it applies before the file is moved to a date-based directory so the source path is still available.
   `--date` sets one creation date on every file instead, replacing any date a file has.
-  A failed `--tagpath`, `--tags`, `--datepath`, or `--date` write, including one exiftool reports as
+  A failed `--tagpath`, `--tags`, `--datepath`, or `--date` write, including one ExifTool reports as
   unchanged, counts the file as failed, so `import` exits non-zero. So does a failed mtime
   restore or database write. A copy is removed after any
   such failure, so the next run imports it again. A copy that cannot be removed stays with no
@@ -282,10 +284,10 @@ Options:
   temporary.
 - `--tagpath`: optional (`import` only). Splits the source sub-directory path relative to
   `--path` into tokens and writes each token as an `XMP:Subject` tag on the destination file
-  using exiftool. Files at the root of `--path` receive no tags. Tags are applied with a
+  using ExifTool. Files at the root of `--path` receive no tags. Tags are applied with a
   remove-then-add pattern (`-XMP:Subject-= / -XMP:Subject+=`) so existing tags are preserved
   and duplicates are not created. An MKV takes the tags as keywords instead, see
-  [MKV Dates and Tags](#mkv-dates-and-tags). Only MKV and the detected types in `import`'s exiftool
+  [MKV Dates and Tags](#mkv-dates-and-tags). Only MKV and the detected types in `import`'s ExifTool
   write list are tagged. Any other type imports with a warning naming the tags it skipped.
 - `--tags`: optional (`import` only). A comma-separated list of tags applied to
   every organized file (e.g. `--tags "vacation,family trip,2018"`). Tags are applied using the
@@ -337,7 +339,7 @@ Options:
   SQLite database file. Uses a single `files` table (`path` PRIMARY KEY, `sha256`, `sha1`,
   `file_size`, `mtime_ticks`, `is_processed`, `content_identifier`, `image_hash`,
   `metadata_read`). An older database gains the new columns in place when a writing command opens it.
-  The next `index` or `process` run that finds a file backfills its row. The catalog reads metadata with one exiftool
+  The next `index` or `process` run that finds a file backfills its row. The catalog reads metadata with one ExifTool
   run, which needs ExifTool 12.63 or newer. The schema is the same for every command.
   The **meaning of the `path` column depends on which command writes the row**, so each
   pipeline stage gets its own DB file:
@@ -668,8 +670,8 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
    the cache, so a video is never judged before its still has been seen.
 4. **Per-file validation pipeline** (stops on the first action per file). Files run in parallel, except
    that files sharing a name run one after another, stills before `.mov` and `.mp4`. The steps are:
-   0. Act on the exiftool `-validate` verdict, which rides along with the metadata read that
-      `process` already performs and so costs nothing extra. A file exiftool reports **errors**
+   0. Act on the ExifTool `-validate` verdict, which rides along with the metadata read that
+      `process` already performs and so costs nothing extra. A file ExifTool reports **errors**
       on is marked invalid and no further step touches it. **Warnings are logged at debug level
       and nothing more**: measured across a real collection, roughly three quarters of perfectly
       healthy files carry at least one (odd IFD offsets, non-standard maker note tags, short
@@ -701,7 +703,7 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
 6. **Results summary**: Reports counts of failed, invalid, modified, and successfully processed
    files, and lists any unrecognized file extensions. Exits `2` if anything failed or was invalid.
 
-The `import` command applies the same exiftool validation, skipping any file that reports errors
+The `import` command applies the same ExifTool validation, skipping any file that reports errors
 rather than pulling it into the collection.
 
 ### Video Containers
@@ -797,7 +799,7 @@ directories to `outpath/date/filename`:
      sources, not destinations, so subsequent runs of `process`/`index` against a separate
      Process.db cannot clobber the dedup key. The DB file is created automatically on first use.
    - `--imagehash` (opt-in): when the whole-file checks find no match, the source's image data
-     hash is read with exiftool. A match in the trash DB counts as trashed in Immich. A match in
+     hash is read with ExifTool. A match in the trash DB counts as trashed in Immich. A match in
      Import.db counts as skipped, and the log names the matched row.
 3. **Date resolution**: reads the embedded metadata via `exiftool`. Uses the first date tag that
    parses, starting with `EXIF:DateTimeOriginal`, then the other EXIF, XMP, and video creation
@@ -1293,7 +1295,7 @@ The third-party tools, libraries, and actions this project depends on.
 - [Husky.Net][husky-link]: Git hook manager for .NET.
 - [Immich][immich-link]: Self-hosted photo and video management platform.
 - [markdownlint-cli2][markdownlint-link]: Markdown linter.
-- [MKVToolNix][mkvtoolnix-link]: MKV remuxer and tag editor.
+- [MKVToolNix][mkvtoolnix-link]: Matroska container toolset.
 - [Nerdbank.GitVersioning][nbgv-link]: Version computation from git height.
 - [NJsonSchema][njsonschema-link]: JSON Schema validator for .NET tests.
 - [Paths Filter][paths-filter-link]: GitHub action that filters jobs by changed paths.
@@ -1360,8 +1362,8 @@ Licensed under the [MIT License][license]\
 [immich-cli-link]: https://docs.immich.app/features/command-line-interface
 [immich-go-link]: https://github.com/simulot/immich-go
 [immich-link]: https://immich.app
-[mkvtoolnix-link]: https://mkvtoolnix.download/
 [markdownlint-link]: https://github.com/DavidAnson/markdownlint-cli2
+[mkvtoolnix-link]: https://mkvtoolnix.download/
 [nbgv-link]: https://github.com/dotnet/Nerdbank.GitVersioning
 [njsonschema-link]: https://github.com/RicoSuter/NJsonSchema
 [paths-filter-link]: https://github.com/dorny/paths-filter

@@ -216,7 +216,7 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
         string workDir = TempDirectoryFixture.CreateWorkDir();
         try
         {
-            // Arrange - not an image, so exiftool reads no hash and no ContentIdentifier
+            // Arrange - not an image, so ExifTool reads no hash and no ContentIdentifier
             string filePath = Path.Combine(workDir, "notes.jpg");
             await File.WriteAllTextAsync(
                 filePath,
@@ -590,7 +590,7 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
         string workDir = TempDirectoryFixture.CreateWorkDir();
         try
         {
-            // Arrange - verify indexes without exiftool, so its rows carry no catalog metadata
+            // Arrange - verify indexes without ExifTool, so its rows carry no catalog metadata
             string filePath = Path.Combine(workDir, "IMG_1234.heic");
             await CreateStillAsync(filePath, "uuid-verify");
             await using Database db = new(Path.Combine(workDir, "verify.db"));

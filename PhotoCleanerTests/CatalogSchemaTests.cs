@@ -3,7 +3,7 @@ using PhotoCleaner;
 
 namespace PhotoCleanerTests;
 
-// These tests need neither exiftool nor ffmpeg, so they run on a runner that has neither.
+// These tests need neither ExifTool nor FFmpeg, so they run on a runner that has neither.
 public sealed class CatalogSchemaTests
 {
     [Fact]

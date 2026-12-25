@@ -42,7 +42,7 @@ internal static class MediaUtilities
     internal const double LiveVideoDuration = 4.0;
     internal const double ShortVideoDuration = 1.0;
 
-    // A QuickTime container takes no EXIF, and exiftool reports such a file unchanged with exit 0.
+    // A QuickTime container takes no EXIF, and ExifTool reports such a file unchanged with exit 0.
     private static readonly FrozenSet<string> s_quicktimeExtensions = new[]
     {
         ".3gp",
@@ -50,7 +50,7 @@ internal static class MediaUtilities
         ".mp4",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    // A name without a group clears the tag in every group exiftool can write.
+    // A name without a group clears the tag in every group ExifTool can write.
     private static readonly string[] s_clearDateTags =
     [
         "DateTimeOriginal",
@@ -173,7 +173,7 @@ internal static class MediaUtilities
     // Source: the ExifTool version history, which lists both under 12.63.
     internal const double MinimumImageHashExifToolVersion = 12.63;
 
-    // Null until the first probe finishes, then empty for a usable exiftool or the reason it is not one.
+    // Null until the first probe finishes, then empty for a usable ExifTool or the reason it is not one.
     private static string? s_imageHashFailure;
     private static readonly SemaphoreSlim s_imageHashProbe = new(1, 1);
 
@@ -220,7 +220,7 @@ internal static class MediaUtilities
             : string.Empty;
     }
 
-    // A catalog read adds the image data hash to the same exiftool run.
+    // A catalog read adds the image data hash to the same ExifTool run.
     // Other reads leave it out, because hashing the image data costs extra I/O.
     internal static async Task<ExifToolJson?> GetCatalogExifToolJsonAsync(
         string filePath,
@@ -248,14 +248,14 @@ internal static class MediaUtilities
     {
         Log.Debug("exiftool: Getting metadata for '{FilePath}'", filePath);
 
-        // Separates a file this tool cannot open from one it reads but exiftool cannot parse.
-        // Both come back from exiftool as an error alongside well formed JSON.
+        // Separates a file this tool cannot open from one it reads but ExifTool cannot parse.
+        // Both come back from ExifTool as an error alongside well formed JSON.
         // Without this they are indistinguishable, so a permission problem reads as damaged media.
         EnsureReadable(filePath);
 
         // -all is required because -validate alone narrows the output to just that one tag.
         // Measured at no cost over the plain call, so validation rides along instead of a second run.
-        // A file whose verdict reports an error also makes exiftool exit non-zero, JSON and all.
+        // A file whose verdict reports an error also makes ExifTool exit non-zero, JSON and all.
         // The parsed output decides, not the exit code.
         BufferedCommandResult result = await ToolRunner
             .RunAsync(
@@ -327,7 +327,7 @@ internal static class MediaUtilities
         );
     }
 
-    // Returns exiftool's exit code and output for a failed write, or null for a successful one.
+    // Returns ExifTool's exit code and output for a failed write, or null for a successful one.
     // Only import passes failUnchanged, so process keeps an unchanged write as a success.
     internal static async Task<string?> WriteExifToolAsync(
         string exifTool,
@@ -359,7 +359,7 @@ internal static class MediaUtilities
         }
     }
 
-    // While a file has this name, exiftool refuses every write to the photo, since it writes there first.
+    // While a file has this name, ExifTool refuses every write to the photo, since it writes there first.
     // Never deleted here, since after a move it can be the only copy of its photo.
     private static void WarnExifToolLeftover(string filePath)
     {
@@ -434,7 +434,7 @@ internal static class MediaUtilities
         File.Move(tempFile, destFile, overwrite);
     }
 
-    // An exiftool write failure prints an "Error:" line, normally with a non-zero exit.
+    // An ExifTool write failure prints an "Error:" line, normally with a non-zero exit.
     internal static bool IsWriteFailure(
         int exitCode,
         string standardOutput,
@@ -445,7 +445,7 @@ internal static class MediaUtilities
             .Split('\n')
             .Any(line => line.TrimStart().StartsWith("Error", StringComparison.Ordinal));
 
-    // A write exiftool could not apply exits 0 and reports the file as unchanged.
+    // A write ExifTool could not apply exits 0 and reports the file as unchanged.
     internal static bool IsWriteUnchanged(string standardOutput) =>
         standardOutput
             .Split('\n')
