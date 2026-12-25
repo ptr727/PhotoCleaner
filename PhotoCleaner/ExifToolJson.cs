@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace PhotoCleaner;
 
-// Handles exiftool outputting XMP:Subject as a bare string, bare number, or mixed array
+// Handles ExifTool outputting XMP:Subject as a bare string, number, or boolean, or as a mixed array
 internal sealed class StringOrStringArrayConverter : JsonConverter<string[]?>
 {
     public override string[]? Read(
@@ -18,14 +18,9 @@ internal sealed class StringOrStringArrayConverter : JsonConverter<string[]?>
             return null;
         }
 
-        if (reader.TokenType == JsonTokenType.String)
+        if (reader.TokenType == JsonTokenType.String || IsUnquoted(reader.TokenType))
         {
-            return [reader.GetString()!];
-        }
-
-        if (reader.TokenType == JsonTokenType.Number)
-        {
-            return [ReadNumberAsString(ref reader)];
+            return [ReadAsString(ref reader)!];
         }
 
         if (reader.TokenType == JsonTokenType.StartArray)
@@ -33,11 +28,7 @@ internal sealed class StringOrStringArrayConverter : JsonConverter<string[]?>
             List<string> list = [];
             while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
             {
-                list.Add(
-                    reader.TokenType == JsonTokenType.String
-                        ? reader.GetString()!
-                        : ReadNumberAsString(ref reader)
-                );
+                list.Add(ReadAsString(ref reader)!);
             }
 
             return [.. list];
@@ -47,8 +38,13 @@ internal sealed class StringOrStringArrayConverter : JsonConverter<string[]?>
     }
 
     // The raw text keeps a trailing zero, so a 2024.10 tag does not become 2024.1.
-    internal static string ReadNumberAsString(ref Utf8JsonReader reader) =>
-        JsonElement.ParseValue(ref reader).GetRawText();
+    internal static string? ReadAsString(ref Utf8JsonReader reader) =>
+        IsUnquoted(reader.TokenType)
+            ? JsonElement.ParseValue(ref reader).GetRawText()
+            : reader.GetString();
+
+    private static bool IsUnquoted(JsonTokenType tokenType) =>
+        tokenType is JsonTokenType.Number or JsonTokenType.True or JsonTokenType.False;
 
     public override void Write(
         Utf8JsonWriter writer,
@@ -72,17 +68,14 @@ internal sealed class StringOrStringArrayConverter : JsonConverter<string[]?>
     }
 }
 
-// A date tag can hold a year alone, which exiftool outputs as a bare number
-internal sealed class StringOrNumberConverter : JsonConverter<string?>
+// ExifTool outputs any text that looks like a number or a boolean without quotes, such as a year alone
+internal sealed class UnquotedStringConverter : JsonConverter<string?>
 {
     public override string? Read(
         ref Utf8JsonReader reader,
         Type typeToConvert,
         JsonSerializerOptions options
-    ) =>
-        reader.TokenType == JsonTokenType.Number
-            ? StringOrStringArrayConverter.ReadNumberAsString(ref reader)
-            : reader.GetString();
+    ) => StringOrStringArrayConverter.ReadAsString(ref reader);
 
     public override void Write(
         Utf8JsonWriter writer,
@@ -122,15 +115,15 @@ public sealed class ExifToolJson
             field = value?.StartsWith("Unknown", StringComparison.Ordinal) == true ? null : value;
     }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("H264:Model")]
     public string? H264Model { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("Matroska:Make")]
     public string? MatroskaMake { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("Matroska:Model")]
     public string? MatroskaModel { get; set; }
 
@@ -148,30 +141,30 @@ public sealed class ExifToolJson
     [JsonPropertyName("ASF:CreationDate")]
     public string? ASFCreationDate { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("RIFF:DateTimeOriginal")]
     public string? RIFFDateTimeOriginal { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("EXIF:ModifyDate")]
     public string? EXIFModifyDate { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("EXIF:DateTimeOriginal")]
     public string? EXIFDateTimeOriginal { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("EXIF:CreateDate")]
     public string? EXIFCreateDate { get; set; }
 
     [JsonPropertyName("EXIF:DNGVersion")]
     public string? EXIFDNGVersion { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("XMP:ModifyDate")]
     public string? XMPModifyDate { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("XMP:CreateDate")]
     public string? XMPCreateDate { get; set; }
 
@@ -184,27 +177,27 @@ public sealed class ExifToolJson
     [JsonPropertyName("XMP:Subject")]
     public string[]? XMPSubject { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("XMP:DateTimeOriginal")]
     public string? XMPDateTimeOriginal { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("XMP:DateCreated")]
     public string? XMPDateCreated { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("IPTC:DigitalCreationTime")]
     public string? IPTCDigitalCreationTime { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("IPTC:DigitalCreationDate")]
     public string? IPTCDigitalCreationDate { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("IPTC:DateCreated")]
     public string? IPTCDateCreated { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("IPTC:TimeCreated")]
     public string? IPTCTimeCreated { get; set; }
 
@@ -214,52 +207,52 @@ public sealed class ExifToolJson
     [JsonPropertyName("Composite:DigitalCreationDateTime")]
     public string? CompositeDigitalCreationDateTime { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("Matroska:DateTimeOriginal")]
     public string? MatroskaDateTimeOriginal { get; set; }
 
     // Matroska calls this DATE_DIGITIZED.
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("Matroska:CreateDate")]
     public string? MatroskaCreateDate { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("QuickTime:CreationDate")]
     public string? QuickTimeCreationDate { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("QuickTime:ContentCreateDate")]
     public string? QuickTimeContentCreateDate { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("QuickTime:DateTimeOriginal")]
     public string? QuickTimeDateTimeOriginal { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("QuickTime:TrackCreateDate")]
     public string? QuickTimeTrackCreateDate { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("QuickTime:MediaCreateDate")]
     public string? QuickTimeMediaCreateDate { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("XMP:DateTimeDigitized")]
     public string? XMPDateTimeDigitized { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("PNG:CreationTime")]
     public string? PNGCreationTime { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("QuickTime:CreationTime")]
     public string? QuickTimeCreationTime { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("XMP:CreationDate")]
     public string? XMPCreationDate { get; set; }
 
-    [JsonConverter(typeof(StringOrNumberConverter))]
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("PNG:CreateDate")]
     public string? PNGCreateDate { get; set; }
 
@@ -269,9 +262,11 @@ public sealed class ExifToolJson
     [JsonPropertyName("ExifTool:Error")]
     public string? ExifToolError { get; set; }
 
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("QuickTime:ContentIdentifier")]
     public string? QuickTimeContentIdentifier { get; set; }
 
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("MakerNotes:ContentIdentifier")]
     public string? MakerNotesContentIdentifier { get; set; }
 

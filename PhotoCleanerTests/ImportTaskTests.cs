@@ -329,7 +329,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
     }
 
-    // -- Invalid: exiftool reports an error, file is skipped -----------------
+    // -- Invalid: ExifTool reports an error, file is skipped -----------------
 
     [Fact]
     public async Task ExecuteAsync_ExifToolErrorFile_IsInvalidAndNotImported()
@@ -338,7 +338,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         string outDir = TempDir();
         try
         {
-            // A file whose bytes are not a real image makes exiftool report a format error.
+            // A file whose bytes are not a real image makes ExifTool report a format error.
             string bad = Path.Combine(srcDir, "garbage.jpg");
             await File.WriteAllBytesAsync(
                 bad,
@@ -1433,6 +1433,42 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    [Theory]
+    [InlineData("true")]
+    [InlineData("False")]
+    public async Task ExecuteAsync_OnlyTagIsABoolean_ImportsTheFile(string tag)
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            string jpg = Path.Combine(srcDir, "photo.jpg");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), jpg);
+            await SetXmpSubjectAsync(jpg, tag);
+            await SetExifDateAsync(jpg, "2024:06:15 10:00:00");
+
+            ImportTask task = new(
+                CreateOptions(outDir),
+                database: null,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            await task.ExecuteAsync(
+                [jpg],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            File.Exists(Path.Combine(outDir, "2024-06", "photo.jpg")).Should().BeTrue();
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ExecuteAsync_TagPath_PreservesExistingTags()
     {
@@ -1621,7 +1657,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
     }
 
-    // A write exiftool could not apply exits 0 and reports the file as unchanged.
+    // A write ExifTool could not apply exits 0 and reports the file as unchanged.
     private static string UnchangedWriteStub(string dir) =>
         TempDirectoryFixture.WriteExifToolStub(
             dir,
@@ -3354,7 +3390,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.GifFile), gif);
             (await GetImageHashAsync(gif)).Should().BeNull();
 
-            // Rows without an image hash, as a format exiftool cannot hash leaves them
+            // Rows without an image hash, as a format ExifTool cannot hash leaves them
             await using Database db = new(dbPath);
             await db.InitializeAsync(TestContext.Current.CancellationToken);
             await db.InsertAsync(
@@ -4041,7 +4077,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             );
 
             organized.Should().Be(1);
-            // The name keeps the extension, which exiftool needs to write a RAW file as its own type.
+            // The name keeps the extension, which ExifTool needs to write a RAW file as its own type.
             (await File.ReadAllLinesAsync(listing, TestContext.Current.CancellationToken))
                 .Should()
                 .Equal(".photocleaner-photo.jpg");
