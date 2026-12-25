@@ -190,7 +190,11 @@ internal sealed class RunReport(string command, CommandLine.Options options)
         await MediaUtilities
             .EnsureImageHashSupportAsync(killToken, cancellationToken)
             .ConfigureAwait(false);
-        if (Directory.Exists(options.Report.FullName))
+        // Creating the folder of a path that ends in a separator would create the path itself.
+        if (
+            Path.EndsInDirectorySeparator(options.Report.FullName)
+            || Directory.Exists(options.Report.FullName)
+        )
         {
             throw new InvalidOperationException(
                 $"The report path '{options.Report.FullName}' is a directory."

@@ -2200,10 +2200,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             string filePath = Path.Combine(workDir, "processed", "IMG_1234.jpg");
             _ = Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
             File.Copy(original, filePath);
-            _ = await Cli.Wrap("exiftool")
-                .WithArguments(["-overwrite_original", "-XMP:Subject=extra", filePath])
-                .WithValidation(CommandResultValidation.None)
-                .ExecuteAsync(TestContext.Current.CancellationToken);
+            await TempDirectoryFixture.TagAsync(filePath, "-XMP:Subject=extra");
 
             await using Database db = new(dbPath);
             await db.InitializeAsync(TestContext.Current.CancellationToken);

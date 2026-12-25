@@ -486,8 +486,10 @@ Use it in a script rather than the log, whose text can change in any version.
 The document follows [`report.schema.json`](./PhotoCleaner/report.schema.json), which ships beside
 the executable in each release and in the Docker image.
 
-The report gets its name only once it is whole. A run that is stopped, or that exits `1`, writes no
-report and leaves an earlier one in place. So check the exit code before reading the file.
+A run that finishes writes the report, whether it exits `0` or `2`. An exit of `2` means that at least
+one entry is `Failed` or `Invalid`. The report gets its name only once it is whole. A run that is
+stopped, or that exits `1`, writes no report and leaves an earlier one in place. So check the exit code
+before reading the file.
 
 ```json
 {
@@ -530,7 +532,7 @@ a file more than once, and its one entry holds the final result.
 | `output` | The full path of the file the run leaves, or `null` when it leaves none. A failed file can have one, such as a moved file whose date was not written. |
 | `sha256` | The SHA-256 of the source as the run found it. It is `null` only for a file that could not be read. |
 | `sha1` | The SHA-1 of `output`, which Immich uses as its checksum. |
-| `image_hash` | The hash of the image data of `output`. It is `null` when ExifTool gives none, as for a type it cannot hash or an invalid file. |
+| `image_hash` | The hash of the image data of `output`. It is `null` when ExifTool gives none, as for a type it cannot hash or an invalid file. It is also `null` when ExifTool never read the file, as for an ignored one. |
 | `date` | The creation date the run found or was given, with no time zone. `import` files the output under it. The output itself can lack it, as with `MetadataNotWritten`, a failed file, or a year too early for its type. It is `null` when there is none, or when the result was known before the date was read. |
 | `date_source` | Where `date` came from: `Embedded`, `FileName`, `Folder`, or `Option` for `--date`. |
 | `warnings` | Codes for what the run warned about, see below. |
@@ -539,7 +541,7 @@ a file more than once, and its one entry holds the final result.
 | --------- | -------- |
 | `Imported` | `New` |
 | `Unchanged` | `NothingToDo` |
-| `Modified` | `Renamed`, or `Converted` for a file that was also renamed |
+| `Modified` | `Converted`, or `Renamed` for a file that was only renamed |
 | `Deleted` | `ShortClip`, `LivePhotoVideo`, `TrashedByFileHash`, `TrashedByImageHash` |
 | `Skipped` | `CopyByFileHash`, `CopyByImageHash`, `CopyInLibrary`, `CopyInSkipDatabase`, `AlreadyProcessed`, `MissingFile` |
 | `TrashedInImmich` | `TrashedByFileHash`, `TrashedByImageHash` |

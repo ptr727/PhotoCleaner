@@ -711,25 +711,36 @@ public sealed class RunReportTests(TempDirectoryFixture fixture)
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Import_ReportPathCannotBeWritten_StopsBeforeAnyFile(bool isDirectory)
+    [InlineData("import", "a folder")]
+    [InlineData("import", "a file as its folder")]
+    [InlineData("import", "a trailing slash")]
+    [InlineData("process", "a folder")]
+    [InlineData("process", "a file as its folder")]
+    [InlineData("process", "a trailing slash")]
+    public async Task Run_ReportPathCannotBeWritten_StopsBeforeAnyFile(string command, string path)
     {
-        _ = Add(TempDirectoryFixture.SmallJpegFile, "photo.jpg");
+        string photo = Add(TempDirectoryFixture.SmallJpegFile, "photo.JPG");
         string reports = Path.GetDirectoryName(ReportPath)!;
-        if (isDirectory)
+        string[] arguments = command == "import" ? ImportArguments : ProcessArguments;
+        switch (path)
         {
-            _ = Directory.CreateDirectory(ReportPath);
-        }
-        else
-        {
-            await File.WriteAllTextAsync(reports, "a file in place of the folder", Token);
+            case "a folder":
+                _ = Directory.CreateDirectory(ReportPath);
+                break;
+            case "a file as its folder":
+                await File.WriteAllTextAsync(reports, "a file in place of the folder", Token);
+                break;
+            default:
+                arguments[^1] = reports + Path.DirectorySeparatorChar;
+                break;
         }
 
-        int exitCode = await InvokeAsync([.. ImportArguments]);
+        int exitCode = await InvokeAsync(arguments);
 
         exitCode.Should().Be(ExitCode.Error);
         Directory.Exists(Library).Should().BeFalse();
+        // A process run would lowercase the extension.
+        Directory.GetFiles(Media).Should().Equal(photo);
     }
 
     // -- Helpers ---------------------------------------------------------------

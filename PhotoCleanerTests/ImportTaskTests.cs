@@ -1311,10 +1311,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
     }
 
     private static Task SetXmpSubjectAsync(string filePath, string tag) =>
-        Cli.Wrap("exiftool")
-            .WithArguments(["-overwrite_original", $"-XMP:Subject={tag}", filePath])
-            .WithValidation(CommandResultValidation.None)
-            .ExecuteAsync();
+        TempDirectoryFixture.TagAsync(filePath, $"-XMP:Subject={tag}");
 
     // -- tagPath: sub-path tokens applied as XMP:Subject ----------------------
 
