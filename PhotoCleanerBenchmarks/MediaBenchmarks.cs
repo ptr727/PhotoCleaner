@@ -130,5 +130,6 @@ public class MediaBenchmarks : IAsyncDisposable
     }
 
     [Benchmark]
-    public async Task<bool> DbRead() => await _database.Sha256ExistsAsync(_preInsertedHash);
+    public async Task<string?> DbRead() =>
+        await _database.FindPathBySha256Async(_preInsertedHash, string.Empty);
 }

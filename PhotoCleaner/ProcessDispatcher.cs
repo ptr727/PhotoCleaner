@@ -12,13 +12,14 @@ internal sealed record ProcessTotals(
 
 internal sealed class ProcessDispatcher(
     int threads,
-    Func<string, CancellationToken, Task<ProcessTask.ProcessOutcome>> processFile
+    Func<string, FileTrace, CancellationToken, Task<ProcessTask.ProcessOutcome>> processFile,
+    RunReport? report = null
 )
 {
     // A misnamed transport stream with LATM audio takes four: a rename, an MKV remux, an MP4 remux, and the final check.
     internal const int MaxPasses = 10;
 
-    private readonly record struct QueuedFile(string Path, int Pass);
+    private readonly record struct QueuedFile(string Path, FileTrace Trace, int Pass);
 
     private readonly int[] _counts = new int[Enum.GetValues<ProcessTask.ProcessResult>().Length];
 
@@ -30,12 +31,13 @@ internal sealed class ProcessDispatcher(
             : -1
     );
 
+    // Takes each file as the path to start from and its trace.
     internal async Task<ProcessTotals> ExecuteAsync(
-        IEnumerable<string> fileNames,
+        IEnumerable<KeyValuePair<string, FileTrace>> files,
         CancellationToken cancellationToken
     )
     {
-        List<QueuedFile> queue = [.. fileNames.Select(fileName => new QueuedFile(fileName, 1))];
+        List<QueuedFile> queue = [.. files.Select(file => new QueuedFile(file.Key, file.Value, 1))];
         while (queue.Count > 0)
         {
             Log.Information("Processing {FileCount} files", queue.Count);
@@ -86,45 +88,90 @@ internal sealed class ProcessDispatcher(
         CancellationToken cancellationToken
     )
     {
-        SortedDictionary<string, int> pending = [with(s_groupOrder)];
+        SortedDictionary<string, QueuedFile> pending = [with(s_groupOrder)];
         foreach (QueuedFile file in group)
         {
-            pending[file.Path] = file.Pass;
+            pending[file.Path] = file;
         }
 
         while (pending.Count > 0)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            (string fileName, int pass) = pending.First();
+            (string fileName, QueuedFile file) = pending.First();
             _ = pending.Remove(fileName);
 
-            string? rerunPath = await ExecuteFileAsync(fileName, cancellationToken)
+            ProcessTask.ProcessOutcome outcome = await ExecuteFileAsync(
+                    fileName,
+                    file.Trace,
+                    cancellationToken
+                )
                 .ConfigureAwait(false);
-            if (rerunPath is null)
+            if (outcome.RerunPath is not { } rerunPath)
             {
+                await CompleteAsync(file.Trace, outcome, cancellationToken).ConfigureAwait(false);
                 continue;
             }
 
-            if (pass >= MaxPasses)
+            if (file.Pass >= MaxPasses)
             {
                 Log.Error(
                     "Stopped after {PassCount} passes, every one changed the file: '{FilePath}'",
-                    pass,
+                    file.Pass,
                     rerunPath
                 );
                 Record(ProcessTask.ProcessResult.Failure);
+                await CompleteAsync(
+                        file.Trace,
+                        new(ProcessTask.ProcessResult.Failure, ReportReason.TooManyPasses),
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
             }
             else if (
                 string.Equals(GetGroupKey(rerunPath), group.Key, StringComparison.OrdinalIgnoreCase)
             )
             {
-                pending[rerunPath] = pass + 1;
+                pending[rerunPath] = new(rerunPath, file.Trace, file.Pass + 1);
             }
             else
             {
-                otherStems.Add(new(rerunPath, pass + 1));
+                otherStems.Add(new(rerunPath, file.Trace, file.Pass + 1));
             }
         }
+    }
+
+    private Task CompleteAsync(
+        FileTrace trace,
+        ProcessTask.ProcessOutcome outcome,
+        CancellationToken cancellationToken
+    )
+    {
+        // A pass with nothing left to do ends a file that was changed before it.
+        // An unsupported file can have been renamed too, since that is how case variants are told apart.
+        ReportReason reason = outcome.Reason
+            is ReportReason.NothingToDo
+                or ReportReason.AlreadyProcessed
+                or ReportReason.UnsupportedExtension
+            ? trace.Change ?? outcome.Reason
+            : outcome.Reason;
+        ReportOutcome reported =
+            reason is ReportReason.Renamed or ReportReason.Converted ? ReportOutcome.Modified
+            : reason is ReportReason.MissingFile ? ReportOutcome.Skipped
+            : outcome.Result switch
+            {
+                ProcessTask.ProcessResult.Success => ReportOutcome.Unchanged,
+                ProcessTask.ProcessResult.Failure => ReportOutcome.Failed,
+                ProcessTask.ProcessResult.Deleted => ReportOutcome.Deleted,
+                ProcessTask.ProcessResult.Reprocess => ReportOutcome.Modified,
+                ProcessTask.ProcessResult.Modified => ReportOutcome.Modified,
+                ProcessTask.ProcessResult.UnknownExtension => ReportOutcome.Ignored,
+                ProcessTask.ProcessResult.Skipped => ReportOutcome.Skipped,
+                ProcessTask.ProcessResult.Invalid => ReportOutcome.Invalid,
+                _ => throw new NotImplementedException(),
+            };
+        return report is null
+            ? Task.CompletedTask
+            : report.CompleteAsync(trace, reported, reason, outcome.Match, cancellationToken);
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
@@ -132,18 +179,23 @@ internal sealed class ProcessDispatcher(
         "CA1031:Do not catch general exception types",
         Justification = "Per-file catch-all logs the file path and continues processing remaining files"
     )]
-    private async Task<string?> ExecuteFileAsync(
+    private async Task<ProcessTask.ProcessOutcome> ExecuteFileAsync(
         string fileName,
+        FileTrace trace,
         CancellationToken cancellationToken
     )
     {
         Log.Information("Processing '{FilePath}'", fileName);
         try
         {
-            ProcessTask.ProcessOutcome outcome = await processFile(fileName, cancellationToken)
+            ProcessTask.ProcessOutcome outcome = await processFile(
+                    fileName,
+                    trace,
+                    cancellationToken
+                )
                 .ConfigureAwait(false);
             Record(outcome.Result);
-            return outcome.RerunPath;
+            return outcome;
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -156,6 +208,8 @@ internal sealed class ProcessDispatcher(
             // Matching the exception alone keeps a permission error out of this branch.
             // Information rather than debug, so the run records why the file is gone.
             Log.Information("File no longer exists during processing: '{FilePath}'", fileName);
+            trace.Output = null;
+            return new(ProcessTask.ProcessResult.Success, ReportReason.MissingFile);
         }
         catch (OperationCanceledException)
         {
@@ -165,9 +219,8 @@ internal sealed class ProcessDispatcher(
         {
             Log.Error(ex, "Failed to process '{FilePath}'", fileName);
             Record(ProcessTask.ProcessResult.Failure);
+            return new(ProcessTask.ProcessResult.Failure, ReportReason.UnexpectedError);
         }
-
-        return null;
     }
 
     private void Record(ProcessTask.ProcessResult result) =>

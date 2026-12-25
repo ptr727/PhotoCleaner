@@ -1,0 +1,296 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PhotoCleaner run report",
+  "description": "Written by the import and process commands with the report option.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "tool_version",
+    "command",
+    "options",
+    "files"
+  ],
+  "properties": {
+    "schema_version": {
+      "description": "Version of this schema. A change that can break a reader raises the first number, and an addition raises the second.",
+      "type": "string",
+      "enum": [
+        "1.0"
+      ]
+    },
+    "tool_version": {
+      "type": "string"
+    },
+    "command": {
+      "type": "string",
+      "enum": [
+        "import",
+        "process"
+      ]
+    },
+    "options": {
+      "description": "The options of the run by their command line names, without the log options and the report path. One that was not given holds its default, or null where it has none.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "dryrun",
+        "threads",
+        "deleteempty",
+        "datepath",
+        "db",
+        "rehash",
+        "trashdb",
+        "imagehash"
+      ],
+      "properties": {
+        "path": {
+          "description": "The media directory, as a full path.",
+          "type": "string"
+        },
+        "dryrun": {
+          "description": "True when the run changed no media file, so the entries say what a run would do.",
+          "type": "boolean"
+        },
+        "threads": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "deleteempty": {
+          "type": "boolean"
+        },
+        "datepath": {
+          "type": "boolean"
+        },
+        "db": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rehash": {
+          "type": "boolean"
+        },
+        "trashdb": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "imagehash": {
+          "type": "boolean"
+        },
+        "outpath": {
+          "description": "Import only, as a full path.",
+          "type": "string"
+        },
+        "format": {
+          "description": "Import only.",
+          "type": "string"
+        },
+        "move": {
+          "description": "Import only.",
+          "type": "boolean"
+        },
+        "tagpath": {
+          "description": "Import only.",
+          "type": "boolean"
+        },
+        "tags": {
+          "description": "Import only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "date": {
+          "description": "Import only.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "failunwritable": {
+          "description": "Import only.",
+          "type": "boolean"
+        },
+        "skipdb": {
+          "description": "Import only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "skipbackup": {
+          "description": "Process only.",
+          "type": "boolean"
+        },
+        "duration": {
+          "description": "Process only, in seconds.",
+          "type": "number"
+        },
+        "reprocess": {
+          "description": "Process only.",
+          "type": "boolean"
+        }
+      }
+    },
+    "files": {
+      "description": "One entry for each source file, sorted by source.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/file"
+      }
+    }
+  },
+  "definitions": {
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "outcome",
+        "reason",
+        "match",
+        "output",
+        "sha256",
+        "sha1",
+        "image_hash",
+        "date",
+        "date_source",
+        "warnings"
+      ],
+      "properties": {
+        "source": {
+          "description": "Path of the source file below the path option, with forward slashes. Each source has one entry.",
+          "type": "string"
+        },
+        "outcome": {
+          "description": "What happened to the file.",
+          "type": "string",
+          "enum": [
+            "Imported",
+            "Unchanged",
+            "Modified",
+            "Deleted",
+            "Skipped",
+            "TrashedInImmich",
+            "Ignored",
+            "Invalid",
+            "Failed"
+          ]
+        },
+        "reason": {
+          "description": "The rule that decided the outcome.",
+          "type": "string",
+          "enum": [
+            "New",
+            "NothingToDo",
+            "Renamed",
+            "Converted",
+            "ShortClip",
+            "LivePhotoVideo",
+            "TrashedByFileHash",
+            "TrashedByImageHash",
+            "CopyByFileHash",
+            "CopyByImageHash",
+            "CopyInLibrary",
+            "CopyInSkipDatabase",
+            "AlreadyProcessed",
+            "MissingFile",
+            "UnsupportedExtension",
+            "ValidationErrors",
+            "TransferFailed",
+            "UnwritableType",
+            "MetadataWriteFailed",
+            "SourceNotDeleted",
+            "StreamLost",
+            "DeleteFailed",
+            "TooManyPasses",
+            "UnexpectedError"
+          ]
+        },
+        "match": {
+          "description": "Full path of the file that decided the outcome, which is the file a copy equals or the still of a Live Photo video.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "output": {
+          "description": "Full path of the file after the run, or null when the run left none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sha256": {
+          "description": "SHA-256 of the source file before the run changed it.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "sha1": {
+          "description": "SHA-1 of the output.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "image_hash": {
+          "description": "SHA-256 of the image data of the output, as ExifTool computes it.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "date": {
+          "description": "Capture date and time as recorded, without an offset.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}$"
+        },
+        "date_source": {
+          "description": "Where the date came from, or null without a date.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "Embedded",
+            "FileName",
+            "Folder",
+            "Option",
+            null
+          ]
+        },
+        "warnings": {
+          "description": "What the run could not do or decide for this file, in a fixed order.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "Undated",
+              "NameTaken",
+              "MetadataUnreadable",
+              "MetadataNotWritten",
+              "StreamLeftOut",
+              "UnconfirmedLivePhoto",
+              "LongLiveVideo",
+              "NewDngVersion"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

@@ -15,25 +15,34 @@ public class ProcessDispatcherTests
     {
         internal ConcurrentQueue<string> Calls { get; } = new();
 
-        internal Task<ProcessOutcome> ProcessAsync(string file, CancellationToken token)
+        internal Task<ProcessOutcome> ProcessAsync(
+            string file,
+            FileTrace trace,
+            CancellationToken token
+        )
         {
             token.ThrowIfCancellationRequested();
+            trace.SourcePath.Should().NotBeEmpty();
             Calls.Enqueue(Path.GetFileName(file));
-            return Task.FromResult(
-                outcomeFor?.Invoke(Path.GetFileName(file)) ?? new(ProcessResult.Success)
-            );
+            return Task.FromResult(outcomeFor?.Invoke(Path.GetFileName(file)) ?? Success);
         }
     }
 
+    private static ProcessOutcome Success { get; } =
+        new(ProcessResult.Success, ReportReason.NothingToDo);
+
     private static ProcessOutcome Rerun(string name) =>
-        new(ProcessResult.Reprocess, InFolder(name));
+        new(ProcessResult.Reprocess, ReportReason.Renamed, InFolder(name));
+
+    private static KeyValuePair<string, FileTrace> Traced(string name) =>
+        new(InFolder(name), new FileTrace(InFolder(name)));
 
     private static Task<ProcessTotals> RunAsync(
-        Func<string, CancellationToken, Task<ProcessOutcome>> processFile,
+        Func<string, FileTrace, CancellationToken, Task<ProcessOutcome>> processFile,
         params string[] names
     ) =>
         new ProcessDispatcher(4, processFile).ExecuteAsync(
-            names.Select(InFolder),
+            names.Select(Traced),
             TestContext.Current.CancellationToken
         );
 
@@ -80,7 +89,7 @@ public class ProcessDispatcherTests
             {
                 "clip.avi" => Rerun("clip_1.mp4"),
                 "clip_1.mp4" => Rerun("clip_1_1.mov"),
-                "clip_1_1.mov" => new(ProcessResult.Deleted),
+                "clip_1_1.mov" => new(ProcessResult.Deleted, ReportReason.ShortClip),
                 _ => null,
             }
         );
@@ -122,7 +131,7 @@ public class ProcessDispatcherTests
         );
 
         _ = await RunAsync(
-            async (file, token) =>
+            async (file, trace, token) =>
             {
                 string stem = Path.GetFileNameWithoutExtension(file);
                 if (!running.TryAdd(stem, 0))
@@ -136,7 +145,7 @@ public class ProcessDispatcherTests
                 await bothStemsRunning.Task.WaitAsync(TimeSpan.FromSeconds(30), token);
                 await Task.Yield();
                 _ = running.TryRemove(stem, out _);
-                return new(ProcessResult.Success);
+                return Success;
             },
             "a.jpg",
             "A.png",
@@ -155,14 +164,16 @@ public class ProcessDispatcherTests
         ConcurrentQueue<string> calls = new();
 
         ProcessTotals totals = await RunAsync(
-            (file, _) =>
+            (file, _, _) =>
             {
                 calls.Enqueue(Path.GetFileName(file));
                 return Path.GetExtension(file) switch
                 {
                     ".dng" => throw new IOException("constructed failure"),
                     ".heic" => throw new FileNotFoundException("constructed absence"),
-                    _ => Task.FromResult(new ProcessOutcome(ProcessResult.Invalid)),
+                    _ => Task.FromResult(
+                        new ProcessOutcome(ProcessResult.Invalid, ReportReason.ValidationErrors)
+                    ),
                 };
             },
             "IMG.dng",
@@ -181,15 +192,15 @@ public class ProcessDispatcherTests
             TestContext.Current.CancellationToken
         );
         ConcurrentQueue<string> calls = new();
-        ProcessDispatcher dispatcher = new(1, async (file, _) =>
+        ProcessDispatcher dispatcher = new(1, async (file, _, _) =>
         {
             calls.Enqueue(Path.GetFileName(file));
             await stop.CancelAsync();
-            return new(ProcessResult.Success);
+            return Success;
         });
 
         Func<Task> act = () =>
-            dispatcher.ExecuteAsync([InFolder("IMG.dng"), InFolder("IMG.jpg")], stop.Token);
+            dispatcher.ExecuteAsync([Traced("IMG.dng"), Traced("IMG.jpg")], stop.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
         calls.Should().Equal("IMG.dng");

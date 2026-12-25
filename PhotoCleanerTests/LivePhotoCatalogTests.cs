@@ -1,4 +1,3 @@
-using CliWrap;
 using Microsoft.Data.Sqlite;
 using PhotoCleaner;
 using Serilog.Events;
@@ -131,12 +130,13 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             );
             File.Move(heifPath, heicPath);
 
-            (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult result, _, _, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(videoPath),
                 db,
                 null,
                 new ProcessRunState(),
+                new FileTrace(videoPath),
                 CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
@@ -259,10 +259,7 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), first);
             File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), second);
             File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallPngFile), other);
-            _ = await Cli.Wrap("exiftool")
-                .WithArguments(["-overwrite_original", "-Comment=edited metadata", second])
-                .WithValidation(CommandResultValidation.None)
-                .ExecuteAsync(TestContext.Current.CancellationToken);
+            await TempDirectoryFixture.TagAsync(second, "-Comment=edited metadata");
             await using Database db = new(Path.Combine(workDir, "photos.db"));
             await db.InitializeAsync(TestContext.Current.CancellationToken);
             IndexTask task = CreateIndexTask(workDir, db);
@@ -326,12 +323,13 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             File.Move(stalePath, videoPath);
 
             // Act
-            (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult result, _, _, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(videoPath),
                 db,
                 null,
                 new ProcessRunState(),
+                new FileTrace(videoPath),
                 CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
@@ -372,21 +370,23 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             );
 
             // Act
-            (ProcessTask.ProcessResult stillResult, _) = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult stillResult, _, _, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(stillPath),
                 db,
                 trashDb,
                 new ProcessRunState(),
+                new FileTrace(stillPath),
                 CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
-            (ProcessTask.ProcessResult videoResult, _) = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult videoResult, _, _, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(videoPath),
                 db,
                 trashDb,
                 new ProcessRunState(),
+                new FileTrace(videoPath),
                 CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
@@ -421,12 +421,13 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             await cataloged.InitializeAsync(TestContext.Current.CancellationToken);
 
             // Act - judged with no still row, then after the catalog batch phase one runs
-            (ProcessTask.ProcessResult before, _) = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult before, _, _, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(videoPath),
                 uncataloged,
                 null,
                 new ProcessRunState(),
+                new FileTrace(videoPath),
                 CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
@@ -434,12 +435,13 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
                 [videoPath, stillPath],
                 TestContext.Current.CancellationToken
             );
-            (ProcessTask.ProcessResult after, _) = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult after, _, _, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(videoPath),
                 cataloged,
                 null,
                 new ProcessRunState(),
+                new FileTrace(videoPath),
                 CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
@@ -474,12 +476,13 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             );
 
             // Act
-            (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult result, _, _, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(videoPath),
                 db,
                 null,
                 new ProcessRunState(),
+                new FileTrace(videoPath),
                 CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
@@ -560,18 +563,9 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             await CreateVideoAsync(videoPath, "uuid-order");
             string taggedPath = Path.Combine(workDir, "tagged.mp4");
             await CreateStillAsync(taggedPath, "uuid-order");
-            byte[] still = await File.ReadAllBytesAsync(
-                taggedPath,
-                TestContext.Current.CancellationToken
-            );
-            File.Delete(taggedPath);
-            // The major brand at offset 8 is what makes exiftool report HEIC
-            "heic"u8.CopyTo(still.AsSpan(8));
-            await File.WriteAllBytesAsync(
-                Path.Combine(workDir, stillName),
-                still,
-                TestContext.Current.CancellationToken
-            );
+            await TempDirectoryFixture.SetHeicBrandAsync(taggedPath);
+            // ExifTool writes no tag to a video under a name such as .png.
+            File.Move(taggedPath, Path.Combine(workDir, stillName));
 
             int exitCode = await new ProcessCommand(
                 CreateOptions(workDir, null),
@@ -665,12 +659,13 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
                 }
 
                 // Act
-                (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
+                (ProcessTask.ProcessResult result, _, _, _) = await ProcessTask.ExecuteAsync(
                     options,
                     new FileInfo(videoPath),
                     useDatabase ? db : null,
                     null,
                     new ProcessRunState(),
+                    new FileTrace(videoPath),
                     CancellationToken.None,
                     TestContext.Current.CancellationToken
                 );
@@ -720,11 +715,7 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
 
         if (arguments.Count > 0)
         {
-            // ExifTool may exit with code 1 for warnings, so suppress validation.
-            _ = await Cli.Wrap("exiftool")
-                .WithArguments([.. arguments, "-overwrite_original", path])
-                .WithValidation(CommandResultValidation.None)
-                .ExecuteAsync(TestContext.Current.CancellationToken);
+            await TempDirectoryFixture.TagAsync(path, [.. arguments]);
         }
     }
 

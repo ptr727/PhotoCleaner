@@ -18,6 +18,14 @@
     <InternalsVisibleTo Include="PhotoCleanerBenchmarks" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Ships beside the executable in every release and in the Docker image, so a reader can check a report against it. -->
+    <Content
+      Include="report.schema.json"
+      CopyToOutputDirectory="PreserveNewest"
+      ExcludeFromSingleFile="true"
+    />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="CliWrap" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <!-- Direct reference overrides the vulnerable transitive SQLitePCLRaw (GHSA-2m69-gcr7-jv3q); version in Directory.Packages.props -->

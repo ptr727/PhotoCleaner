@@ -9,6 +9,7 @@ internal sealed class ProcessTask(
     Database? database,
     TrashDatabase? trashDatabase,
     ProcessRunState runState,
+    FileTrace trace,
     CancellationToken killToken,
     CancellationToken cancellationToken
 )
@@ -26,7 +27,13 @@ internal sealed class ProcessTask(
     }
 
     // The rerun path is set only for a reprocess, and names the file the next pass starts from.
-    internal sealed record ProcessOutcome(ProcessResult Result, string? RerunPath = null);
+    // The match is the file that decided the result, such as the still of a Live Photo video.
+    internal sealed record ProcessOutcome(
+        ProcessResult Result,
+        ReportReason Reason,
+        string? RerunPath = null,
+        string? Match = null
+    );
 
     // The open database and the file's row key travel together, so a step cannot hold one without the other.
     private sealed record CatalogEntry(Database Database, string Sha256);
@@ -77,6 +84,7 @@ internal sealed class ProcessTask(
         Database? database,
         TrashDatabase? trashDatabase,
         ProcessRunState runState,
+        FileTrace trace,
         CancellationToken killToken,
         CancellationToken cancellationToken
     )
@@ -87,6 +95,7 @@ internal sealed class ProcessTask(
             database,
             trashDatabase,
             runState,
+            trace,
             killToken,
             cancellationToken
         );
@@ -99,7 +108,8 @@ internal sealed class ProcessTask(
         if (!fileInfo.Exists)
         {
             Log.Warning("Skipping file that no longer exists: '{FilePath}'", fileInfo.FullName);
-            return new(ProcessResult.Success);
+            trace.Output = null;
+            return new(ProcessResult.Success, ReportReason.MissingFile);
         }
 
         // Skip non-media files
@@ -107,7 +117,7 @@ internal sealed class ProcessTask(
         {
             Log.Warning("Skipping non-media file: '{FilePath}'", fileInfo.FullName);
             runState.SkippedExtensions.Track(fileInfo.Extension);
-            return new(ProcessResult.UnknownExtension);
+            return new(ProcessResult.UnknownExtension, ReportReason.UnsupportedExtension);
         }
 
         // Hash file before any modification for DB deduplication
@@ -124,6 +134,16 @@ internal sealed class ProcessTask(
                 .IndexFileAsync(fileInfo.FullName, cancellationToken)
                 .ConfigureAwait(false);
             catalogEntry = new(database, sha256);
+            trace.SetHashes(sha256, sha1);
+            string? imageHash =
+                options.ImageHash || options.Report is not null
+                    ? (
+                        await database
+                            .GetByPathAsync(fileInfo.FullName, cancellationToken)
+                            .ConfigureAwait(false)
+                    )?.ImageHash
+                    : null;
+            trace.SetImageHash(imageHash);
             Log.Debug(
                 "File '{FilePath}' has pre-process SHA-256 '{Sha256}'",
                 fileInfo.FullName,
@@ -133,22 +153,14 @@ internal sealed class ProcessTask(
             // Deletes files whose SHA-1 matches an asset already trashed in Immich.
             // Pruning here costs nothing, since every file is being touched anyway.
             // The deletion is persisted so re-runs are no-ops.
-            if (trashDatabase is not null)
+            if (
+                trashDatabase is not null
+                && await TryDeleteIfTrashedAsync(sha1, options.ImageHash ? imageHash : null)
+                    .ConfigureAwait(false)
+                    is { } trashResult
+            )
             {
-                string? imageHash = options.ImageHash
-                    ? (
-                        await database
-                            .GetByPathAsync(fileInfo.FullName, cancellationToken)
-                            .ConfigureAwait(false)
-                    )?.ImageHash
-                    : null;
-                if (
-                    await TryDeleteIfTrashedAsync(sha1, imageHash).ConfigureAwait(false) is
-                    { } trashResult
-                )
-                {
-                    return trashResult;
-                }
+                return trashResult;
             }
 
             if (status == IndexStatus.Unchanged && wasProcessed && !options.Reprocess)
@@ -158,21 +170,45 @@ internal sealed class ProcessTask(
                     fileInfo.FullName,
                     sha256
                 );
-                return new(ProcessResult.Skipped);
+                return new(ProcessResult.Skipped, ReportReason.AlreadyProcessed);
             }
+        }
+        else if (options.Report is not null)
+        {
+            (string sha256, string sha1) = await Database
+                .ComputeHashesAsync(fileInfo.FullName, cancellationToken)
+                .ConfigureAwait(false);
+            trace.SetHashes(sha256, sha1);
         }
 
         // Get exiftool info
-        ExifToolJson metadata = await MediaUtilities
-            .GetExifToolJsonAsync(fileInfo.FullName, killToken, cancellationToken)
-            .ConfigureAwait(false)
+        // A database already holds the image data hash, so only a report without one reads it here.
+        bool readImageHash = database is null && options.Report is not null;
+        ExifToolJson metadata = await (
+            readImageHash
+                ? MediaUtilities.GetCatalogExifToolJsonAsync(
+                    fileInfo.FullName,
+                    killToken,
+                    cancellationToken
+                )
+                : MediaUtilities.GetExifToolJsonAsync(
+                    fileInfo.FullName,
+                    killToken,
+                    cancellationToken
+                )
+        ).ConfigureAwait(false)
             ?? throw new InvalidOperationException(
                 $"exiftool returned no metadata for '{fileInfo.FullName}'"
             );
+        if (readImageHash)
+        {
+            trace.SetImageHash(FileMetadata.FromExifTool(metadata)?.ImageHash);
+        }
+        trace.SetDate(metadata.GetDate(), ReportDateSource.Embedded);
 
         if (!CheckExifToolValidation(metadata))
         {
-            return new(ProcessResult.Invalid);
+            return new(ProcessResult.Invalid, ReportReason.ValidationErrors);
         }
 
         // Each step returns null to pass the file on, and the first outcome ends the pass.
@@ -190,7 +226,8 @@ internal sealed class ProcessTask(
         // The preview went on past the rename, so a deletion or a conversion counts first.
         if (options.DryRun && HasCapitalInExtension())
         {
-            return new(ProcessResult.Modified);
+            trace.SetRenamed(PreviewName(LowercasedName(CurrentName)));
+            return new(ProcessResult.Modified, ReportReason.Renamed);
         }
 
         // Record terminal results in DB so re-runs skip already processed files
@@ -206,13 +243,15 @@ internal sealed class ProcessTask(
                 .ConfigureAwait(false);
         }
 
-        return new(ProcessResult.Success);
+        return new(ProcessResult.Success, ReportReason.NothingToDo);
     }
 
     private async Task<ProcessOutcome?> TryDeleteIfTrashedAsync(string sha1, string? imageHash)
     {
+        ReportReason reason;
         if (await trashDatabase!.Sha1ExistsAsync(sha1, cancellationToken).ConfigureAwait(false))
         {
+            reason = ReportReason.TrashedByFileHash;
             Log.Information(
                 "Deleting file trashed in Immich '{FilePath}' with SHA-1 '{Sha1}'",
                 fileInfo.FullName,
@@ -225,6 +264,7 @@ internal sealed class ProcessTask(
                 .ConfigureAwait(false)
         )
         {
+            reason = ReportReason.TrashedByImageHash;
             Log.Information(
                 "Deleting file trashed in Immich '{FilePath}' with image data hash '{ImageHash}'",
                 fileInfo.FullName,
@@ -238,20 +278,23 @@ internal sealed class ProcessTask(
 
         if (options.DryRun)
         {
-            return new(ProcessResult.Deleted);
+            trace.Output = null;
+            return new(ProcessResult.Deleted, reason);
         }
 
         if (MediaUtilities.TryDeleteFile(fileInfo.FullName) is { } failure)
         {
             Log.Error(failure, "Failed to delete trashed file: '{FilePath}'", fileInfo.FullName);
-            return new(ProcessResult.Failure);
+            return new(ProcessResult.Failure, ReportReason.DeleteFailed);
         }
+
+        trace.Output = null;
 
         // A later file taking this name must not read as this run's converted output.
         _ = runState.ConvertedOutputs.TryRemove(fileInfo.FullName, out _);
 
         // The row stays, since a Live video pairs against the cataloged ContentIdentifier of a deleted still.
-        return new(ProcessResult.Deleted);
+        return new(ProcessResult.Deleted, reason);
     }
 
     // Tools can go by the name, and mkvmerge can read an .MTS file as raw H.264 and lose its sound.
@@ -273,15 +316,14 @@ internal sealed class ProcessTask(
         }
 
         // Rename using lowercase extensions
-        string outputFile = Path.ChangeExtension(
-            fileInfo.FullName,
-            fileInfo.Extension.ToLowerInvariant()
-        );
-        outputFile = RenameToFreeName(fileInfo.FullName, outputFile);
+        string outputFile = RenameToFreeName(fileInfo.FullName, LowercasedName(fileInfo.FullName));
 
         // Queue renamed file for further processing
-        return ReProcess(outputFile);
+        return ReProcess(outputFile, ReportReason.Renamed);
     }
+
+    private static string LowercasedName(string fileName) =>
+        Path.ChangeExtension(fileName, Path.GetExtension(fileName).ToLowerInvariant());
 
     private bool HasCapitalInExtension() =>
         !string.Equals(
@@ -334,7 +376,9 @@ internal sealed class ProcessTask(
         );
         if (options.DryRun)
         {
-            return new(ProcessResult.Modified);
+            GetFileMediaExtension(CurrentName, out string currentBaseName, out _);
+            trace.SetRenamed(PreviewName(currentBaseName + expectedExtension));
+            return new(ProcessResult.Modified, ReportReason.Renamed);
         }
 
         // Rename extension to match exiftool's canonical extension
@@ -342,7 +386,7 @@ internal sealed class ProcessTask(
         string outputFile = RenameToFreeName(fileInfo.FullName, baseName + expectedExtension);
 
         // Queue renamed file for further processing
-        return ReProcess(outputFile);
+        return ReProcess(outputFile, ReportReason.Renamed);
     }
 
     private async Task<double> GetDurationAsync()
@@ -467,7 +511,7 @@ internal sealed class ProcessTask(
                 duration,
                 fileInfo.FullName
             );
-            return DeleteVideo();
+            return DeleteVideo(ReportReason.ShortClip);
         }
 
         if (MediaUtilities.IsMkv(fileInfo.Extension))
@@ -498,6 +542,7 @@ internal sealed class ProcessTask(
                 duration,
                 fileInfo.FullName
             );
+            _ = trace.Warnings.Add(ReportWarning.LongLiveVideo);
             return null;
         }
 
@@ -525,6 +570,7 @@ internal sealed class ProcessTask(
                 "Cannot confirm live photo pair, ContentIdentifier missing: '{FilePath}'",
                 fileInfo.FullName
             );
+            _ = trace.Warnings.Add(ReportWarning.UnconfirmedLivePhoto);
             return null;
         }
 
@@ -534,6 +580,7 @@ internal sealed class ProcessTask(
                 "ContentIdentifier mismatch, not a live photo pair: '{FilePath}'",
                 fileInfo.FullName
             );
+            _ = trace.Warnings.Add(ReportWarning.UnconfirmedLivePhoto);
             return null;
         }
 
@@ -543,7 +590,7 @@ internal sealed class ProcessTask(
             duration,
             fileInfo.FullName
         );
-        return DeleteVideo();
+        return DeleteVideo(ReportReason.LivePhotoVideo, companionPath);
     }
 
     private async Task<ProcessOutcome?> DeleteLiveVideoByCatalogAsync(
@@ -594,6 +641,7 @@ internal sealed class ProcessTask(
                 imagePath,
                 fileInfo.FullName
             );
+            _ = trace.Warnings.Add(ReportWarning.LongLiveVideo);
             return null;
         }
 
@@ -603,17 +651,18 @@ internal sealed class ProcessTask(
             imagePath,
             fileInfo.FullName
         );
-        return DeleteVideo();
+        return DeleteVideo(ReportReason.LivePhotoVideo, imagePath);
     }
 
-    private ProcessOutcome DeleteVideo()
+    private ProcessOutcome DeleteVideo(ReportReason reason, string? match = null)
     {
         if (!options.DryRun)
         {
             CullFile();
         }
 
-        return new(ProcessResult.Deleted);
+        trace.Output = null;
+        return new(ProcessResult.Deleted, reason, Match: match);
     }
 
     // An output converted earlier in this run keeps its original in a backup, so it needs no backup of its own.
@@ -767,24 +816,35 @@ internal sealed class ProcessTask(
             // Nothing to do
             return null;
         }
-        if (options.DryRun)
-        {
-            return new(ProcessResult.Modified);
-        }
-
-        // A re-encode needs no probe to be chosen, so a dry run has made none.
-        if (outputExtension != MediaUtilities.StillOutputExtension)
+        string requestedFile = Path.ChangeExtension(fileInfo.FullName, outputExtension);
+        // A re-encode needs no probe to be chosen, so a dry run makes one only for its report.
+        if (
+            outputExtension != MediaUtilities.StillOutputExtension
+            && (!options.DryRun || options.Report is not null)
+        )
         {
             sourceStreams ??= await ProbeStreamsAsync(fileInfo.FullName).ConfigureAwait(false);
+            foreach (MediaStream stream in sourceStreams.Where(isLeftOut))
+            {
+                Log.Warning(
+                    "Leaving out a {CodecType} stream with codec '{CodecName}': '{FilePath}'",
+                    stream.CodecType,
+                    stream.CodecName,
+                    fileInfo.FullName
+                );
+                _ = trace.Warnings.Add(ReportWarning.StreamLeftOut);
+            }
         }
-        foreach (MediaStream stream in sourceStreams?.Where(isLeftOut) ?? [])
+
+        if (options.DryRun)
         {
-            Log.Warning(
-                "Leaving out a {CodecType} stream with codec '{CodecName}': '{FilePath}'",
-                stream.CodecType,
-                stream.CodecName,
-                fileInfo.FullName
-            );
+            // Only a report names the date that a run would write.
+            if (options.Report is not null && metadata.GetDate() is null)
+            {
+                _ = InferCreatedDate();
+            }
+            trace.SetConverted(PreviewName(Path.ChangeExtension(CurrentName, outputExtension)));
+            return new(ProcessResult.Modified, ReportReason.Converted);
         }
 
         DateTime sourceLastWriteTimeUtc = fileInfo.LastWriteTimeUtc;
@@ -849,7 +909,7 @@ internal sealed class ProcessTask(
                         converted,
                         fileInfo.FullName
                     );
-                    return new(ProcessResult.Failure);
+                    return new(ProcessResult.Failure, ReportReason.StreamLost);
                 }
             }
 
@@ -864,7 +924,7 @@ internal sealed class ProcessTask(
                     fileInfo.FullName,
                     failure
                 );
-                return new(ProcessResult.Failure);
+                return new(ProcessResult.Failure, ReportReason.MetadataWriteFailed);
             }
 
             // Restore original file's modified timestamp on the converted output
@@ -882,7 +942,7 @@ internal sealed class ProcessTask(
             try
             {
                 string target = runState.ReserveFreeName(
-                    Path.ChangeExtension(fileInfo.FullName, outputExtension),
+                    requestedFile,
                     MediaUtilities.ExistsIgnoringCase
                 );
                 reservedName = target;
@@ -897,6 +957,8 @@ internal sealed class ProcessTask(
                 }
                 RenameFile(tempFile, target);
                 outputFile = target;
+                WarnNameTaken(requestedFile, target);
+                trace.SetConverted(target);
             }
             catch
             {
@@ -921,7 +983,7 @@ internal sealed class ProcessTask(
                 await RecordConvertedOutputAsync(backupFile, outputFile).ConfigureAwait(false);
             }
 
-            return ReProcess(outputFile);
+            return ReProcess(outputFile, ReportReason.Converted);
         }
         finally
         {
@@ -972,6 +1034,7 @@ internal sealed class ProcessTask(
                 metadata.EXIFDNGVersion,
                 fileInfo.FullName
             );
+            _ = trace.Warnings.Add(ReportWarning.NewDngVersion);
         }
     }
 
@@ -1114,6 +1177,10 @@ internal sealed class ProcessTask(
             createdDate,
             fileInfo.FullName
         );
+        trace.SetDate(
+            ExifToolJson.ParseDate(createdDate)?.DateTime,
+            DateFromPath.FindSource(fileInfo.FullName)
+        );
         return createdDate;
     }
 
@@ -1150,10 +1217,10 @@ internal sealed class ProcessTask(
         }
     }
 
-    private static ProcessOutcome ReProcess(string fileName)
+    private static ProcessOutcome ReProcess(string fileName, ReportReason reason)
     {
         Log.Information("Queuing '{FilePath}' for further processing", fileName);
-        return new(ProcessResult.Reprocess, fileName);
+        return new(ProcessResult.Reprocess, reason, fileName);
     }
 
     internal static string GetBackupFileName(string fileName)
@@ -1207,12 +1274,35 @@ internal sealed class ProcessTask(
                 );
             }
             RenameFile(sourceFileName, freeFileName);
+            WarnNameTaken(targetFileName, freeFileName);
+            trace.SetRenamed(freeFileName);
         }
         finally
         {
             runState.ReleaseName(freeFileName);
         }
         return freeFileName;
+    }
+
+    // A dry run leaves a case variant under its old name, and the trace holds the name it would have by now.
+    private string CurrentName => trace.Output ?? fileInfo.FullName;
+
+    // The name stays reserved, so a dry run gives a later file the next free name as a live run would.
+    private string PreviewName(string targetFileName)
+    {
+        string freeFileName = runState.ReserveFreeName(targetFileName, candidate =>
+            IsNameTaken(CurrentName, candidate)
+        );
+        WarnNameTaken(targetFileName, freeFileName);
+        return freeFileName;
+    }
+
+    private void WarnNameTaken(string requestedName, string takenName)
+    {
+        if (!string.Equals(requestedName, takenName, StringComparison.Ordinal))
+        {
+            _ = trace.Warnings.Add(ReportWarning.NameTaken);
+        }
     }
 
     private static bool IsNameTaken(string sourceFileName, string targetFileName)
