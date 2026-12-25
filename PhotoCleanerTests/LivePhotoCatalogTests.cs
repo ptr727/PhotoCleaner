@@ -1,4 +1,3 @@
-using CliWrap;
 using Microsoft.Data.Sqlite;
 using PhotoCleaner;
 using Serilog.Events;
@@ -260,10 +259,7 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), first);
             File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), second);
             File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallPngFile), other);
-            _ = await Cli.Wrap("exiftool")
-                .WithArguments(["-overwrite_original", "-Comment=edited metadata", second])
-                .WithValidation(CommandResultValidation.None)
-                .ExecuteAsync(TestContext.Current.CancellationToken);
+            await TempDirectoryFixture.TagAsync(second, "-Comment=edited metadata");
             await using Database db = new(Path.Combine(workDir, "photos.db"));
             await db.InitializeAsync(TestContext.Current.CancellationToken);
             IndexTask task = CreateIndexTask(workDir, db);
