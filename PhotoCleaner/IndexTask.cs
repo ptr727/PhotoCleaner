@@ -109,8 +109,8 @@ internal sealed class IndexTask(
         return (IndexStatus.Unchanged, sha256, sha1, cached.IsProcessed);
     }
 
-    // A file exiftool cannot parse stays unread and is retried on the next catalog.
-    // A missing or too old exiftool is not caught, so the run fails instead of storing nothing.
+    // A file ExifTool cannot parse stays unread and is retried on the next catalog.
+    // A missing or too old ExifTool is not caught, so the run fails instead of storing nothing.
     private async Task<FileMetadata?> ReadMetadataAsync(
         string filePath,
         CancellationToken cancellationToken

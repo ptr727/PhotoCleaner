@@ -62,7 +62,7 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `TrashCommandTests.cs`: TrashCommand tests with mock HTTP handler
   - `DirectoryCleanerTests.cs`: DirectoryCleaner static helper tests
   - `VerifyTaskTests.cs`: Verify protocol parsing and script-contract tests
-  - `LivePhotoCatalogTests.cs`: Live Photo pairing through the catalog and the catalog columns, needs exiftool and ffmpeg
+  - `LivePhotoCatalogTests.cs`: Live Photo pairing through the catalog and the catalog columns, needs ExifTool and FFmpeg
   - `CatalogSchemaTests.cs`: In-place schema upgrade and metadata mapping tests, need no external tools
   - `LifetimeTests.cs`: Signals the built app while a stub tool runs, and as PID 1 in the locally built image
   - `ToolRunnerTests.cs`: How a child tool's exit reads with and without a stop
@@ -96,13 +96,13 @@ When `--db` is given, `ProcessCommand` first catalogs every media file under `--
 through `IndexTask`, then runs the per-file pipeline above. The second phase hits the size and
 mtime cache, so catalog metadata is read once. Hashes are computed once without `--rehash`. A video is therefore never judged before its still has
 been seen. Without `--db` there is no catalog phase and the pipeline runs as before.
-A new file costs two exiftool runs, one in the catalog and one in the pipeline, because parsed metadata is not carried across phases.
+A new file costs two ExifTool runs, one in the catalog and one in the pipeline, because parsed metadata is not carried across phases.
 
 ### Catalog Metadata Columns
 
 `IndexTask.IndexFileAsync` fills `content_identifier` and `image_hash` when it inserts a row or sees new content.
-It uses one exiftool run that returns the JSON metadata and the image data hash (`-ImageDataHash -api ImageHashType=SHA256`). `index` and `process` populate
-the columns through this path, and `import` fills them from its own metadata read. `verify` indexes without reading metadata, so it needs no exiftool and leaves its rows unread. With `--report`, `import` and `process` read the hash without a database too. Other metadata reads leave the hash flag out, since hashing the
+It uses one ExifTool run that returns the JSON metadata and the image data hash (`-ImageDataHash -api ImageHashType=SHA256`). `index` and `process` populate
+the columns through this path, and `import` fills them from its own metadata read. `verify` indexes without reading metadata, so it needs no ExifTool and leaves its rows unread. With `--report`, `import` and `process` read the hash without a database too. Other metadata reads leave the hash flag out, since hashing the
 image data costs extra I/O.
 
 - `metadata_read` separates "not read yet" from "read, tag absent". Rows from an older database
@@ -219,10 +219,10 @@ The trash database opens read-only and the process database opens read-write, or
 ```mermaid
 flowchart TD
   run["ProcessCommand.ExecuteAsync(): wrapped by CommandRunner.RunAsync"]
-  prepare["RunReport.PrepareAsync(): with --report, need exiftool 12.63 or newer and a path that can be written"]
+  prepare["RunReport.PrepareAsync(): with --report, need ExifTool 12.63 or newer and a path that can be written"]
   tscope["TrashDatabaseScope.RunAsync(): open --trashdb read-only when given"]
   dscope["DatabaseScope.RunAsync(): open --db read-write, or under --dryrun an in-memory copy"]
-  hashver["MediaUtilities.EnsureImageHashSupportAsync(): with --db, need exiftool 12.63 or newer"]
+  hashver["MediaUtilities.EnsureImageHashSupportAsync(): with --db, need ExifTool 12.63 or newer"]
   warn["TrashDatabase.WarnIfImageHashMissing(): under --imagehash only"]
   enum["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies"]
   fixcase{"ProcessCommand.FixCaseConflicts(): two full paths equal ignoring case?"}
@@ -449,7 +449,7 @@ RenameMismatchedMimeExtensions runs first, then LowercaseExtension. Neither take
 ```mermaid
 flowchart TD
   m0["ProcessTask.RenameMismatchedMimeExtensions(): compare the name to the content"]
-  m1{"exiftool returned a FileTypeExtension?"}
+  m1{"ExifTool returned a FileTypeExtension?"}
   m2{"Expected extension is a supported one?"}
   m3["ProcessTask.GetFileMediaExtension(): split the base name and trailing media extensions"]
   m4{"Trailing media extensions equal the expected one?"}
@@ -576,7 +576,7 @@ The temporary output is the source path with its extension changed to .temp. A f
 
 A .mts, .m2ts, .m2t, or .mkv source is remuxed, and its codecs choose the container. MP4 is used when the table in MediaStreams takes every stream. Otherwise mkvmerge writes MKV, and a source that is already MKV stays. A data stream fits neither container, so it takes no part in the choice. Both remux tools can leave a stream out and still report success, so the output is probed again.
 
-A re-encode maps every video, audio, and subtitle stream, since ffmpeg otherwise keeps one of each type. It maps `0:V?`, which leaves out cover pictures that libx264 would encode as a second video. A .mov or .mp4 is converted when any audio stream is PCM, and the PCM streams are encoded. So is audio in a codec that `MediaStreams.FitsMp4()` rejects, and the other audio is copied. Subtitles become `mov_text`, so a bitmap subtitle makes ffmpeg fail instead of being dropped. The output is probed again here too.
+A re-encode maps every video, audio, and subtitle stream, since FFmpeg otherwise keeps one of each type. It maps `0:V?`, which leaves out cover pictures that libx264 would encode as a second video. A .mov or .mp4 is converted when any audio stream is PCM, and the PCM streams are encoded. So is audio in a codec that `MediaStreams.FitsMp4()` rejects, and the other audio is copied. Subtitles become `mov_text`, so a bitmap subtitle makes FFmpeg fail instead of being dropped. The output is probed again here too.
 
 ```mermaid
 flowchart TD
@@ -601,7 +601,7 @@ flowchart TD
   dryEnd(["Return Modified, counted Modified, nothing converted"])
   src["ProcessTask.ProbeStreamsAsync(): list the streams of a re-encode source, none for a still"]
   tmp["Delete any existing stem.temp beside the file"]
-  ff["ffmpeg or mkvmerge writes stem.temp"]
+  ff["FFmpeg or mkvmerge writes stem.temp"]
   lost{"Not a still, and fewer streams of any type?"}
   lostEnd(["Failure, stem.temp removed, original untouched, counted Failed"])
   ffEnd(["Exception to the per-file catch, stem.temp removed, counted Failed"])
@@ -715,7 +715,7 @@ The command lists every file under `--path` before it opens any database. It the
 ```mermaid
 flowchart TD
   start["ImportCommand.ExecuteAsync(): start the import"] --> runner["CommandRunner.RunAsync(): wrap the whole run"]
-  runner --> prepare["RunReport.PrepareAsync(): with --report, need exiftool 12.63 or newer and a path that can be written"]
+  runner --> prepare["RunReport.PrepareAsync(): with --report, need ExifTool 12.63 or newer and a path that can be written"]
   prepare -->|"exception"| exitError
   prepare --> enum["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies"]
   enum -->|"exception, e.g. unreadable subdirectory"| exitError(["Exit 1 Error"])
@@ -728,11 +728,11 @@ flowchart TD
   skipOpen --> dbQ
   dbQ -->|"yes"| dbOpen["Database.InitializeAsync(): check that --db takes a write, create or upgrade the catalog, under --dryrun an in-memory copy with no write check"]
   dbOpen -->|"--db cannot be written"| exitError
-  dbOpen --> dbVer["MediaUtilities.EnsureImageHashSupportAsync(): require exiftool 12.63 or newer"]
+  dbOpen --> dbVer["MediaUtilities.EnsureImageHashSupportAsync(): require ExifTool 12.63 or newer"]
   dbQ -->|"no"| ihQ{"--imagehash?"}
   dbVer --> ihQ
   ihQ -->|"yes"| warn["TrashDatabase.WarnIfImageHashMissing(): warn when trash db has no image_hash"]
-  warn --> ihVer["MediaUtilities.EnsureImageHashSupportAsync(): require exiftool 12.63 or newer"]
+  warn --> ihVer["MediaUtilities.EnsureImageHashSupportAsync(): require ExifTool 12.63 or newer"]
   ihQ -->|"no"| exec["ImportTask.ExecuteAsync(): run files in parallel, up to --threads"]
   ihVer --> exec
   exec -->|"each file"| perFile["ImportTask.ImportFileAsync(): import one file, see the stages below"]
@@ -756,7 +756,7 @@ flowchart TD
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
-Any exception before `ImportTask.ExecuteAsync()` starts, such as a bad schema, a `--db` that cannot be written, or an old exiftool, reaches `CommandRunner.RunAsync()` and exits 1. Ignored, Skipped, SkippedBySkipDb, and TrashedInImmich all leave the exit code at 0.
+Any exception before `ImportTask.ExecuteAsync()` starts, such as a bad schema, a `--db` that cannot be written, or an old ExifTool, reaches `CommandRunner.RunAsync()` and exits 1. Ignored, Skipped, SkippedBySkipDb, and TrashedInImmich all leave the exit code at 0.
 
 #### Import Per-File Checks
 
@@ -823,7 +823,7 @@ flowchart TD
   getDate -->|"no"| minDate["Folder date is DateTime.MinValue, so 0001/01/01"]
   minDate --> build
   inferred --> build["ImportTask.BuildDestinationPath(): --outpath, date by --format, file name"]
-  build --> writeQ{"Detected file type MKV or in the exiftool write list?"}
+  build --> writeQ{"Detected file type MKV or in the ExifTool write list?"}
   writeQ -->|"no"| skipQ{"ImportTask.ReportSkippedWrites(): tags, a given date, or an inferred date requested?"}
   skipQ -->|"no"| libQ
   skipQ -->|"yes"| failQ{"--failunwritable?"}
@@ -855,7 +855,7 @@ The destination name is one of the file's claims, so a parallel file with the sa
 
 An MKV takes its date and tags in one `MkvMetadata` write. `mkvpropedit` replaces tags as a whole, so `mkvextract` reads them first and the new values are merged in. A replaced date also removes the segment date, in a second `mkvpropedit` call. One call for both can leave ExifTool unable to find the tags. `mkvpropedit` edits in place and a moved file can be the only copy, so `--move` edits a copy and renames it over the file.
 
-For any other type, a `--date` write replaces the date the file holds. `MediaUtilities.CreateDateOptions()` first clears the tags in `s_clearDateTags`, with their offsets and sub-seconds, in every group exiftool can write. Otherwise an XMP, IPTC, or Apple `CreationDate` tag could keep the old date, and a reader may prefer that tag. In a video, `ModifyDate`, `TrackCreateDate`, and `MediaCreateDate` are set to the new date. The modified dates of an image, the `TrackModifyDate` and `MediaModifyDate` of a video, and the GPS times stay. Import picks the tags by the detected type, since exiftool writes image tags to a video named `.heic` without an error. A `--datepath` write clears nothing, since it runs only where no date parses.
+For any other type, a `--date` write replaces the date the file holds. `MediaUtilities.CreateDateOptions()` first clears the tags in `s_clearDateTags`, with their offsets and sub-seconds, in every group ExifTool can write. Otherwise an XMP, IPTC, or Apple `CreationDate` tag could keep the old date, and a reader may prefer that tag. In a video, `ModifyDate`, `TrackCreateDate`, and `MediaCreateDate` are set to the new date. The modified dates of an image, the `TrackModifyDate` and `MediaModifyDate` of a video, and the GPS times stay. Import picks the tags by the detected type, since ExifTool writes image tags to a video named `.heic` without an error. A `--datepath` write clears nothing, since it runs only where no date parses.
 
 For those types the created-date write runs before the tag write. The mtime restore runs after every write. The database row describes the source path and its hashes, not the destination.
 
@@ -953,7 +953,7 @@ flowchart TD
   enum -->|"exception"| exitError(["Exit 1 Error"])
   enum --> open["DatabaseScope.RunAsync(): create the --db folder, open read-write"]
   open --> init["Database.InitializeAsync(): create the table, upgrade the schema"]
-  init --> ver["MediaUtilities.EnsureImageHashSupportAsync(): require exiftool 12.63 or newer"]
+  init --> ver["MediaUtilities.EnsureImageHashSupportAsync(): require ExifTool 12.63 or newer"]
   init -->|"exception"| exitError
   ver -->|"too old or not found"| exitError
   ver --> exec["IndexTask.ExecuteAsync(): run files in parallel, up to --threads"]
@@ -984,7 +984,7 @@ flowchart TD
   cache --> hash["Database.ResolveHashesAsync(): reuse hashes if size and mtime match without --rehash, else hash"]
   hash -->|"exception, e.g. file gone"| failed(["Counted Failed"])
   hash --> needQ{"No row, new SHA-256, or row metadata unread?"}
-  needQ -->|"yes"| read["IndexTask.ReadMetadataAsync(): catalog read, an exiftool error leaves it unread"]
+  needQ -->|"yes"| read["IndexTask.ReadMetadataAsync(): catalog read, an ExifTool error leaves it unread"]
   needQ -->|"no"| rowQ{"Row exists?"}
   read --> rowQ
   rowQ -->|"no"| insert["Database.InsertAsync(): size and mtime read after hashing"]
@@ -1102,7 +1102,7 @@ flowchart TD
   P4a -->|"yes"| P4b(["Output and its marker deleted, the original's backup stays for undo"])
   P4a -->|"no"| P6["ProcessTask.BackupFile(): rename to .bak, or .bakN when taken"]
   P6 --> P7(["On disk: backup only, no .out marker"])
-  P1 -->|"convert video"| P8["ProcessTask.ConvertVideoAsync(): ffmpeg or mkvmerge writes name.temp"]
+  P1 -->|"convert video"| P8["ProcessTask.ConvertVideoAsync(): FFmpeg or mkvmerge writes name.temp"]
   P8 -->|"the tool fails, or a stream is lost"| P9(["Original untouched, temp removed, file fails"])
   P8 --> P14["ProcessTask.WriteConvertedMetadataAsync(): copy tags and set the date and camera on the temp, or write the date and camera to an MKV"]
   P14 -->|"fails or throws"| P9
@@ -1204,7 +1204,7 @@ Batches of 1024 files run in parallel, up to --threads at once. A per-file catch
 flowchart TD
   V1["CommandRunner.RunAsync(): run the verify work"] --> V2["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies"]
   V2 -->|"exception"| VE
-  V2 --> V3["DatabaseScope.RunAsync(): open --db read-write when given, no exiftool check"]
+  V2 --> V3["DatabaseScope.RunAsync(): open --db read-write when given, no ExifTool check"]
   V3 -->|"exception"| VE
   V3 --> V4["VerifyTask.RunAsync(): chunk into batches of 1024, run --threads at once"]
   V4 --> V5["VerifyTask.ShouldVerifyAsync(): screen each file of the batch"]
@@ -1362,7 +1362,7 @@ BufferedCommandResult result = await ToolRunner
 - **Optional `--date` Option** (import only): One creation date for every file, stored in `CommandLine.Options.Date`. Its parser takes `yyyy`, `yyyy-MM`, or `yyyy-MM-dd`, and refuses a date more than one day ahead of UTC. A date up to one day ahead passes, which a time zone ahead of UTC needs. A command validator refuses it beside `--datepath`. It is not a `required` member, so an `Options` built without it keeps each file's own date.
 - **Optional `--report` Option** (process, import): Writes the run report, see [Run Report](#run-report).
 - **Optional `--deleteempty` Flag** (process, import): After the command completes, deletes empty child subdirectories from the target directory, deepest first, and never the target root. For `process` the target is `--path` (operated on in-place), and for `import` it is `--outpath`. A missing target has nothing to clean, and an unreadable directory is kept. Implemented by `DirectoryCleaner.DeleteEmptyDirectories(root, dryRun)`.
-- **`import` subcommand** (formerly `organize`): Copies (default) or moves supported media files from `--path` sources into `--outpath/date/filename` directory structure. Date comes from `--date`, else from the embedded metadata, else from the path with `--datepath`. It falls back to `DateTime.MinValue` -> `"0001/01/01"` bucket when each is absent. `--format` (default `"yyyy/MM/dd"`) controls subdirectory naming and is validated as a date-only format (no time components). Uses `GetUniqueFileName` for collision handling (`foo_1.jpg` etc.). `ReserveDestination` holds each chosen name as a claim, so no two parallel files pick one name. Parallel via `--threads` (same as `process`). `--deleteempty` (default `false`) deletes empty child subdirectories from `--outpath` after all files are imported. `--move` (default `false`) moves files instead of copying. `--tagpath` (default `false`) splits the source sub-directory path into tokens and writes each token as an `XMP:Subject` tag on the destination file using exiftool. ExifTool takes only `s_exiftoolWriteExtensions` (`.3gp`, `.arw`, `.cr2`, `.dng`, `.gif`, `.heic`, `.heif`, `.jpeg`, `.jpg`, `.mov`, `.mp4`, `.nef`, `.orf`, `.png`, `.psd`, `.rw2`, `.tif`, `.tiff`) by `meta.FileTypeExtension`. An MKV takes the tags and date through `MkvMetadata`. A file of any other type imports with a warning naming the tags or date it skips. Under `--failunwritable` (default `false`) it is counted Failed before the copy or move instead. It uses `-XMP:Subject-= / -XMP:Subject+=` to prevent duplicates while preserving existing tags. `--tags <string>` (optional) applies explicit comma-separated `XMP:Subject` tags to every imported file. `--datepath` (default `false`) infers the creation date from the source file path below `--path` when no date is already embedded. It applies that date to the destination file before restoring mtime. A destination write that exits non-zero, prints an `Error` line, or that exiftool reports unchanged fails the file. A moved file stays at its destination, and under `--db` it still gets its row unless the row write itself fails. **`--db <sqlite-file>` (Import.db) is the source-side dedup DB**: rows are keyed by `path = source_path` (NOT dest path) and hold the source file's hash/size/mtime. On each source file, import calls `GetByPathAsync(source_path)` for source-side hash caching, then `FindPathBySha256Async(source_hash, source_path)` to skip already-imported sources. New imports insert a row at the source path. **No command outside `import` writes to source-keyed rows**, so dedup cannot be clobbered by later runs of `process`/`index`. `--trashdb <sqlite-file>` skips files whose **source-file** SHA-1 is in Trash.db. When import rewrites the destination via `--tags`/`--tagpath`/`--datepath`/`--date`, its SHA-1 differs from the source SHA-1. Immich stored the destination SHA-1 from a prior upload, so the trash match is missed here and caught later by `process --trashdb`. `--skipdb <sqlite-file>` skips files whose SHA-256 matches a reference DB (read-only). Cross-collection dedup is typically implemented by pointing `--skipdb` at another collection's Import.db. `--rehash` forces recomputation of all hashes ignoring the size/mtime cache.
+- **`import` subcommand** (formerly `organize`): Copies (default) or moves supported media files from `--path` sources into `--outpath/date/filename` directory structure. Date comes from `--date`, else from the embedded metadata, else from the path with `--datepath`. It falls back to `DateTime.MinValue` -> `"0001/01/01"` bucket when each is absent. `--format` (default `"yyyy/MM/dd"`) controls subdirectory naming and is validated as a date-only format (no time components). Uses `GetUniqueFileName` for collision handling (`foo_1.jpg` etc.). `ReserveDestination` holds each chosen name as a claim, so no two parallel files pick one name. Parallel via `--threads` (same as `process`). `--deleteempty` (default `false`) deletes empty child subdirectories from `--outpath` after all files are imported. `--move` (default `false`) moves files instead of copying. `--tagpath` (default `false`) splits the source sub-directory path into tokens and writes each token as an `XMP:Subject` tag on the destination file using ExifTool. ExifTool takes only `s_exiftoolWriteExtensions` (`.3gp`, `.arw`, `.cr2`, `.dng`, `.gif`, `.heic`, `.heif`, `.jpeg`, `.jpg`, `.mov`, `.mp4`, `.nef`, `.orf`, `.png`, `.psd`, `.rw2`, `.tif`, `.tiff`) by `meta.FileTypeExtension`. An MKV takes the tags and date through `MkvMetadata`. A file of any other type imports with a warning naming the tags or date it skips. Under `--failunwritable` (default `false`) it is counted Failed before the copy or move instead. It uses `-XMP:Subject-= / -XMP:Subject+=` to prevent duplicates while preserving existing tags. `--tags <string>` (optional) applies explicit comma-separated `XMP:Subject` tags to every imported file. `--datepath` (default `false`) infers the creation date from the source file path below `--path` when no date is already embedded. It applies that date to the destination file before restoring mtime. A destination write that exits non-zero, prints an `Error` line, or that ExifTool reports unchanged fails the file. A moved file stays at its destination, and under `--db` it still gets its row unless the row write itself fails. **`--db <sqlite-file>` (Import.db) is the source-side dedup DB**: rows are keyed by `path = source_path` (NOT dest path) and hold the source file's hash/size/mtime. On each source file, import calls `GetByPathAsync(source_path)` for source-side hash caching, then `FindPathBySha256Async(source_hash, source_path)` to skip already-imported sources. New imports insert a row at the source path. **No command outside `import` writes to source-keyed rows**, so dedup cannot be clobbered by later runs of `process`/`index`. `--trashdb <sqlite-file>` skips files whose **source-file** SHA-1 is in Trash.db. When import rewrites the destination via `--tags`/`--tagpath`/`--datepath`/`--date`, its SHA-1 differs from the source SHA-1. Immich stored the destination SHA-1 from a prior upload, so the trash match is missed here and caught later by `process --trashdb`. `--skipdb <sqlite-file>` skips files whose SHA-256 matches a reference DB (read-only). Cross-collection dedup is typically implemented by pointing `--skipdb` at another collection's Import.db. `--rehash` forces recomputation of all hashes ignoring the size/mtime cache.
 - **`index` subcommand**: Iterates all files in `--path`, upserts each into the `files` DB table via `IndexTask.ExecuteAsync` (insert new, update if hash changed, skip unchanged). `--db <sqlite-file>` is **required**. No `--dryrun` (always writes to DB). Supports `--threads` and `--rehash`. `--processed` (optional) marks newly-INSERTED rows with `is_processed = 1`, which is useful when seeding a Process.db from existing files so `process` treats them as already-done. The flag does not flip the flag on existing rows. Reports `inserted`/`updated`/`unchanged`/`ignored`/`failed` counts.
 - **`trash` subcommand**: Syncs trashed asset checksums from an Immich server into a local SQLite trash database. It takes `--url` (Immich server URL, required) and `--trashdb <sqlite-file>` (trash database, required). The API key comes from exactly one of `--apikey` (inline) or `--apikey-file`, a file whose trimmed contents are the key. The two API-key options are mutually exclusive, and exactly one must be provided. `--apikey-file` must reference an existing, non-empty, readable file. An option validator enforces existence, and a command-level validator enforces non-empty and readable. Read failures are translated to validation errors, never thrown. The key is resolved at parse time by `CommandLine.ResolveApiKey`/`ReadApiKeyFile` (file contents preferred and `.Trim()`-med) and flows into `Options.ImmichApiKey`. It fetches all trashed assets through `POST /api/search/metadata` with a `trashedAt` filter, paged by `nextCursor`, which needs Immich v3.2.0 or later. It converts Base64 SHA-1 checksums to hex and inserts them, keeping an existing row. Full sync (idempotent, append-only). No `--dryrun`.
 - **`--trashdb` Flag** (import, process): SQLite database file with Immich trash hashes (synced by `trash`). In `import`, files matching the trash DB are skipped, preventing re-import of photos the user trashed in Immich. The check is against the **source-file** SHA-1. Files whose destination SHA-1 `import` mutated (`--tags`/`--tagpath`/`--datepath`/`--date`) do not match here, although Immich stored the mutated SHA-1. The `process --trashdb` command catches those on the next pass. In `process`, matching files are **deleted from disk** before the per-file pipeline runs. This cleans up files trashed in Immich after upload and catches the import source-vs-dest SHA-1 drift. Their Process.db rows stay, so a Live Photo video still pairs with a trashed still. The Trash.db check is the durable safety net beyond Immich's ~30-day trash retention.
@@ -1405,7 +1405,7 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 - **Even Dimensions**: The re-encode tier pads with `pad=ceil(iw/2)*2:ceil(ih/2)*2`, because libx264 at `yuv420p` rejects an odd width or height. Nothing is scaled. A GIF keeps every pixel and gains one edge row or column. An odd-sized subsampled source, such as a `yuv420p` AVI, loses its last odd row or column to the pad color instead.
 - **Rename Collisions**: The extension case and MIME extension renames go through `RenameToFreeName`. A file already holding the target name is never deleted or backed up. The renamed file takes the next free `_N` name from `ProcessRunState.ReserveFreeName`, and a warning names both files. This holds with and without `--skipbackup`. A name is taken when a file holds it in any case, as `MediaUtilities.FindFilesIgnoringCase()` finds. A case-only rename is not a collision with itself. A `_N` name belongs to another stem, whose own flow can want the same name. So `ReserveFreeName` also reserves the name inside the run until the file is in place. Nothing is reserved on disk against another process.
 - **Backup Strategy**: Original files renamed to `.bak` extension after successful conversion, and `BackupFile()` returns the backup path. A `{backup}.out` companion file (e.g. `img.gif.bak.out`) beside the backup holds the full output path, which may carry a `GetUniqueFileName` counter suffix (e.g. `img_1.mp4`). It is the only record undo has of a converted output. An output that this run converted and then culls is deleted with its marker, with no backup of its own. A second conversion of it deletes the intermediate and points the original's marker at the new output. When `options.SkipBackup` is true, the original still moves to its `.bak` name first, so a same-name output such as a PCM `.mp4` keeps its name. No `.bak.out` is written, and the `.bak` is deleted once the output has its final name.
-- **Metadata Preservation**: After every conversion to MP4 or PNG, `exiftool -TagsFromFile <source> <output> -all:all -overwrite_original` copies all source metadata to the output file. It runs on the `.temp` output while the source still has its own name. A failed copy or date write removes the `.temp` file and fails the file. So `--skipbackup` never deletes an original after a failed exiftool write. Tags the MP4 cannot hold are skipped with exit 0, which counts as landed. `ffmpeg -map_metadata` is not used, it is unreliable for Apple QuickTime-specific tags (e.g. `ContentIdentifier` in the `mdta`/`keys` atom). `TagsFromFile` does not reliably set the output's create date across every format pairing. So a second exiftool write follows it, with the date from the already-parsed `ExifToolJson`. On an MP4 it also sets `Keys:Make` and `Keys:Model` from the video stream, which the copy leaves out. It also writes each MKV keyword as `XMP:Subject`, since the ffmpeg remux makes them `ItemList:Keyword`. `MkvMetadata.ReadKeywordsAsync()` reads them, since the JSON read shows one `KEYWORDS` tag alone. When that holds no date and `--datepath` is set, `ProcessTask.InferCreatedDate()` takes one from the source's name or its folders below `--path` through `DateFromPath`. An MKV output skips both exiftool calls, and `MkvMetadata` writes the same date as a `DATE_RECORDED` tag, with the make and model. The segment date stays unset, since Immich would report it in UTC.
+- **Metadata Preservation**: After every conversion to MP4 or PNG, `exiftool -TagsFromFile <source> <output> -all:all -overwrite_original` copies all source metadata to the output file. It runs on the `.temp` output while the source still has its own name. A failed copy or date write removes the `.temp` file and fails the file. So `--skipbackup` never deletes an original after a failed ExifTool write. Tags the MP4 cannot hold are skipped with exit 0, which counts as landed. `ffmpeg -map_metadata` is not used, it is unreliable for Apple QuickTime-specific tags (e.g. `ContentIdentifier` in the `mdta`/`keys` atom). `TagsFromFile` does not reliably set the output's create date across every format pairing. So a second ExifTool write follows it, with the date from the already-parsed `ExifToolJson`. On an MP4 it also sets `Keys:Make` and `Keys:Model` from the video stream, which the copy leaves out. It also writes each MKV keyword as `XMP:Subject`, since the FFmpeg remux makes them `ItemList:Keyword`. `MkvMetadata.ReadKeywordsAsync()` reads them, since the JSON read shows one `KEYWORDS` tag alone. When that holds no date and `--datepath` is set, `ProcessTask.InferCreatedDate()` takes one from the source's name or its folders below `--path` through `DateFromPath`. An MKV output skips both ExifTool calls, and `MkvMetadata` writes the same date as a `DATE_RECORDED` tag, with the make and model. The segment date stays unset, since Immich would report it in UTC.
 - **Re-queue Pattern**: `ProcessDispatcher` runs a converted file again from the top, for validation
 
 ### Live Photo Detection

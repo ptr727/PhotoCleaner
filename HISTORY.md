@@ -13,8 +13,8 @@ Utility to prepare photos and videos for import into photo managers.
   - Works with Immich 3.4.2 or later, 4.x included. Before, it stopped at its preflight on Immich 4.0.
   - `--immichtag` names the Immich image tag to verify with, so it can match the version your server runs. The default is the latest release.
   - A file that does not pass under `--reprocess` loses its verified state in `--db`. Before, the next run skipped it as already verified.
-- The exiftool metadata read now always passes `-validate`:
-  - Files exiftool reports errors on are marked invalid by `process` and skipped by `import`.
+- The ExifTool metadata read now always passes `-validate`:
+  - Files ExifTool reports errors on are marked invalid by `process` and skipped by `import`.
   - Validation warnings are logged at debug level only, because many healthy files do produce warnings.
 - `import --datepath` reads more names, and reads them more strictly:
   - The time in an `_iOS` file name is written as UTC, with its offset.

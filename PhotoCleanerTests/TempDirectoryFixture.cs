@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using CliWrap;
 using PhotoCleaner;
 
@@ -74,7 +75,7 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
 
     internal string SourceFile(string fileName) => Path.Combine(SourceDir, fileName);
 
-    // Stands in for exiftool, so a test can make a write fail without breaking the real tool.
+    // Stands in for ExifTool, so a test can make a write fail without breaking the real tool.
     internal static string WriteExifToolStub(string dir, string script)
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "The exiftool stub is a shell script");
@@ -92,7 +93,7 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
         return stub;
     }
 
-    // Runs the real exiftool after listing the folder of the file it writes, one line for each file.
+    // Runs the real ExifTool after listing the folder of the file it writes, one line for each file.
     internal static string WriteListingExifToolStub(string dir, string listing) =>
         WriteExifToolStub(
             dir,
@@ -164,7 +165,7 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
 
     private async Task GenerateDngFilesAsync()
     {
-        // Create a TIFF, then set DNGVersion so exiftool identifies it as image/x-adobe-dng
+        // Create a TIFF, then set DNGVersion so ExifTool identifies it as image/x-adobe-dng
         string tifPath = Path.Combine(SourceDir, "tmp.tif");
         await RunFfmpegAsync(["-f", "lavfi", "-i", "color=c=red:s=1x1", "-frames:v", "1", tifPath]);
 
@@ -409,11 +410,44 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
         await File.WriteAllBytesAsync(path, still, TestContext.Current.CancellationToken);
     }
 
+    internal static async Task SetMkvTagsAsync(
+        string path,
+        string selector,
+        params (string Name, string Value)[] values
+    )
+    {
+        string workDir = CreateWorkDir();
+        try
+        {
+            string xml = Path.Combine(workDir, "tags.xml");
+            new XDocument(
+                new XElement(
+                    "Tags",
+                    new XElement(
+                        "Tag",
+                        values.Select(value => new XElement(
+                            "Simple",
+                            new XElement("Name", value.Name),
+                            new XElement("String", value.Value)
+                        ))
+                    )
+                )
+            ).Save(xml);
+            _ = await Cli.Wrap("mkvpropedit")
+                .WithArguments([path, "--tags", $"{selector}:{xml}"])
+                .ExecuteAsync(TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            DeleteWorkDir(workDir);
+        }
+    }
+
     internal static async Task RunFfmpegAsync(string[] arguments) =>
         await Cli.Wrap("ffmpeg").WithArguments(["-nostdin", "-y", .. arguments]).ExecuteAsync();
 
     private static async Task RunExiftoolAsync(string[] arguments) =>
-        // Warnings such as writing DNG tags to TIFF make exiftool exit 1.
+        // Warnings such as writing DNG tags to TIFF make ExifTool exit 1.
         // The write still succeeds, so exit code validation is suppressed.
         await Cli.Wrap("exiftool")
             .WithArguments(arguments)
