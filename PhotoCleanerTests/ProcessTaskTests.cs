@@ -2069,7 +2069,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 .Order(StringComparer.Ordinal),
         ];
 
-    private static Task<int> RunCommandAsync(string workDir) =>
+    internal static Task<int> RunCommandAsync(string workDir) =>
         new ProcessCommand(
             CreateOptions(path: workDir),
             CancellationToken.None,

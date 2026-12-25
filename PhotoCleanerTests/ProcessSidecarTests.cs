@@ -39,6 +39,7 @@ public sealed class ProcessSidecarTests(TempDirectoryFixture fixture)
     [InlineData(TempDirectoryFixture.AviFile, "clip.avi", "clip.mp4", true)]
     [InlineData(TempDirectoryFixture.PcmMp4File, "clip.mp4", "clip.mp4", false)]
     [InlineData(TempDirectoryFixture.GifFile, "clip.gif", "clip.png", false)]
+    [InlineData(TempDirectoryFixture.AviFile, "100%fun%20d.b.avi", "100%fun%20d.b.mp4", true)]
     public async Task Process_ConvertedFile_TakesTheValuesOfItsSidecar(
         string media,
         string name,
@@ -228,6 +229,63 @@ public sealed class ProcessSidecarTests(TempDirectoryFixture fixture)
     }
 
     [Fact]
+    public async Task Process_TrashedFile_TakesItsSidecarAlong()
+    {
+        string source = await AddAsync(TempDirectoryFixture.SmallJpegFile, "photo.jpg");
+        (string _, string sha1) = await Database.ComputeHashesAsync(
+            source,
+            cancellationToken: Token
+        );
+        string trashPath = Path.Combine(_dir, "Trash.db");
+        await using (Database database = new(Path.Combine(_dir, "Process.db")))
+        await using (TrashDatabase trash = new(trashPath))
+        {
+            await database.InitializeAsync(Token);
+            await trash.InitializeAsync(Token);
+            await trash.InsertHashAsync(sha1, cancellationToken: Token);
+
+            ProcessTask.ProcessOutcome outcome = await RunAsync(
+                source,
+                new(source),
+                database: database,
+                trashDatabase: trash
+            );
+
+            outcome.Result.Should().Be(ProcessTask.ProcessResult.Deleted);
+        }
+
+        Directory.GetFiles(_dir, "photo*").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ProcessCommand_CaseVariants_KeepTheirOwnSidecars()
+    {
+        Assert.SkipWhen(
+            MediaUtilities.PathComparer.Equals("a", "A"),
+            "Needs a case sensitive volume"
+        );
+        foreach (string name in new[] { "photo.jpg", "Photo.jpg", "PHOTO.jpg" })
+        {
+            string path = Path.Combine(_dir, name);
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), path);
+            await TempDirectoryFixture.TagAsync(path, $"-XMP:Title={name}");
+            await TempDirectoryFixture.TagAsync(path + ".xmp", $"-XMP:Title={name}");
+        }
+
+        int exitCode = await ProcessTaskTests.RunCommandAsync(_dir);
+
+        exitCode.Should().Be(ExitCode.Success);
+        string[] images = Directory.GetFiles(_dir, "*.jpg");
+        images.Should().HaveCount(3);
+        images.Should().OnlyHaveUniqueItems(path => path.ToUpperInvariant());
+        foreach (string image in images)
+        {
+            string? title = await ImportTaskTests.ReadTagAsync(image, "XMP:Title");
+            (await ImportTaskTests.ReadTagAsync(image + ".xmp", "XMP:Title")).Should().Be(title);
+        }
+    }
+
+    [Fact]
     public async Task Process_DamagedSidecar_FailsTheConversionAndKeepsBoth()
     {
         string source = Path.Combine(_dir, "clip.avi");
@@ -285,7 +343,9 @@ public sealed class ProcessSidecarTests(TempDirectoryFixture fixture)
         FileTrace trace,
         bool skipBackup = false,
         bool dryRun = false,
-        double shortVideoDuration = MediaUtilities.ShortVideoDuration
+        double shortVideoDuration = MediaUtilities.ShortVideoDuration,
+        Database? database = null,
+        TrashDatabase? trashDatabase = null
     ) =>
         ProcessTask.ExecuteAsync(
             ProcessTaskTests.CreateOptions(
@@ -295,8 +355,8 @@ public sealed class ProcessSidecarTests(TempDirectoryFixture fixture)
                 path: _dir
             ),
             new FileInfo(path),
-            null,
-            null,
+            database,
+            trashDatabase,
             new ProcessRunState(),
             trace,
             CancellationToken.None,

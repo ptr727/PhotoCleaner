@@ -561,7 +561,7 @@ a file more than once, and its one entry holds the final result.
 | Warning | Meaning |
 | ------- | ------- |
 | `Undated` | No creation date was found or given. |
-| `NameTaken` | Another file held the name, so the output has a `_N` name. |
+| `NameTaken` | Another file, or a sidecar without its file, held the name, so the output has a `_N` name. |
 | `MetadataUnreadable` | The metadata could not be read. |
 | `MetadataNotWritten` | The sidecar could not take the requested date or tags, so they are missing. |
 | `StreamLeftOut` | A conversion left out a stream, such as camera data. |
@@ -766,7 +766,7 @@ Some types cannot hold a date or tags that `import` can write, such as AVI, WMV,
 
 `process` keeps a sidecar with its file:
 
-- A conversion to MP4 or PNG merges the sidecar into the output. Its date and tags replace those of the source, and its other fields are added.
+- A conversion to MP4 or PNG merges the sidecar into the output. Its date and tags replace those of the source. Its other fields are added where ExifTool can write them. The backup keeps the rest, so `--skipbackup` loses them.
 - A conversion to MKV writes the date and tags into the output. The sidecar also goes along as `clip.mkv.xmp`, since an MKV cannot hold the other fields.
 - A conversion fails when the sidecar is damaged, and both files stay as they are.
 - A file that is renamed or deleted takes its sidecar along. The sidecar of a backup is `clip.avi.bak.xmp`, and `undo` brings it back.
@@ -805,6 +805,7 @@ It scans the given directories for backup files of supported media types and rev
    An [XMP sidecar](#xmp-sidecars) beside the output is deleted with it.
 2. **Restore originals** - every other backup is an original and moves back to its own name, with its sidecar.
    Another file can hold that name, such as the original from `X.bak` when `X.bak1` restores.
+   A sidecar left without its file holds it too.
    The backup then takes the next free name (e.g. `clip_1.mov`) and undo logs a warning. Undo
    never deletes an original's backup and never overwrites a file it has no record of. An empty
    or unreadable backup is left in place and counted as failed, and the run carries on.

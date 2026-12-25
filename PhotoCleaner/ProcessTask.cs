@@ -1146,7 +1146,7 @@ internal sealed class ProcessTask(
                 ExifToolCommand,
                 outputFile,
                 exifTool =>
-                    exifTool.TagsFromFile(fileInfo.FullName).CopyAllTags().OverwriteOriginal(),
+                    exifTool.TagsFromSibling(fileInfo.Extension).CopyAllTags().OverwriteOriginal(),
                 false,
                 killToken,
                 cancellationToken
@@ -1253,7 +1253,9 @@ internal sealed class ProcessTask(
                             .SetTag("XMP:HierarchicalSubject", string.Empty)
                             .SetTag("XMP:Subject", string.Empty);
                     }
-                    _ = exifTool.TagsFromFile(sidecar).CopyAllTags();
+                    _ = exifTool
+                        .TagsFromSibling(fileInfo.Extension + Path.GetExtension(sidecar))
+                        .CopyAllTags();
                 },
                 false,
                 killToken,
