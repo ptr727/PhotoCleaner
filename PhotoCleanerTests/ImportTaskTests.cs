@@ -5152,7 +5152,7 @@ public sealed class ImportCopyAndMoveTests : IDisposable
     [Fact]
     public async Task CopyToTemporaryAsync_InProgress_HoldsOnlyTheTemporaryName()
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Requires mkfifo");
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Requires File.Copy to read a named pipe");
         await MakePipeAsync(Source);
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(60));
 
@@ -5176,7 +5176,7 @@ public sealed class ImportCopyAndMoveTests : IDisposable
     [Fact]
     public async Task CopyToTemporaryAsync_KilledMidCopy_StopsAndRemovesTheTemporaryFile()
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Requires mkfifo");
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Requires File.Copy to read a named pipe");
         await MakePipeAsync(Source);
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(60));
         using CancellationTokenSource kill = new();
