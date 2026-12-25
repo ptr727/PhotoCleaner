@@ -329,7 +329,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
     }
 
-    // -- Invalid: exiftool reports an error, file is skipped -----------------
+    // -- Invalid: ExifTool reports an error, file is skipped -----------------
 
     [Fact]
     public async Task ExecuteAsync_ExifToolErrorFile_IsInvalidAndNotImported()
@@ -338,7 +338,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         string outDir = TempDir();
         try
         {
-            // A file whose bytes are not a real image makes exiftool report a format error.
+            // A file whose bytes are not a real image makes ExifTool report a format error.
             string bad = Path.Combine(srcDir, "garbage.jpg");
             await File.WriteAllBytesAsync(
                 bad,
@@ -1657,7 +1657,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
     }
 
-    // A write exiftool could not apply exits 0 and reports the file as unchanged.
+    // A write ExifTool could not apply exits 0 and reports the file as unchanged.
     private static string UnchangedWriteStub(string dir) =>
         TempDirectoryFixture.WriteExifToolStub(
             dir,
@@ -3390,7 +3390,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             File.Copy(fixture.SourceFile(TempDirectoryFixture.GifFile), gif);
             (await GetImageHashAsync(gif)).Should().BeNull();
 
-            // Rows without an image hash, as a format exiftool cannot hash leaves them
+            // Rows without an image hash, as a format ExifTool cannot hash leaves them
             await using Database db = new(dbPath);
             await db.InitializeAsync(TestContext.Current.CancellationToken);
             await db.InsertAsync(
@@ -4077,7 +4077,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             );
 
             organized.Should().Be(1);
-            // The name keeps the extension, which exiftool needs to write a RAW file as its own type.
+            // The name keeps the extension, which ExifTool needs to write a RAW file as its own type.
             (await File.ReadAllLinesAsync(listing, TestContext.Current.CancellationToken))
                 .Should()
                 .Equal(".photocleaner-photo.jpg");
