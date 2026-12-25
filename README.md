@@ -814,10 +814,16 @@ that does not pass then loses its verified state, so later runs check it again.
 
 ## Docker
 
-Build the image from the project root:
+Get the published image from [Docker Hub][docker-hub-link], which lists the tags and their platforms:
 
 ```bash
-docker build -f Docker/Dockerfile -t photocleaner:latest .
+docker pull ptr727/photocleaner:latest
+```
+
+To run your own build instead, build the image from the project root, and use `photocleaner:local` as the image name in the commands below:
+
+```bash
+docker build -f Docker/Dockerfile -t photocleaner:local .
 ```
 
 Mount host directories as volumes so the container can access media files.
@@ -825,50 +831,50 @@ All `--path`, `--outpath`, `--db`, `--trashdb`, and `--skipdb` arguments refer t
 
 ```bash
 # Show help (default when no arguments are passed)
-docker run --rm photocleaner:latest
+docker run --rm ptr727/photocleaner:latest
 
 # Process media files
 docker run --rm -v /host/photos:/data \
-    photocleaner:latest process --path /data
+    ptr727/photocleaner:latest process --path /data
 
 # Dry run - preview without modifying files
 docker run --rm -v /host/photos:/data \
-    photocleaner:latest process --path /data --dryrun
+    ptr727/photocleaner:latest process --path /data --dryrun
 
 # Undo processing
 docker run --rm -v /host/photos:/data \
-    photocleaner:latest undo --path /data
+    ptr727/photocleaner:latest undo --path /data
 
 # Import into date-based subdirectories (copy, source preserved)
 docker run --rm \
     -v /host/photos:/source \
     -v /host/organized:/organized \
-    photocleaner:latest import --path /source --outpath /organized
+    ptr727/photocleaner:latest import --path /source --outpath /organized
 
 # Import with deduplication DB (mount a persistent directory for the DB file)
 docker run --rm \
     -v /host/photos:/source \
     -v /host/organized:/organized \
     -v /host/db:/db \
-    photocleaner:latest import --path /source --outpath /organized --db /db/photos.db
+    ptr727/photocleaner:latest import --path /source --outpath /organized --db /db/photos.db
 
 # Index a directory into the database
 docker run --rm \
     -v /host/source:/source \
     -v /host/db:/db \
-    photocleaner:latest index --path /source --db /db/dedup.db
+    ptr727/photocleaner:latest index --path /source --db /db/dedup.db
 
 # Sync Immich trash hashes
 docker run --rm \
     -v /host/db:/db \
-    photocleaner:latest trash --url http://immich:2283 --apikey YOUR_API_KEY --trashdb /db/trash.db
+    ptr727/photocleaner:latest trash --url http://immich:2283 --apikey YOUR_API_KEY --trashdb /db/trash.db
 
 # Import with trash skip (prevents re-importing files trashed in Immich)
 docker run --rm \
     -v /host/photos:/source \
     -v /host/organized:/organized \
     -v /host/db:/db \
-    photocleaner:latest import --path /source --outpath /organized --db /db/photos.db --trashdb /db/trash.db
+    ptr727/photocleaner:latest import --path /source --outpath /organized --db /db/photos.db --trashdb /db/trash.db
 ```
 
 ## Workflow Example
@@ -922,7 +928,7 @@ set -Eeuo pipefail
 
 docker run --rm \
     -v /photos:/photos \
-    photocleaner:latest \
+    ptr727/photocleaner:latest \
     trash \
     --url http://immich:2283 \
     --apikey $IMMICH_API_KEY \
@@ -941,7 +947,7 @@ set -Eeuo pipefail
 
 docker run --rm \
     -v /photos:/photos \
-    photocleaner:latest \
+    ptr727/photocleaner:latest \
     import \
     --path /photos/mirror \
     --outpath /photos/originals \
@@ -968,7 +974,7 @@ set -Eeuo pipefail
 
 docker run --rm \
     -v /photos:/photos \
-    photocleaner:latest \
+    ptr727/photocleaner:latest \
     import \
     --path /photos/originals \
     --outpath /photos/processed \
@@ -988,7 +994,7 @@ set -Eeuo pipefail
 
 docker run --rm \
     -v /photos:/photos \
-    photocleaner:latest \
+    ptr727/photocleaner:latest \
     process \
     --path /photos/processed \
     --db /photos/db/process.db \

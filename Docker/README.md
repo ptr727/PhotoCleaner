@@ -8,15 +8,17 @@ Refer to the [project page][github] for complete usage and configuration.
 
 - **Source Code**: [GitHub][github], holding the source, the issues, and the CI/CD pipelines.
 - **Binary Releases**: [GitHub Releases][releases], carrying pre-compiled executables for Windows, Linux, and macOS.
-- **Docker Images**: [Docker Hub][dockerhub], carrying container images with exiftool, ffmpeg, and MKVToolNix pre-installed.
+- **Docker Images**: [Docker Hub][dockerhub], carrying container images with all tools pre-installed.
 
 ## Docker Tags
 
-Images are rebuilt weekly to pick up upstream base-image and tool updates.
+The `latest` image is rebuilt weekly to pick up upstream base-image and tool updates.
 
-- `latest`: built from the release [main branch][main-branch]. Multi-architecture (`linux/amd64`, `linux/arm64`) on the `dotnet/runtime:11.0-alpine` base.
-- `develop`: built from the pre-release [develop branch][develop-branch].
-- `X.Y.Z`: a specific released version (SemVer2 tag).
+- `latest`: the newest release, built from the [main branch][main-branch], for `linux/amd64` and `linux/arm64`.
+- `X.Y.Z`: a specific release, for the same platforms as `latest`.
+- `develop`: the newest pre-release, built from the [develop branch][develop-branch], for `linux/amd64` only.
+- `X.Y.Z-g<commit>`: a specific pre-release, for the same platform as `develop`.
+- `buildcache-*`: caches for the image build, not images to run.
 
 ## License
 
