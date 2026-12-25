@@ -56,11 +56,10 @@ jobs:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   # The platform tests a pull request into main runs, on the branch tip.
-  # A develop prerelease skips them, as a pull request into develop does.
   test-platforms:
     name: Test platforms job
     needs: [plan]
-    if: ${{ needs.plan.outputs.publish == 'true' && github.ref_name == 'main' }}
+    if: ${{ needs.plan.outputs.publish == 'true' }}
     uses: ./.github/workflows/test-platforms-task.yml
     permissions:
       contents: read
@@ -73,8 +72,8 @@ jobs:
     name: Publish project release job
     needs: [plan, validate, test-platforms]
     if: >-
-      ${{ !cancelled() && needs.plan.outputs.publish == 'true' && needs.validate.result == 'success'
-      && (needs.test-platforms.result == 'success' || (needs.test-platforms.result == 'skipped' && github.ref_name != 'main')) }}
+      ${{ needs.plan.outputs.publish == 'true' && needs.validate.result == 'success'
+      && needs.test-platforms.result == 'success' }}
     uses: ptr727/ProjectTemplate/.github/workflows/build-release-task.yml@438acec4d44fe46177a2c70e74e2eb7794fd1f41 # 2.0.1940
     permissions:
       contents: write
@@ -102,8 +101,7 @@ jobs:
   publish-docker-readme:
     name: Publish Docker Hub readme job
     needs: [publish]
-    # A develop publish skips test-platforms, and without a status function that skip would reach this job.
-    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    if: ${{ needs.publish.result == 'success' }}
     permissions:
       contents: read
     uses: ptr727/ProjectTemplate/.github/workflows/publish-docker-readme-task.yml@438acec4d44fe46177a2c70e74e2eb7794fd1f41 # 2.0.1940
