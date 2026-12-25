@@ -1624,6 +1624,12 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         "-XMP:Subject=Stale",
         "-IPTCDigest=00000000000000000000000000000000"
     )]
+    [InlineData(
+        "Old,New,A/B",
+        "-IPTC:City=Somewhere",
+        "-XMP:Subject=Old",
+        "-IPTCDigest=00000000000000000000000000000000"
+    )]
     [InlineData("Old,New,A/B", "-XMP-pdf:Keywords=Old")]
     [InlineData("New,A/B", "-Artist=Someone")]
     public async Task ExecuteAsync_Tags_ShowBesideTheExistingOnes(
@@ -1645,6 +1651,42 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             (await GetShownTagsAsync(dest)).Should().Equal(expected.Split(','));
             string[] subjects = await GetXmpSubjectAsync(dest);
             subjects.Should().Contain(["New", "A/B"]).And.OnlyHaveUniqueItems();
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("-IPTC:Keywords=Old")]
+    [InlineData("-IPTC:City=Somewhere")]
+    public async Task ExecuteAsync_TagsWithADate_ShowBesideTheExistingOnes(string iptc)
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            string jpg = Path.Combine(srcDir, "photo.jpg");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), jpg);
+            await TempDirectoryFixture.TagAsync(
+                jpg,
+                iptc,
+                "-IPTC:DateCreated=2001:02:03",
+                "-XMP:Subject=Old",
+                "-IPTCDigest=new"
+            );
+
+            string dest = await ImportWithTagsAsync(
+                jpg,
+                srcDir,
+                outDir,
+                "New",
+                new DateTime(2024, 6, 15)
+            );
+
+            (await GetShownTagsAsync(dest)).Should().Equal("Old", "New");
         }
         finally
         {
@@ -1683,11 +1725,12 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         string source,
         string srcDir,
         string outDir,
-        string tags
+        string tags,
+        DateTime? date = null
     )
     {
         ImportTask task = new(
-            CreateOptions(outDir, tags: tags),
+            CreateOptions(outDir, tags: tags, date: date),
             database: null,
             skipDatabase: null,
             trashDatabase: null,

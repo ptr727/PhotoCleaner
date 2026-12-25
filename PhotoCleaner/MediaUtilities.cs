@@ -419,14 +419,21 @@ internal static class MediaUtilities
             AddListValues(options, "XMP:HierarchicalSubject", tags.Select(SwapLevelSeparator));
         }
 
-        // IPTC changed by a tool that left the digest alone is the newer one, so it is read first.
+        // A digest that does not match makes Immich read IPTC:Keywords before XMP:Subject.
+        // IPTC cannot hold every character, so TagsList goes in front of it instead.
         if (
-            metadata?.IPTCDigest is not null
-            && metadata.CurrentIPTCDigest is not null
-            && metadata.IPTCDigest != metadata.CurrentIPTCDigest
+            metadata
+                is {
+                    XMPTagsList: null,
+                    XMPHierarchicalSubject: null,
+                    IPTCDigest: { } stored,
+                    CurrentIPTCDigest: { } current,
+                }
+            && stored != current
         )
         {
-            AddListValues(options, "IPTC:Keywords", tags);
+            string[] shown = metadata.IPTCKeywords ?? metadata.XMPSubject ?? [];
+            AddListValues(options, "XMP:TagsList", [.. shown, .. tags]);
         }
     }
 
@@ -564,6 +571,12 @@ internal static class MediaUtilities
                 return;
             }
 
+            if (replace)
+            {
+                // Clearing an IPTC date changes the digest, and one that matched has to match again.
+                // Immich reads IPTC:Keywords before XMP:Subject otherwise.
+                _ = options.RemoveTagValue("IPTCDigest", "old").SetTag("IPTCDigest", "new");
+            }
             _ = options
                 .SetTag($"{group}:CreateDate", createdDate)
                 .SetTag($"{group}:DateTimeOriginal", createdDate);
