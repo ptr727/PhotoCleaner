@@ -684,7 +684,7 @@ public sealed class ExifToolJsonTests
     public void ParseValidate_AbsentOrUnrecognized_ReturnsZeroCounts(string? validate)
     {
         // An unreadable verdict must not count as an error.
-        // An exiftool output change would otherwise start failing every file in the collection.
+        // An ExifTool output change would otherwise start failing every file in the collection.
         (int errors, int warnings) = ExifToolJson.ParseValidate(validate);
 
         errors.Should().Be(0);

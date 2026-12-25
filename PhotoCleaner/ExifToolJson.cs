@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace PhotoCleaner;
 
-// Handles exiftool outputting XMP:Subject as a bare string, number, or boolean, or as a mixed array
+// Handles ExifTool outputting XMP:Subject as a bare string, number, or boolean, or as a mixed array
 internal sealed class StringOrStringArrayConverter : JsonConverter<string[]?>
 {
     public override string[]? Read(
@@ -68,7 +68,7 @@ internal sealed class StringOrStringArrayConverter : JsonConverter<string[]?>
     }
 }
 
-// Exiftool outputs any text that looks like a number or a boolean without quotes, such as a year alone
+// ExifTool outputs any text that looks like a number or a boolean without quotes, such as a year alone
 internal sealed class UnquotedStringConverter : JsonConverter<string?>
 {
     public override string? Read(
