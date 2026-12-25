@@ -19,6 +19,7 @@ internal sealed partial class Lifetime
     private int _stopCount;
     private int _killArmed;
     private int _signalNumber;
+    private volatile bool _aborting;
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
         "Reliability",
@@ -52,6 +53,11 @@ internal sealed partial class Lifetime
 
     internal int Exit(int exitCode)
     {
+        // The runtime aborts once the exception handler returns, and a normal exit would hide that.
+        if (_aborting)
+        {
+            Thread.Sleep(Timeout.Infinite);
+        }
         _cleanupDone.Set();
         int number = Interlocked.CompareExchange(ref _signalNumber, ExitDecided, 0);
         if (number == 0)
@@ -142,10 +148,12 @@ internal sealed partial class Lifetime
     )]
     private void OnUnhandledException(object sender, UnhandledExceptionEventArgs e)
     {
+        _aborting = true;
         Console.Error.WriteLine($"Unhandled exception: {e.ExceptionObject}");
         try
         {
-            _kill.Cancel();
+            // The stopped run can continue on the cancelling thread, and it waits in Exit for this one.
+            _ = _kill.CancelAsync().Wait(TimeSpan.FromSeconds(3));
         }
         catch (Exception exception)
         {

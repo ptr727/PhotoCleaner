@@ -26,7 +26,6 @@ public sealed class LifetimeTests : IDisposable
 
     // Its own child outlives it when only the tool is killed, as the kernel does when the app dies.
     private const string StartsAChild = """
-        trap '' INT
         sleep 300 &
         echo "$PPID $$ $!" >> "$0.log"
         wait
