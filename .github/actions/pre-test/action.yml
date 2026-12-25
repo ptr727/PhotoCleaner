@@ -5,12 +5,34 @@ runs:
   using: composite
   steps:
 
-    - name: Install ExifTool, FFmpeg, and MKVToolNix step
+    - name: Install ExifTool, FFmpeg, and MKVToolNix on Linux step
+      if: runner.os == 'Linux'
       shell: bash
       run: |
         set -Eeuo pipefail
         sudo apt-get update
         sudo apt-get install --yes --no-install-recommends libimage-exiftool-perl ffmpeg mkvtoolnix
+
+    - name: Install ExifTool, FFmpeg, and MKVToolNix on macOS step
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        set -Eeuo pipefail
+        brew install exiftool ffmpeg mkvtoolnix
+
+    # The MKVToolNix package leaves its folder off PATH.
+    - name: Install ExifTool, FFmpeg, and MKVToolNix on Windows step
+      if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        set -Eeuo pipefail
+        choco install exiftool ffmpeg mkvtoolnix --yes --no-progress
+        echo 'C:\Program Files\MKVToolNix' >> "$GITHUB_PATH"
+
+    - name: Show tool versions step
+      shell: bash
+      run: |
+        set -Eeuo pipefail
         echo "exiftool version $(exiftool -ver)"
         ffmpeg -hide_banner -version
         mkvmerge --version
