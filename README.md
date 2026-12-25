@@ -101,7 +101,7 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   components as `XMP:Subject` tags on the destination file, or as `KEYWORDS` in an MKV. `--tags`
   applies explicit comma-separated tags to every imported file the same way. `--datepath` infers
   creation dates from filenames or directory path structures when metadata is absent. It writes EXIF
-  (XMP for a GIF) or QuickTime dates, or a `DATE_RECORDED` tag in an MKV. It is opt-in, and
+  (XMP for a GIF) or QuickTime dates (XMP up to 1970-01-01), or a `DATE_RECORDED` tag in an MKV. It is opt-in, and
   it applies before the file is moved to a date-based directory so the source path is still available.
   `--date` sets one creation date on every file instead, replacing any date a file has.
   A failed `--tagpath`, `--tags`, `--datepath`, or `--date` write, including one ExifTool reports as
@@ -335,8 +335,9 @@ Options:
   - For a type that is neither MKV nor in that write list, the date goes into an
     [XMP sidecar](#xmp-sidecars), as with `--datepath`.
   - With `--db`, a file imported before is skipped, so its date does not change.
-  - An MP4, MOV, or 3GP file gets a date up to 1970-01-01 as XMP only. ExifTool and FFmpeg read an
-    older date in its own date fields 66 years late.
+  - An MP4, MOV, or 3GP file gets a date up to 1970-01-01 as XMP only, and so does one that
+    `--datepath` or `process` dates. ExifTool and FFmpeg read an older date in its own date fields wrongly.
+    One from 1965 reads as 2031.
 - `--failunwritable`: optional (`import` only). A file fails when its
   [XMP sidecar](#xmp-sidecars) cannot take a `--tagpath`, `--tags`, `--datepath`, or `--date` write
   that belongs there. It is not copied or moved, where by default it imports with a warning.
