@@ -570,7 +570,7 @@ The short clip rule needs no still and runs before any pairing. A deleted video 
 
 #### Process Video Conversion
 
-With `--report` a dry run also infers a missing date from the path, so the report names the date a live run would write.
+With `--report` a dry run also probes a re-encode source, so the report names the streams a live run would leave out. With `--datepath` too, it infers a missing date from the path, so the report names the date a live run would write.
 
 The temporary output is the source path with its extension changed to .temp. A finally block deletes that file whenever it still exists at the end. A single-frame or short GIF becomes a PNG rather than an MP4. As an MP4 it would meet the short clip rule in Process Live Photos in its next pass. A GIF that ffprobe gives no duration, such as a GIF87a still, counts as a still too.
 

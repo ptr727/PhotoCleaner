@@ -2611,9 +2611,13 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         }
     }
 
-    private static Task<ProcessTask.ProcessOutcome> RunPassAsync(string path, FileTrace trace) =>
+    private static Task<ProcessTask.ProcessOutcome> RunPassAsync(
+        string path,
+        FileTrace trace,
+        CommandLine.Options? options = null
+    ) =>
         ProcessTask.ExecuteAsync(
-            CreateOptions(),
+            options ?? CreateOptions(),
             new FileInfo(path),
             null,
             null,
@@ -3295,8 +3299,10 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         }
     }
 
-    [Fact]
-    public async Task ExecuteAsync_WmvWithCoverPicture_ConvertsWithoutThePicture()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_WmvWithCoverPicture_ConvertsWithoutThePicture(bool dryRun)
     {
         string workDir = TempDirectoryFixture.CreateWorkDir();
         try
@@ -3306,10 +3312,24 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             (await ReadStreamsAsync(source)).Should().Contain("mjpeg,video");
 
             FileTrace trace = new(source);
-            (ProcessTask.ProcessResult result, _, _, _) = await RunPassAsync(source, trace);
+            CommandLine.Options options = CreateOptions(
+                dryRun,
+                report: new FileInfo(Path.Combine(workDir, "report.json"))
+            );
+            (ProcessTask.ProcessResult result, _, _, _) = await RunPassAsync(
+                source,
+                trace,
+                options
+            );
 
-            result.Should().Be(ProcessTask.ProcessResult.Reprocess);
+            // A dry run warns as the live run does.
             trace.Warnings.Should().Contain(ReportWarning.StreamLeftOut);
+            if (dryRun)
+            {
+                result.Should().Be(ProcessTask.ProcessResult.Modified);
+                return;
+            }
+            result.Should().Be(ProcessTask.ProcessResult.Reprocess);
             (await ReadStreamsAsync(Path.Combine(workDir, "clip.mp4")))
                 .Should()
                 .Equal("h264,video", "aac,audio");
@@ -3684,7 +3704,8 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         double shortVideoDuration = MediaUtilities.ShortVideoDuration,
         string? path = null,
         FileInfo? dbFile = null,
-        bool datePath = false
+        bool datePath = false,
+        FileInfo? report = null
     ) =>
         new()
         {
@@ -3701,6 +3722,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             Tags = null,
             DbFile = dbFile,
             Rehash = rehash,
+            Report = report,
             ShortVideoDuration = shortVideoDuration,
             Reprocess = false,
             MarkProcessed = false,

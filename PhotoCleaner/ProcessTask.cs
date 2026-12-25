@@ -817,6 +817,25 @@ internal sealed class ProcessTask(
             return null;
         }
         string requestedFile = Path.ChangeExtension(fileInfo.FullName, outputExtension);
+        // A re-encode needs no probe to be chosen, so a dry run makes one only for its report.
+        if (
+            outputExtension != MediaUtilities.StillOutputExtension
+            && (!options.DryRun || options.Report is not null)
+        )
+        {
+            sourceStreams ??= await ProbeStreamsAsync(fileInfo.FullName).ConfigureAwait(false);
+            foreach (MediaStream stream in sourceStreams.Where(isLeftOut))
+            {
+                Log.Warning(
+                    "Leaving out a {CodecType} stream with codec '{CodecName}': '{FilePath}'",
+                    stream.CodecType,
+                    stream.CodecName,
+                    fileInfo.FullName
+                );
+                _ = trace.Warnings.Add(ReportWarning.StreamLeftOut);
+            }
+        }
+
         if (options.DryRun)
         {
             // Only a report names the date that a run would write.
@@ -826,22 +845,6 @@ internal sealed class ProcessTask(
             }
             trace.SetConverted(PreviewName(Path.ChangeExtension(CurrentName, outputExtension)));
             return new(ProcessResult.Modified, ReportReason.Converted);
-        }
-
-        // A re-encode needs no probe to be chosen, so a dry run has made none.
-        if (outputExtension != MediaUtilities.StillOutputExtension)
-        {
-            sourceStreams ??= await ProbeStreamsAsync(fileInfo.FullName).ConfigureAwait(false);
-        }
-        foreach (MediaStream stream in sourceStreams?.Where(isLeftOut) ?? [])
-        {
-            Log.Warning(
-                "Leaving out a {CodecType} stream with codec '{CodecName}': '{FilePath}'",
-                stream.CodecType,
-                stream.CodecName,
-                fileInfo.FullName
-            );
-            _ = trace.Warnings.Add(ReportWarning.StreamLeftOut);
         }
 
         DateTime sourceLastWriteTimeUtc = fileInfo.LastWriteTimeUtc;
