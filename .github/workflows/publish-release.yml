@@ -55,15 +55,26 @@ jobs:
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
+  # The platform tests a pull request into main runs, on the branch tip.
+  # A develop prerelease skips them, as a pull request into develop does.
+  test-platforms:
+    name: Test platforms job
+    needs: [plan]
+    if: ${{ needs.plan.outputs.publish == 'true' && github.ref_name == 'main' }}
+    uses: ./.github/workflows/test-platforms-task.yml
+    permissions:
+      contents: read
+
   # Publish the trigger branch in full (native binaries + Docker + GitHub release). The schedule always runs on
   # the default branch (main); a dispatch runs on whatever branch it is started from. build-release-task
   # validates, versions, and tags that one branch; the no-op guard skips release creation when the version is
   # unchanged while the Docker push still refreshes the base image.
   publish:
     name: Publish project release job
-    needs: [plan, validate]
+    needs: [plan, validate, test-platforms]
     if: >-
-      ${{ needs.plan.outputs.publish == 'true' && needs.validate.result == 'success' }}
+      ${{ !cancelled() && needs.plan.outputs.publish == 'true' && needs.validate.result == 'success'
+      && (needs.test-platforms.result == 'success' || (needs.test-platforms.result == 'skipped' && github.ref_name != 'main')) }}
     uses: ptr727/ProjectTemplate/.github/workflows/build-release-task.yml@438acec4d44fe46177a2c70e74e2eb7794fd1f41 # 2.0.1940
     permissions:
       contents: write
@@ -91,7 +102,8 @@ jobs:
   publish-docker-readme:
     name: Publish Docker Hub readme job
     needs: [publish]
-    if: ${{ needs.publish.result == 'success' }}
+    # A develop publish skips test-platforms, and without a status function that skip would reach this job.
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     permissions:
       contents: read
     uses: ptr727/ProjectTemplate/.github/workflows/publish-docker-readme-task.yml@438acec4d44fe46177a2c70e74e2eb7794fd1f41 # 2.0.1940

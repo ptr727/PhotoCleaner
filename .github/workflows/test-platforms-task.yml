@@ -1,0 +1,51 @@
+name: Test platforms task
+
+# Runs the test suite on the release platforms that validate-task.yml does not cover, since it tests on Linux x64 alone.
+# These legs cost several times the rest of a pull request's checks, so the callers run them only on the way to main.
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+
+  test:
+    name: Platform test job (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      # Which platforms fail is the whole point of running more than one.
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            runner: windows-latest
+          - name: macOS arm64
+            runner: macos-latest
+          - name: Linux arm64
+            runner: ubuntu-24.04-arm
+    steps:
+
+      - name: Checkout code step
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install media tools step
+        uses: ./.github/actions/pre-test
+
+      - name: Setup .NET SDK step
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      # The container signal tests skip without this image, and only this leg can run it as arm64.
+      - name: Build arm64 image step
+        if: runner.os == 'Linux'
+        run: docker build --file ./Docker/Dockerfile --tag photocleaner:local .
+
+      # Without coverage, since the Linux x64 leg owns the report.
+      - name: Run unit tests step
+        run: dotnet test --project PhotoCleanerTests/PhotoCleanerTests.csproj --framework net11.0
