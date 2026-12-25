@@ -79,12 +79,12 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
 - **Converts video formats**: Remuxes MTS, M2TS, M2T, and MKV to MP4 when MP4 can hold the file.
   That means every video, audio, and subtitle stream, with no attachment. Otherwise an MTS, M2TS, or M2T
   is remuxed to MKV. An MKV stays as it is. See [Video Containers](#video-containers).
-  It re-encodes WMV, ASF, AVI, 3GP, and GIF to MP4 (H.264/AAC). It re-encodes PCM audio to AAC in
-  MOV and MP4 files while preserving the video stream. A GIF with one frame, no duration, or one no longer than
+  It re-encodes WMV, ASF, AVI, 3GP, and GIF to MP4 (H.264/AAC). In a MOV or MP4
+  with PCM audio, it re-encodes to AAC the PCM and any audio that MP4 cannot hold, and copies the rest. A GIF with one frame, no duration, or one no longer than
   `--duration` becomes a PNG instead. Source metadata (including `ContentIdentifier` and other
   QuickTime tags) is copied to a converted MP4 or PNG using `exiftool -TagsFromFile`. A converted
   MKV gets only the creation date and the camera make and model. An MP4 from a transport stream gets
-  the make and model too.
+  the make and model too. The keywords of an MKV become `XMP:Subject` tags in an MP4.
 - **Imports into date folders** (via `import` command): Copies (default) or moves supported
   media files from source directories into `outpath/date/filename` using EXIF date metadata.
   Falls back to a deterministic `0001/01` bucket when no date is found. Supports a custom
@@ -92,10 +92,10 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   deduplication via `--db` (Import.db) tracks source file hashes keyed by source path so
   re-runs skip already-imported files. `--tagpath` writes the source sub-directory path
   components as `XMP:Subject` tags on the destination file, or as `KEYWORDS` in an MKV. `--tags`
-  applies explicit comma-separated tags to every imported file the same way. `--datepath` infers and writes
-  EXIF (XMP for a GIF) or QuickTime creation dates from filenames or directory path
-  structures when metadata is absent. It is opt-in, and it applies before the file is moved
-  to a date-based directory so the source path is still available.
+  applies explicit comma-separated tags to every imported file the same way. `--datepath` infers
+  creation dates from filenames or directory path structures when metadata is absent. It writes EXIF
+  (XMP for a GIF) or QuickTime dates, or a `DATE_RECORDED` tag in an MKV. It is opt-in, and
+  it applies before the file is moved to a date-based directory so the source path is still available.
   `--date` sets one creation date on every file instead, replacing any date a file has.
   A failed `--tagpath`, `--tags`, `--datepath`, or `--date` write, including one exiftool reports as
   unchanged, counts the file as failed, so `import` exits non-zero. So does a failed mtime
@@ -585,12 +585,13 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
       - Re-encode: WMV, ASF, AVI, 3GP, GIF (H.264 CRF 21 / AAC 128k, padded to even dimensions)
       - Still image: a GIF with one frame, no duration, or no longer than `--duration` takes its
         first frame to PNG. As an MP4 the short clip rule would delete it
-      - Re-encode PCM audio: MOV, MP4 with PCM audio (AAC 128k, video stream copied)
+      - Re-encode PCM audio: MOV, MP4 with any PCM audio stream (PCM and audio that MP4 cannot hold to AAC 128k, the rest copied)
       - A short clip converted from MTS, M2TS, M2T, WMV, ASF, AVI, or 3GP is deleted by its next
         pass. Under `--skipbackup` nothing of it is kept
       - After a conversion to MP4 or PNG, source metadata is copied to the output via
         `exiftool -TagsFromFile`. An MKV output gets only the creation date and the camera make
-        and model. An MP4 from a transport stream gets the make and model too.
+        and model. An MP4 from a transport stream gets the make and model too. The keywords of an
+        MKV become `XMP:Subject` tags in an MP4.
         With `--datepath`, a source with no date takes one from its name or folder
    5. Warn on DNG version > v1.4.
 5. **Reprocess loop**: Any file that was renamed or converted runs through the steps again until stable.
@@ -611,7 +612,13 @@ rather than pulling it into the collection.
 
 Any other codec, such as PCM, Vorbis, or SRT subtitles, keeps a file out of MP4, and so does an attachment. A transport stream that MP4 cannot hold is remuxed to MKV with `mkvmerge`. When that MKV holds only codecs from the list, as with LATM AAC sound, the next pass remuxes it to MP4.
 
-A data stream fits neither container. It is left out of a converted file, and the log names it. A remux whose output has fewer video, audio, or subtitle streams than the source fails, and the source stays.
+A re-encode keeps every video, audio, and subtitle stream too:
+
+- WMV, ASF, AVI, 3GP, and a GIF that becomes an MP4 get H.264 video and AAC audio. The log names a cover picture as left out. The metadata copy puts the one of a 3GP back.
+- A MOV or MP4 with PCM audio gets AAC for each PCM stream, and for audio in a codec outside the list above. The video and the other audio streams are copied.
+- Subtitles become `mov_text`. A bitmap subtitle cannot become text, so that file fails.
+
+A conversion to MP4 or MKV takes no data stream from its source, and the log names each one. An MP4 can still hold the chapters or timecode of the source, which `ffprobe` lists as data streams. A conversion whose output lost a video, audio, or subtitle stream fails, apart from the cover picture above. A failed conversion leaves the source in place.
 
 Of the source's metadata, PhotoCleaner writes only the creation date and the camera make and model to a converted MKV. The original keeps every tag in its backup, so `--skipbackup` loses them.
 

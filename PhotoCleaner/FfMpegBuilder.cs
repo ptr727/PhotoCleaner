@@ -48,6 +48,15 @@ internal static class FfMpeg
 
         public OutputOptions CodecAudio(string option) => Add("-c:a").Add(option);
 
+        // The index counts the output streams of this type alone.
+        public OutputOptions CodecAudio(int index, string option) =>
+            Add($"-c:a:{index.ToString(CultureInfo.InvariantCulture)}").Add(option);
+
+        public OutputOptions CodecSubtitle(string option) => Add("-c:s").Add(option);
+
+        public OutputOptions CodecSubtitle(int index, string option) =>
+            Add($"-c:s:{index.ToString(CultureInfo.InvariantCulture)}").Add(option);
+
         public OutputOptions Crf(string option) => Add("-crf").Add(option);
 
         public OutputOptions Preset(string option) => Add("-preset").Add(option);
@@ -55,6 +64,9 @@ internal static class FfMpeg
         public OutputOptions PixelFormat(string option) => Add("-pix_fmt").Add(option);
 
         public OutputOptions BitrateAudio(string option) => Add("-b:a").Add(option);
+
+        public OutputOptions BitrateAudio(int index, string option) =>
+            Add($"-b:a:{index.ToString(CultureInfo.InvariantCulture)}").Add(option);
 
         public OutputOptions VideoFrames(string option) => Add("-frames:v").Add(option);
 

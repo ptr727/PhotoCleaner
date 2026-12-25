@@ -10,6 +10,25 @@ public sealed class ExifToolJsonTests
     private static ExifToolJson Deserialize(string json) =>
         JsonSerializer.Deserialize(json, ExifToolJsonContext.Default.ExifToolJson)!;
 
+    // ExifTool shows a text date that is a year alone as a number.
+    [Theory]
+    [InlineData("EXIF:DateTimeOriginal")]
+    [InlineData("EXIF:CreateDate")]
+    [InlineData("EXIF:ModifyDate")]
+    [InlineData("RIFF:DateTimeOriginal")]
+    [InlineData("IPTC:DateCreated")]
+    [InlineData("IPTC:TimeCreated")]
+    [InlineData("IPTC:DigitalCreationDate")]
+    [InlineData("IPTC:DigitalCreationTime")]
+    [InlineData("Matroska:DateTimeOriginal")]
+    [InlineData("Matroska:CreateDate")]
+    public void DateTag_BareNumber_Deserializes(string tag)
+    {
+        Action act = () => Deserialize($$"""{"{{tag}}": 2020}""");
+
+        act.Should().NotThrow();
+    }
+
     [Fact]
     public void XMPSubject_StringArray_DeserializesCorrectly()
     {
@@ -37,9 +56,9 @@ public sealed class ExifToolJsonTests
     [Fact]
     public void XMPSubject_MixedArray_DeserializesAllAsStrings()
     {
-        ExifToolJson result = Deserialize("""{"XMP:Subject": ["tag1", 2009, "tag2"]}""");
+        ExifToolJson result = Deserialize("""{"XMP:Subject": ["tag1", 2009, 2024.10, "tag2"]}""");
 
-        result.XMPSubject.Should().BeEquivalentTo(["tag1", "2009", "tag2"]);
+        result.XMPSubject.Should().BeEquivalentTo(["tag1", "2009", "2024.10", "tag2"]);
     }
 
     [Fact]

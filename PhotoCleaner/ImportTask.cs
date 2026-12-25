@@ -712,6 +712,23 @@ internal sealed class ImportTask(
         claimed.Clear();
     }
 
+    private static void SetReadOnly(string path, bool readOnly)
+    {
+        FileAttributes attributes = File.GetAttributes(path);
+        // A dot name reads as Hidden on macOS, and writing that back would keep a renamed copy hidden.
+        if (
+            !OperatingSystem.IsWindows()
+            && Path.GetFileName(path).StartsWith('.', StringComparison.Ordinal)
+        )
+        {
+            attributes &= ~FileAttributes.Hidden;
+        }
+        File.SetAttributes(
+            path,
+            readOnly ? attributes | FileAttributes.ReadOnly : attributes & ~FileAttributes.ReadOnly
+        );
+    }
+
     // Returns the name of the write that failed, or null when every write landed.
     // The detected type picks the date tags, since a video named .heic takes image tags without an error.
     private async Task<string?> WriteMetadataAsync(
@@ -805,11 +822,10 @@ internal sealed class ImportTask(
             // The edit is made in place, and a copy of a read-only source is read-only too.
             // A moved file is left alone, since another user can own it.
             string edited = tempFile ?? destFile;
-            FileAttributes attributes = File.GetAttributes(edited);
-            bool isReadOnly = attributes.HasFlag(FileAttributes.ReadOnly);
+            bool isReadOnly = File.GetAttributes(edited).HasFlag(FileAttributes.ReadOnly);
             if (isReadOnly)
             {
-                File.SetAttributes(edited, attributes & ~FileAttributes.ReadOnly);
+                SetReadOnly(edited, false);
             }
 
             await MkvMetadata
@@ -830,7 +846,7 @@ internal sealed class ImportTask(
                 // Windows replaces no read-only file.
                 if (isReadOnly && OperatingSystem.IsWindows())
                 {
-                    File.SetAttributes(destFile, attributes & ~FileAttributes.ReadOnly);
+                    SetReadOnly(destFile, false);
                 }
                 await FlushAndRenameAsync(tempFile, destFile, killToken, true)
                     .ConfigureAwait(false);
@@ -838,7 +854,7 @@ internal sealed class ImportTask(
 
             if (isReadOnly)
             {
-                File.SetAttributes(destFile, attributes);
+                SetReadOnly(destFile, true);
             }
         }
         // A missing tool fails to start with a Win32Exception.
@@ -1113,7 +1129,6 @@ internal sealed class ImportTask(
             );
     }
 
-    // Remove-then-add per value replaces an existing copy instead of doubling it.
     // -overwrite_original skips exiftool's _original backup.
     private Task<string?> ApplyTagsAsync(
         string[] tags,
@@ -1132,10 +1147,7 @@ internal sealed class ImportTask(
             destFile,
             options =>
             {
-                foreach (string tag in tags)
-                {
-                    _ = options.RemoveTagValue("XMP:Subject", tag).AddTagValue("XMP:Subject", tag);
-                }
+                MediaUtilities.AddSubjects(options, tags);
                 _ = options.OverwriteOriginal();
             },
             true,

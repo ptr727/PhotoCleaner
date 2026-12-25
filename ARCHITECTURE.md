@@ -11,7 +11,7 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `Lifetime.cs`: Owner of every stop, holding the signal handlers, the stop and kill tokens, the unhandled exception handler, and the exit by signal
   - `ToolRunner.cs`: The one place that starts a child tool, being exiftool, ffprobe, ffmpeg, mkvmerge, mkvextract, mkvpropedit, and docker
   - `FfMpegBuilder.cs`, `FfProbeBuilder.cs`, `ExifToolBuilder.cs`, `MkvMergeBuilder.cs`, `MkvExtractBuilder.cs`, `MkvPropEditBuilder.cs`: Fluent builders for the media tool command lines, escaping every argument
-  - `MediaStreams.cs`: The `ffprobe` stream model, the table of codecs MP4 can hold, and the stream counts a remux has to keep
+  - `MediaStreams.cs`: The `ffprobe` stream model, the table of codecs MP4 can hold, and the stream counts a conversion has to keep
   - `MkvMetadata.cs`: Merges the date, keywords, make, and model of an MKV into its tags, with `mkvextract` and `mkvpropedit`
   - `CommandLine.cs`: System.CommandLine implementation for CLI parsing (`process`, `undo`, `import`, `index`, `trash`, and `verify` subcommands)
   - `MediaUtilities.cs`: Shared static utilities, `SupportedExtensions` (FrozenSet), `GetUniqueFileName`, `GetExifToolJsonAsync`, `TrySetCreateDateAsync`, `WriteExifToolAsync`, video/duration constants
@@ -561,6 +561,8 @@ The temporary output is the source path with its extension changed to .temp. A f
 
 A .mts, .m2ts, .m2t, or .mkv source is remuxed, and its codecs choose the container. MP4 is used when the table in MediaStreams takes every stream. Otherwise mkvmerge writes MKV, and a source that is already MKV stays. A data stream fits neither container, so it takes no part in the choice. Both remux tools can leave a stream out and still report success, so the output is probed again.
 
+A re-encode maps every video, audio, and subtitle stream, since ffmpeg otherwise keeps one of each type. It maps `0:V?`, which leaves out cover pictures that libx264 would encode as a second video. A .mov or .mp4 is converted when any audio stream is PCM, and the PCM streams are encoded. So is audio in a codec that `MediaStreams.FitsMp4()` rejects, and the other audio is copied. Subtitles become `mov_text`, so a bitmap subtitle makes ffmpeg fail instead of being dropped. The output is probed again here too.
+
 ```mermaid
 flowchart TD
   v0["ProcessTask.ConvertVideoAsync(): pick the job by extension"]
@@ -575,16 +577,17 @@ flowchart TD
   still["Convert the first frame to a PNG still"]
   v2{"Extension .asf, .wmv, .avi or .3gp?"}
   v3{"Extension .mov or .mp4?"}
-  v4{"ProcessTask.IsPcmAudioAsync(): first audio stream is PCM?"}
+  v4{"ProcessTask.ProbeStreamsAsync(): any audio stream is PCM?"}
   pass(["Step passes, next step runs"])
   remux["Remux every video, audio and subtitle stream into MP4"]
-  reenc["Re-encode to H.264 and AAC in MP4"]
-  aac["Re-encode the PCM audio to AAC and copy the video"]
+  reenc["Re-encode every stream to H.264, AAC and mov_text in MP4"]
+  aac["Re-encode PCM audio and audio MP4 cannot hold to AAC, copy the rest"]
   dry{"--dryrun?"}
   dryEnd(["Return Modified, counted Modified, nothing converted"])
+  src["ProcessTask.ProbeStreamsAsync(): list the streams of a re-encode source, none for a still"]
   tmp["Delete any existing stem.temp beside the file"]
   ff["ffmpeg or mkvmerge writes stem.temp"]
-  lost{"A remux with fewer streams of any type?"}
+  lost{"Not a still, and fewer streams of any type?"}
   lostEnd(["Failure, stem.temp removed, original untouched, counted Failed"])
   ffEnd(["Exception to the per-file catch, stem.temp removed, counted Failed"])
   meta["ProcessTask.WriteConvertedMetadataAsync(): put the metadata on stem.temp, see below"]
@@ -617,7 +620,7 @@ flowchart TD
   v4 -->|"no"| pass
   v4 -->|"yes"| aac --> dry
   dry -->|"yes"| dryEnd
-  dry -->|"no"| tmp --> ff
+  dry -->|"no"| src --> tmp --> ff
   ff -->|"failed exit or exception"| ffEnd
   ff -->|"output written"| lost
   lost -->|"yes"| lostEnd
@@ -648,8 +651,8 @@ flowchart TD
   w7["MkvMetadata.WriteAsync(): merge them into the tags of the output"]
   w1["MediaUtilities.WriteExifToolAsync(): copy all tags from the original"]
   w2{"Copy failed?"}
-  w3{"A created date from the source or --datepath, or a make or model for an MP4?"}
-  w4["MediaUtilities.WriteExifToolAsync(): write the created date tags, make, and model"]
+  w3{"A created date from the source or --datepath, or a make, model, or MKV keyword for an MP4?"}
+  w4["MediaUtilities.WriteExifToolAsync(): write the created date tags, make, model, and keywords"]
   w5{"Second write failed?"}
   wxEnd(["Exception to the per-file catch, stem.temp removed, counted Failed"])
   f0["Log an error naming stem.temp and the original"]
@@ -827,7 +830,7 @@ A kill between the rename to the library name and the database row leaves a whol
 
 The destination name is one of the file's claims, so a parallel file with the same name and date takes the next `_N` name. The name is kept or freed with the file's other claims, so a dry run reports the names a live run would pick.
 
-`ExifToolJson.IsDateSet()` is true only when `GetDate()` parses the date, so `--datepath` is tried for a zero or malformed date too. A date with a time zone offset files under the clock time it records, the same reading a date without an offset gets. A `Z` date, as Matroska stores, is that UTC clock time. `GetDate()` takes the first date tag that parses, so a zero date in one tag does not hide a valid one in another. The Matroska date is read from `Matroska:DateTimeOriginal`, with `RIFF:DateTimeOriginal` after it for an AVI. `XMP:DateTimeOriginal`, `XMP:DateCreated`, and `Composite:DateTimeCreated`, which holds the IPTC date and time, and then `IPTC:DateCreated` come last. A day with no time in any of these tags reads as midnight, and only when no tag holds a date with a time.
+`ExifToolJson.IsDateSet()` is true only when `GetDate()` parses the date, so `--datepath` is tried for a zero or malformed date too. A date with a time zone offset files under the clock time it records, the same reading a date without an offset gets. A `Z` date, as Matroska stores, is that UTC clock time. `GetDate()` takes the first date tag that parses, so a zero date in one tag does not hide a valid one in another. The Matroska date is read from `Matroska:DateTimeOriginal`, then `Matroska:CreateDate`, with `RIFF:DateTimeOriginal` after them for an AVI. `XMP:DateTimeOriginal`, `XMP:DateCreated`, and `Composite:DateTimeCreated`, which holds the IPTC date and time, and then `IPTC:DateCreated` come last. A day with no time in any of these tags reads as midnight, and only when no tag holds a date with a time.
 
 #### Import Copy and Writes
 
@@ -1377,11 +1380,12 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 ### Video Conversion Logic
 
 - **Three-tier approach**: Remux (.mts, .m2ts, .m2t, .mkv) -> Re-encode (.asf, .wmv, .avi, .3gp, .gif) -> Audio-only re-encode (.mov/.mp4 with PCM audio)
+- **Stream Maps**: Each conversion to MP4 names its streams with `-map`. A re-encode takes `0:V?`, `0:a?`, and `0:s?`, and the PCM conversion takes `0:v?`, so it copies a cover picture.
 - **Still GIF**: A GIF with one frame, no duration at all, or one no longer than `--duration` skips the re-encode tier. Its first frame becomes a PNG. As an MP4 it would meet the short clip rule in the next pass and be deleted, the original with it under `--skipbackup`.
 - **Even Dimensions**: The re-encode tier pads with `pad=ceil(iw/2)*2:ceil(ih/2)*2`, because libx264 at `yuv420p` rejects an odd width or height. Nothing is scaled. A GIF keeps every pixel and gains one edge row or column. An odd-sized subsampled source, such as a `yuv420p` AVI, loses its last odd row or column to the pad color instead.
 - **Rename Collisions**: The extension case and MIME extension renames go through `RenameToFreeName`. A file already holding the target name is never deleted or backed up. The renamed file takes the next free `_N` name from `ProcessRunState.ReserveFreeName`, and a warning names both files. This holds with and without `--skipbackup`. A name is taken when a file holds it in any case, as `MediaUtilities.FindFilesIgnoringCase()` finds. A case-only rename is not a collision with itself. A `_N` name belongs to another stem, whose own flow can want the same name. So `ReserveFreeName` also reserves the name inside the run until the file is in place. Nothing is reserved on disk against another process.
 - **Backup Strategy**: Original files renamed to `.bak` extension after successful conversion, and `BackupFile()` returns the backup path. A `{backup}.out` companion file (e.g. `img.gif.bak.out`) beside the backup holds the full output path, which may carry a `GetUniqueFileName` counter suffix (e.g. `img_1.mp4`). It is the only record undo has of a converted output. An output that this run converted and then culls is deleted with its marker, with no backup of its own. A second conversion of it deletes the intermediate and points the original's marker at the new output. When `options.SkipBackup` is true, the original still moves to its `.bak` name first, so a same-name output such as a PCM `.mp4` keeps its name. No `.bak.out` is written, and the `.bak` is deleted once the output has its final name.
-- **Metadata Preservation**: After every conversion to MP4 or PNG, `exiftool -TagsFromFile <source> <output> -all:all -overwrite_original` copies all source metadata to the output file. It runs on the `.temp` output while the source still has its own name. A failed copy or date write removes the `.temp` file and fails the file. So `--skipbackup` never deletes an original after a failed exiftool write. Tags the MP4 cannot hold are skipped with exit 0, which counts as landed. `ffmpeg -map_metadata` is not used, it is unreliable for Apple QuickTime-specific tags (e.g. `ContentIdentifier` in the `mdta`/`keys` atom). `TagsFromFile` does not reliably set the output's create date across every format pairing. So a second exiftool write follows it, with the date from the already-parsed `ExifToolJson`. On an MP4 it also sets `Keys:Make` and `Keys:Model` from the video stream, which the copy leaves out. When that holds no date and `--datepath` is set, `ProcessTask.InferCreatedDate()` takes one from the source's name or its folders below `--path` through `DateFromPath`. An MKV output skips both exiftool calls, and `MkvMetadata` writes the same date as a `DATE_RECORDED` tag, with the make and model. The segment date stays unset, since Immich would report it in UTC.
+- **Metadata Preservation**: After every conversion to MP4 or PNG, `exiftool -TagsFromFile <source> <output> -all:all -overwrite_original` copies all source metadata to the output file. It runs on the `.temp` output while the source still has its own name. A failed copy or date write removes the `.temp` file and fails the file. So `--skipbackup` never deletes an original after a failed exiftool write. Tags the MP4 cannot hold are skipped with exit 0, which counts as landed. `ffmpeg -map_metadata` is not used, it is unreliable for Apple QuickTime-specific tags (e.g. `ContentIdentifier` in the `mdta`/`keys` atom). `TagsFromFile` does not reliably set the output's create date across every format pairing. So a second exiftool write follows it, with the date from the already-parsed `ExifToolJson`. On an MP4 it also sets `Keys:Make` and `Keys:Model` from the video stream, which the copy leaves out. It also writes each MKV keyword as `XMP:Subject`, since the ffmpeg remux makes them `ItemList:Keyword`. `MkvMetadata.ReadKeywordsAsync()` reads them, since the JSON read shows one `KEYWORDS` tag alone. When that holds no date and `--datepath` is set, `ProcessTask.InferCreatedDate()` takes one from the source's name or its folders below `--path` through `DateFromPath`. An MKV output skips both exiftool calls, and `MkvMetadata` writes the same date as a `DATE_RECORDED` tag, with the make and model. The segment date stays unset, since Immich would report it in UTC.
 - **Re-queue Pattern**: `ProcessDispatcher` runs a converted file again from the top, for validation
 
 ### Live Photo Detection

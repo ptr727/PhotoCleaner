@@ -9,6 +9,15 @@ internal sealed class MediaStream
 
     [JsonPropertyName("codec_name")]
     public string? CodecName { get; set; }
+
+    [JsonPropertyName("disposition")]
+    public MediaDisposition? Disposition { get; set; }
+}
+
+internal sealed class MediaDisposition
+{
+    [JsonPropertyName("attached_pic")]
+    public int AttachedPicture { get; set; }
 }
 
 internal sealed class FfProbeStreams
@@ -78,7 +87,14 @@ internal static class MediaStreams
     internal static bool IsLeftOut(MediaStream stream) =>
         stream.CodecType is not (Video or Audio or Subtitle or Attachment);
 
-    private static bool FitsMp4(MediaStream stream) =>
+    // A re-encode would make a second video of a cover picture, so it takes none.
+    internal static bool IsLeftOutOfReencode(MediaStream stream) =>
+        IsLeftOut(stream) || stream.Disposition?.AttachedPicture == 1;
+
+    internal static bool IsPcm(MediaStream stream) =>
+        stream.CodecName?.StartsWith("pcm", StringComparison.Ordinal) == true;
+
+    internal static bool FitsMp4(MediaStream stream) =>
         stream.CodecType switch
         {
             Video => s_mp4VideoCodecs.Contains(stream.CodecName ?? string.Empty),

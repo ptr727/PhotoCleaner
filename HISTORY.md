@@ -32,6 +32,7 @@ Utility to prepare photos and videos for import into photo managers.
 - `import` writes dates and tags into MKV files, where it imported them without either before:
   - It now needs MKVToolNix for such a write, and `--failunwritable` accepts an MKV.
   - A `DATE_DIGITIZED` tag now dates an MKV that has no other date.
+  - A year alone in an MKV date tag, or in an EXIF, IPTC, or AVI one, no longer fails the read of the file.
   - Reading them back needs a newer ExifTool than 12.76. 13.25 is the oldest version checked that does.
 - `process` chooses the container of a remuxed video from its codecs:
   - Camera MTS and M2TS videos are converted, where they were kept before.
@@ -40,7 +41,13 @@ Utility to prepare photos and videos for import into photo managers.
   - A remux whose output has fewer streams fails, and the source stays.
   - A converted MKV gets the creation date and the camera make and model, and no other tag.
   - A converted MP4 from a transport stream now gets the camera make and model too.
+  - The keywords of an MKV become `XMP:Subject` tags in its MP4.
   - An MTS or M2TS clip at or under `--duration` is now deleted too, once it is converted. A `.bak` file keeps it unless `--skipbackup` is set.
+- A conversion that re-encodes keeps every video, audio, and subtitle stream. Before, it kept one of each type:
+  - PCM audio in any stream of a MOV or MP4 starts its conversion. The PCM streams become AAC, and so does audio that MP4 cannot hold.
+  - Subtitles become `mov_text`. A file with a bitmap subtitle fails, and the source stays.
+  - A re-encode leaves out a cover picture. The metadata copy puts the one of a 3GP back.
+  - An output with fewer streams fails the file.
 - A camera date with a daylight saving flag is now read.
 - `process --datepath` gives a converted video the date in its name or folder when the source holds none, where the output was left undated before.
 - A date held only in `XMP:DateTimeOriginal`, `XMP:DateCreated`, or the IPTC date counts as an embedded date. A day with no time counts too, and reads as midnight.
