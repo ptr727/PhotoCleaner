@@ -93,6 +93,242 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             .WithValidation(CommandResultValidation.None)
             .ExecuteAsync();
 
+    // -- Extension case ------------------------------------------------------
+
+    [Theory]
+    [InlineData("Photo.JPG", "Photo.jpg", false)]
+    [InlineData("Photo.Jpg", "Photo.jpg", false)]
+    [InlineData("Photo.jpg", "Photo.jpg", false)]
+    [InlineData("Photo.HEIC.JPG", "Photo.HEIC.jpg", false)]
+    [InlineData("Photo.JPG", "Photo.jpg", true)]
+    public async Task ExecuteAsync_ExtensionCase_LowersOnlyTheDestinationExtension(
+        string sourceName,
+        string destName,
+        bool move
+    )
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            string source = Path.Combine(srcDir, sourceName);
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), source);
+
+            ImportTask task = new(
+                CreateOptions(outDir, move: move),
+                database: null,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            (int imported, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
+                [source],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            imported.Should().Be(1);
+            failed.Should().Be(0);
+            Directory
+                .GetFiles(outDir, "*", SearchOption.AllDirectories)
+                .Select(Path.GetFileName)
+                .Should()
+                .Equal(destName);
+            Directory
+                .GetFiles(srcDir)
+                .Select(Path.GetFileName)
+                .Should()
+                .Equal(move ? [] : [sourceName]);
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_LibraryHoldsCaseVariants_TakesTheNextFreeName()
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            if (!TempDirectoryFixture.IsFileSystemCaseSensitive(outDir))
+            {
+                Assert.Skip(
+                    "Filesystem is case-insensitive; a case-variant name cannot hold a second file"
+                );
+            }
+
+            string source = Path.Combine(srcDir, "a.jpg");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), source);
+            string libraryDir = Path.Combine(outDir, "0001-01");
+            _ = Directory.CreateDirectory(libraryDir);
+            Touch(Path.Combine(libraryDir, "a.JPG"));
+            Touch(Path.Combine(libraryDir, "A_1.Jpg"));
+
+            ImportTask task = new(
+                CreateOptions(outDir),
+                database: null,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            (int imported, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
+                [source],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            imported.Should().Be(1);
+            failed.Should().Be(0);
+            Directory
+                .GetFiles(libraryDir)
+                .Select(Path.GetFileName)
+                .Should()
+                .BeEquivalentTo("a.JPG", "A_1.Jpg", "a_2.jpg");
+            new FileInfo(Path.Combine(libraryDir, "a.JPG")).Length.Should().Be(0);
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ParallelSourcesDifferingInExtensionCase_KeepBoth()
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            List<string> sources = [];
+            foreach ((string folder, string name) in new[] { ("x", "a.JPG"), ("y", "a.jpg") })
+            {
+                string dir = Path.Combine(srcDir, folder);
+                _ = Directory.CreateDirectory(dir);
+                string source = Path.Combine(dir, name);
+                File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), source);
+                sources.Add(source);
+            }
+
+            ImportTask task = new(
+                CreateOptions(outDir, threads: 2),
+                database: null,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            (int imported, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
+                sources,
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            imported.Should().Be(2);
+            failed.Should().Be(0);
+            Directory
+                .GetFiles(outDir, "*", SearchOption.AllDirectories)
+                .Select(Path.GetFileName)
+                .Should()
+                .BeEquivalentTo("a.jpg", "a_1.jpg");
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_LibraryCopyWithUppercaseExtensionAndNoRow_IsNotImportedAgain()
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        string dbPath = TempDb();
+        try
+        {
+            string source = Path.Combine(srcDir, "a.JPG");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), source);
+            string libraryDir = Path.Combine(outDir, "0001-01");
+            _ = Directory.CreateDirectory(libraryDir);
+            File.Copy(source, Path.Combine(libraryDir, "a.JPG"));
+            await using Database db = new(dbPath);
+            await db.InitializeAsync(TestContext.Current.CancellationToken);
+
+            ImportTask task = new(
+                CreateOptions(outDir),
+                database: db,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            (int imported, _, int skipped, _, _, _, int failed, _) = await task.ExecuteAsync(
+                [source],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            imported.Should().Be(0);
+            skipped.Should().Be(1);
+            failed.Should().Be(0);
+            Directory.GetFiles(libraryDir).Select(Path.GetFileName).Should().Equal("a.JPG");
+            (await db.GetByPathAsync(source, TestContext.Current.CancellationToken))
+                .Should()
+                .NotBeNull();
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+            File.Delete(dbPath);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_NameHoldingWildcards_MatchesOnlyItself()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Requires a name holding * and ?");
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            string source = Path.Combine(srcDir, "a*?.JPG");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), source);
+            string libraryDir = Path.Combine(outDir, "0001-01");
+            _ = Directory.CreateDirectory(libraryDir);
+            Touch(Path.Combine(libraryDir, "abc.jpg"));
+
+            ImportTask task = new(
+                CreateOptions(outDir),
+                database: null,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            (int imported, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
+                [source],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            imported.Should().Be(1);
+            failed.Should().Be(0);
+            Directory
+                .GetFiles(libraryDir)
+                .Select(Path.GetFileName)
+                .Should()
+                .BeEquivalentTo("abc.jpg", "a*?.jpg");
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
     // -- Invalid: exiftool reports an error, file is skipped -----------------
 
     [Fact]
@@ -544,7 +780,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             failed.Should().Be(0);
             FileRecord? row = await db.GetByPathAsync(jpg, TestContext.Current.CancellationToken);
             row.Should().NotBeNull();
-            row!.FileSize.Should().Be(length);
+            row.FileSize.Should().Be(length);
         }
         finally
         {
@@ -1599,7 +1835,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             File.Exists(Path.Combine(outDir, dest)).Should().BeTrue();
             FileRecord? row = await db.GetByPathAsync(jpg, TestContext.Current.CancellationToken);
             row.Should().NotBeNull();
-            row!.Sha256.Should().Be(sha256);
+            row.Sha256.Should().Be(sha256);
 
             ImportTask copyTask = new(
                 CreateOptions(outDir),
@@ -1820,7 +2056,8 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             (
                 await MediaUtilities.WriteExifToolAsync(
                     stub,
-                    [file],
+                    file,
+                    _ => { },
                     false,
                     CancellationToken.None,
                     ct
@@ -1843,7 +2080,8 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             (
                 await MediaUtilities.WriteExifToolAsync(
                     stub,
-                    [file],
+                    file,
+                    _ => { },
                     true,
                     CancellationToken.None,
                     ct
@@ -1875,22 +2113,47 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
     [InlineData("a.mov", "2021:05:02 23:01:52-08:00", "-QuickTime:CreateDate=2021:05:03 07:01:52")]
     [InlineData("a.mp4", "2021:05:02 20:01:52.5Z", "-QuickTime:CreateDate=2021:05:02 20:01:52")]
     [InlineData("a.mp4", "2021:05:02 20:01:52", "-QuickTime:CreateDate=2021:05:02 20:01:52")]
+    [InlineData(
+        "a.mov",
+        "2021:05:02 23:01:52-08:00",
+        "-Keys:CreationDate=2021:05:02 23:01:52-08:00"
+    )]
     [InlineData("a.jpg", "2021:05:02 20:01:52+00:00", "-EXIF:OffsetTimeOriginal=+00:00")]
     [InlineData("a.jpg", "2021:05:02 20:01:52Z", "-EXIF:OffsetTimeDigitized=+00:00")]
     [InlineData("a.jpg", "2021:05:02 20:01:52-03:30", "-EXIF:OffsetTimeOriginal=-03:30")]
     [InlineData("a.gif", "2021:05:02 20:01:52+00:00", "-XMP:CreateDate=2021:05:02 20:01:52+00:00")]
-    public void CreateDateArguments_KeepsTheInstant(string file, string date, string expected) =>
-        MediaUtilities.CreateDateArguments(date, file).Should().Contain(expected);
+    public void CreateDateOptions_KeepsTheInstant(string file, string date, string expected) =>
+        CreateDateCommandLine(file, date)
+            .Should()
+            .Contain($" {Cli.Wrap("exiftool").WithArguments([expected]).Arguments} ");
 
     [Theory]
     [InlineData("a.jpg", "2021:05:02 20:01:52")]
     [InlineData("a.gif", "2021:05:02 20:01:52+00:00")]
     [InlineData("a.mp4", "2021:05:02 20:01:52+02:00")]
-    public void CreateDateArguments_WithoutAnExifOffset_WritesNone(string file, string date) =>
-        MediaUtilities
-            .CreateDateArguments(date, file)
-            .Should()
-            .NotContain(argument => argument.Contains("OffsetTime", StringComparison.Ordinal));
+    public void CreateDateOptions_WithoutAnExifOffset_WritesNone(string file, string date) =>
+        CreateDateCommandLine(file, date).Should().NotContain("OffsetTime");
+
+    [Theory]
+    [InlineData("a.mp4", "2021:05:02 20:01:52")]
+    [InlineData("a.mp4", "2021:05:02 20:01:52Z")]
+    [InlineData("a.mov", "2021:05:02 20:01:52+00:00")]
+    [InlineData("a.jpg", "2021:05:02 20:01:52+02:00")]
+    public void CreateDateOptions_WithoutALocalVideoDate_WritesNoCreationDate(
+        string file,
+        string date
+    ) => CreateDateCommandLine(file, date).Should().NotContain("CreationDate");
+
+    // Padded with spaces, so an assertion can match one whole argument.
+    private static string CreateDateCommandLine(string file, string date)
+    {
+        Command command = ExifTool
+            .Builder.Create("exiftool")
+            .Options(MediaUtilities.CreateDateOptions(date, file))
+            .TargetFile(file)
+            .Build();
+        return $" {command.Arguments} ";
+    }
 
     // -- datePath: missing EXIF date inferred from path -----------------------
 
@@ -4107,7 +4370,8 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
 
             Task<string?> write = MediaUtilities.WriteExifToolAsync(
                 stub,
-                ["-overwrite_original", file],
+                file,
+                options => options.OverwriteOriginal(),
                 false,
                 killSource.Token,
                 TestContext.Current.CancellationToken
@@ -4637,6 +4901,55 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
 
         static string Text(LogEvent logEvent, string property) =>
             logEvent.Properties[property].ToString().Trim('"');
+    }
+
+    [Theory]
+    [InlineData("Photo.JPG")]
+    [InlineData("Photo.Jpg")]
+    [InlineData("Photo.jpg")]
+    public async Task ExecuteAsync_DryRunExtensionCase_LogsTheLowercaseName(string sourceName)
+    {
+        string srcDir = ImportTaskTests.TempDir();
+        string outDir = ImportTaskTests.TempDir();
+        CapturingSink sink = new();
+        ILogger savedLogger = Log.Logger;
+        try
+        {
+            Log.Logger = new LoggerConfiguration()
+                .MinimumLevel.Information()
+                .WriteTo.Sink(sink)
+                .CreateLogger();
+            string source = Path.Combine(srcDir, sourceName);
+            File.Copy(media.SourceFile(TempDirectoryFixture.SmallJpegFile), source);
+
+            ImportTask task = new(
+                ImportTaskTests.CreateOptions(outDir, dryRun: true),
+                database: null,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            _ = await task.ExecuteAsync(
+                [source],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            sink.Events.Where(e =>
+                    e.MessageTemplate.Text.StartsWith("Copying", StringComparison.Ordinal)
+                )
+                .Select(e => e.Properties["DestinationPath"].ToString().Trim('"'))
+                .Should()
+                .Equal(Path.Combine(outDir, "0001-01", "Photo.jpg"));
+            Directory.GetFiles(outDir, "*", SearchOption.AllDirectories).Should().BeEmpty();
+            Directory.GetFiles(srcDir).Select(Path.GetFileName).Should().Equal(sourceName);
+        }
+        finally
+        {
+            Log.Logger = savedLogger;
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
     }
 
     [Fact]

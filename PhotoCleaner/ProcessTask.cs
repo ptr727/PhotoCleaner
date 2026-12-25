@@ -1,4 +1,4 @@
-using CliWrap;
+using System.Text.Json;
 using CliWrap.Buffered;
 
 namespace PhotoCleaner;
@@ -35,12 +35,16 @@ internal sealed class ProcessTask(
     internal const string HevcSuffix = "_hevc";
 
     internal string ExifToolCommand { get; init; } = "exiftool";
+    internal string MkvMergeCommand { get; init; } = "mkvmerge";
 
     private static readonly FrozenSet<string> s_remuxExtensions = new[]
     {
         ".m2t",
+        ".m2ts",
+        ".mts",
         ".mkv",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
     private static readonly FrozenSet<string> s_reencodeExtensions = new[]
     {
         ".asf",
@@ -173,7 +177,7 @@ internal sealed class ProcessTask(
 
         // Each step returns null to pass the file on, and the first outcome ends the pass.
         ProcessOutcome? outcome = RenameMismatchedMimeExtensions(metadata)
-            ?? RenameMixedCaseExtensions()
+            ?? LowercaseExtension()
             ?? await DeleteLivePhotosAsync(metadata, catalogEntry).ConfigureAwait(false)
             ?? await ConvertVideoAsync(metadata).ConfigureAwait(false);
         if (outcome is not null)
@@ -182,6 +186,12 @@ internal sealed class ProcessTask(
         }
 
         WarnDngVersion(metadata);
+
+        // The preview went on past the rename, so a deletion or a conversion counts first.
+        if (options.DryRun && HasCapitalInExtension())
+        {
+            return new(ProcessResult.Modified);
+        }
 
         // Record terminal results in DB so re-runs skip already processed files
         if (catalogEntry is not null)
@@ -244,21 +254,22 @@ internal sealed class ProcessTask(
         return new(ProcessResult.Deleted);
     }
 
-    private ProcessOutcome? RenameMixedCaseExtensions()
+    // Tools can go by the name, and mkvmerge can read an .MTS file as raw H.264 and lose its sound.
+    private ProcessOutcome? LowercaseExtension()
     {
-        if (!IsMixedCaseExtension(fileInfo.Extension.AsSpan()))
+        if (!HasCapitalInExtension())
         {
             return null;
         }
 
-        Log.Warning(
-            "Mixed case extension detected '{Extension}': '{FilePath}'",
+        Log.Information(
+            "Extension case needs lowering '{Extension}': '{FilePath}'",
             fileInfo.Extension,
             fileInfo.FullName
         );
         if (options.DryRun)
         {
-            return new(ProcessResult.Modified);
+            return null;
         }
 
         // Rename using lowercase extensions
@@ -271,6 +282,13 @@ internal sealed class ProcessTask(
         // Queue renamed file for further processing
         return ReProcess(outputFile);
     }
+
+    private bool HasCapitalInExtension() =>
+        !string.Equals(
+            fileInfo.Extension,
+            fileInfo.Extension.ToLowerInvariant(),
+            StringComparison.Ordinal
+        );
 
     private ProcessOutcome? RenameMismatchedMimeExtensions(ExifToolJson metadata)
     {
@@ -327,55 +345,58 @@ internal sealed class ProcessTask(
         return ReProcess(outputFile);
     }
 
-    private async Task<bool> IsPcmAudioAsync()
-    {
-        Log.Debug("ffprobe: Checking for PCM audio stream in '{FilePath}'", fileInfo.FullName);
-        BufferedCommandResult result = await ToolRunner
-            .RunCheckedAsync(
-                Cli.Wrap("ffprobe")
-                    .WithArguments([
-                        "-loglevel",
-                        "error",
-                        "-select_streams",
-                        "a:0",
-                        "-show_entries",
-                        "stream=codec_name",
-                        "-of",
-                        "default=nw=1:nk=1",
-                        fileInfo.FullName,
-                    ]),
-                killToken,
-                cancellationToken
-            )
-            .ConfigureAwait(false);
-        return result
-            .StandardOutput.AsSpan()
-            .Trim()
-            .StartsWith("pcm", StringComparison.OrdinalIgnoreCase);
-    }
-
     private async Task<double> GetDurationAsync()
     {
         Log.Debug("ffprobe: Getting play duration for '{FilePath}'", fileInfo.FullName);
         BufferedCommandResult result = await ToolRunner
             .RunCheckedAsync(
-                Cli.Wrap("ffprobe")
-                    .WithArguments([
-                        "-loglevel",
-                        "error",
-                        "-select_streams",
-                        "v:0",
-                        "-show_entries",
-                        "format=duration",
-                        "-of",
-                        "default=nw=1:nk=1",
-                        fileInfo.FullName,
-                    ]),
+                FfProbe
+                    .Builder.Create("ffprobe")
+                    .GlobalOptions(options => options.LogLevelError())
+                    .InputOptions(options =>
+                        options
+                            .SelectStreams("v:0")
+                            .ShowEntries("format=duration")
+                            .OutputFormat("default=nw=1:nk=1")
+                            .InputFile(fileInfo.FullName)
+                    )
+                    .Build(),
                 killToken,
                 cancellationToken
             )
             .ConfigureAwait(false);
-        return double.Parse(result.StandardOutput.AsSpan().Trim(), CultureInfo.InvariantCulture);
+        ReadOnlySpan<char> duration = result.StandardOutput.AsSpan().Trim();
+        // A live recorded MKV states no duration, so it never counts as short.
+        return MediaUtilities.IsMkv(fileInfo.Extension) && duration is "N/A"
+            ? double.PositiveInfinity
+            : double.Parse(duration, CultureInfo.InvariantCulture);
+    }
+
+    private async Task<IReadOnlyList<MediaStream>> ProbeStreamsAsync(string filePath)
+    {
+        Log.Debug("ffprobe: Reading the streams of '{FilePath}'", filePath);
+        BufferedCommandResult result = await ToolRunner
+            .RunCheckedAsync(
+                FfProbe
+                    .Builder.Create("ffprobe")
+                    .GlobalOptions(options => options.LogLevelError())
+                    .InputOptions(options =>
+                        options
+                            .ShowEntries(
+                                "stream=codec_type,codec_name:stream_disposition=attached_pic"
+                            )
+                            .OutputFormat("json")
+                            .InputFile(filePath)
+                    )
+                    .Build(),
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        return JsonSerializer
+            .Deserialize(result.StandardOutput, FfProbeJsonContext.Default.FfProbeStreams)
+            ?.Streams
+            ?? throw new InvalidOperationException($"ffprobe listed no streams for '{filePath}'");
     }
 
     private async Task<bool> IsStillOrShortGifAsync()
@@ -388,19 +409,18 @@ internal sealed class ProcessTask(
         Log.Debug("ffprobe: Counting frames and duration for '{FilePath}'", fileInfo.FullName);
         BufferedCommandResult result = await ToolRunner
             .RunCheckedAsync(
-                Cli.Wrap("ffprobe")
-                    .WithArguments([
-                        "-loglevel",
-                        "error",
-                        "-count_packets",
-                        "-select_streams",
-                        "v:0",
-                        "-show_entries",
-                        "stream=nb_read_packets:format=duration",
-                        "-of",
-                        "default=nw=1",
-                        fileInfo.FullName,
-                    ]),
+                FfProbe
+                    .Builder.Create("ffprobe")
+                    .GlobalOptions(options => options.LogLevelError())
+                    .InputOptions(options =>
+                        options
+                            .CountPackets()
+                            .SelectStreams("v:0")
+                            .ShowEntries("stream=nb_read_packets:format=duration")
+                            .OutputFormat("default=nw=1")
+                            .InputFile(fileInfo.FullName)
+                    )
+                    .Build(),
                 killToken,
                 cancellationToken
             )
@@ -429,7 +449,11 @@ internal sealed class ProcessTask(
     )
     {
         // Live photos are MOV or MP4 about ~3s long with a matching HEIC, HEIF, or JPEG file
-        if (!s_liveVideoExtensions.Contains(fileInfo.Extension))
+        // An MKV is checked for the short clip rule alone.
+        if (
+            !s_liveVideoExtensions.Contains(fileInfo.Extension)
+            && !MediaUtilities.IsMkv(fileInfo.Extension)
+        )
         {
             return null;
         }
@@ -444,6 +468,11 @@ internal sealed class ProcessTask(
                 fileInfo.FullName
             );
             return DeleteVideo();
+        }
+
+        if (MediaUtilities.IsMkv(fileInfo.Extension))
+        {
+            return null;
         }
 
         // With a database the still is found by ContentIdentifier, whatever its name or folder
@@ -618,29 +647,35 @@ internal sealed class ProcessTask(
     {
         // Output to temp file
         string tempFile = Path.ChangeExtension(fileInfo.FullName, ".temp");
-        string[] ffmpegArguments;
+        // Left null for a remux by mkvmerge.
+        Action<FfMpeg.OutputOptions>? ffmpegOutputOptions = null;
+        // Left null for a still image, which takes one frame alone.
+        IReadOnlyList<MediaStream>? sourceStreams = null;
+        Func<MediaStream, bool> isLeftOut = MediaStreams.IsLeftOut;
         string outputExtension = MediaUtilities.VideoOutputExtension;
         if (s_remuxExtensions.Contains(fileInfo.Extension))
         {
-            // Remux audio and video
-            Log.Information(
-                "ffmpeg: Remuxing audio and video by file extension: '{FilePath}'",
-                fileInfo.FullName
-            );
-            ffmpegArguments =
-            [
-                "-nostdin",
-                "-y",
-                "-i",
-                fileInfo.FullName,
-                "-c",
-                "copy",
-                "-movflags",
-                "+faststart",
-                "-f",
-                "mp4",
-                tempFile,
-            ];
+            sourceStreams = await ProbeStreamsAsync(fileInfo.FullName).ConfigureAwait(false);
+            if (MediaStreams.FitsMp4(sourceStreams))
+            {
+                Log.Information("ffmpeg: Remuxing to MP4: '{FilePath}'", fileInfo.FullName);
+                // Without a map ffmpeg keeps only one stream of each type.
+                ffmpegOutputOptions = output =>
+                    output.Map("0:v?").Map("0:a?").Map("0:s?").CodecCopy().FastStart().FormatMp4();
+            }
+            else if (MediaUtilities.IsMkv(fileInfo.Extension))
+            {
+                Log.Debug(
+                    "MP4 cannot hold every stream, so the MKV stays: '{FilePath}'",
+                    fileInfo.FullName
+                );
+                return null;
+            }
+            else
+            {
+                Log.Information("mkvmerge: Remuxing to MKV: '{FilePath}'", fileInfo.FullName);
+                outputExtension = MediaUtilities.MkvExtension;
+            }
         }
         else if (await IsStillOrShortGifAsync().ConfigureAwait(false))
         {
@@ -649,60 +684,44 @@ internal sealed class ProcessTask(
                 fileInfo.FullName
             );
             outputExtension = MediaUtilities.StillOutputExtension;
-            ffmpegArguments =
-            [
-                "-nostdin",
-                "-y",
-                "-i",
-                fileInfo.FullName,
-                "-frames:v",
-                "1",
-                "-c:v",
-                "png",
-                "-f",
-                "image2",
-                tempFile,
-            ];
+            ffmpegOutputOptions = output =>
+                output.VideoFrames("1").CodecVideo("png").Format("image2");
         }
         else if (s_reencodeExtensions.Contains(fileInfo.Extension))
         {
             // Reencode audio and video
+            isLeftOut = MediaStreams.IsLeftOutOfReencode;
             Log.Information(
                 "ffmpeg: Reencode audio and video by file extension: '{FilePath}'",
                 fileInfo.FullName
             );
-            ffmpegArguments =
-            [
-                "-nostdin",
-                "-y",
-                "-i",
-                fileInfo.FullName,
-                // The libx264 encoder at yuv420p needs even dimensions, so the pad rounds each odd edge up by one.
-                "-vf",
-                "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-                "-c:v",
-                "libx264",
-                "-crf",
-                "21",
-                "-preset",
-                "medium",
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "128k",
-                "-movflags",
-                "+faststart",
-                "-f",
-                "mp4",
-                tempFile,
-            ];
+            // The libx264 encoder at yuv420p needs even dimensions, so the pad rounds each odd edge up by one.
+            // The capital V leaves out cover pictures, and MP4 takes text subtitles as mov_text alone.
+            ffmpegOutputOptions = output =>
+                output
+                    .Map("0:V?")
+                    .Map("0:a?")
+                    .Map("0:s?")
+                    .VideoFilter("pad=ceil(iw/2)*2:ceil(ih/2)*2")
+                    .CodecVideo("libx264")
+                    .Crf("21")
+                    .Preset("medium")
+                    .PixelFormat("yuv420p")
+                    .CodecAudio("aac")
+                    .BitrateAudio("128k")
+                    .CodecSubtitle("mov_text")
+                    .FastStart()
+                    .FormatMp4();
         }
         else if (s_reencodeAudioExtensions.Contains(fileInfo.Extension))
         {
-            // Only if audio is PCM
-            if (!await IsPcmAudioAsync().ConfigureAwait(false))
+            // Only if any audio is PCM
+            sourceStreams = await ProbeStreamsAsync(fileInfo.FullName).ConfigureAwait(false);
+            MediaStream[] audio =
+            [
+                .. sourceStreams.Where(stream => stream.CodecType == MediaStreams.Audio),
+            ];
+            if (!audio.Any(MediaStreams.IsPcm))
             {
                 return null;
             }
@@ -712,24 +731,36 @@ internal sealed class ProcessTask(
                 "ffmpeg: Reencode PCM audio and remux video: '{FilePath}'",
                 fileInfo.FullName
             );
-            ffmpegArguments =
+            MediaStream[] subtitles =
             [
-                "-nostdin",
-                "-y",
-                "-i",
-                fileInfo.FullName,
-                "-c:v",
-                "copy",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "128k",
-                "-movflags",
-                "+faststart",
-                "-f",
-                "mp4",
-                tempFile,
+                .. sourceStreams.Where(stream => stream.CodecType == MediaStreams.Subtitle),
             ];
+            ffmpegOutputOptions = output =>
+            {
+                _ = output
+                    .Map("0:v?")
+                    .Map("0:a?")
+                    .Map("0:s?")
+                    .CodecVideo("copy")
+                    .CodecAudio("copy")
+                    .CodecSubtitle("mov_text");
+                for (int index = 0; index < audio.Length; index++)
+                {
+                    // MP4 takes no PCM here, and a copy of another codec it cannot hold would fail.
+                    if (!MediaStreams.FitsMp4(audio[index]))
+                    {
+                        _ = output.CodecAudio(index, "aac").BitrateAudio(index, "128k");
+                    }
+                }
+                for (int index = 0; index < subtitles.Length; index++)
+                {
+                    if (subtitles[index].CodecName == "mov_text")
+                    {
+                        _ = output.CodecSubtitle(index, "copy");
+                    }
+                }
+                _ = output.FastStart().FormatMp4();
+            };
         }
         else
         {
@@ -739,6 +770,21 @@ internal sealed class ProcessTask(
         if (options.DryRun)
         {
             return new(ProcessResult.Modified);
+        }
+
+        // A re-encode needs no probe to be chosen, so a dry run has made none.
+        if (outputExtension != MediaUtilities.StillOutputExtension)
+        {
+            sourceStreams ??= await ProbeStreamsAsync(fileInfo.FullName).ConfigureAwait(false);
+        }
+        foreach (MediaStream stream in sourceStreams?.Where(isLeftOut) ?? [])
+        {
+            Log.Warning(
+                "Leaving out a {CodecType} stream with codec '{CodecName}': '{FilePath}'",
+                stream.CodecType,
+                stream.CodecName,
+                fileInfo.FullName
+            );
         }
 
         DateTime sourceLastWriteTimeUtc = fileInfo.LastWriteTimeUtc;
@@ -751,14 +797,61 @@ internal sealed class ProcessTask(
 
         try
         {
-            // Run ffmpeg
-            _ = await ToolRunner
-                .RunCheckedAsync(
-                    Cli.Wrap("ffmpeg").WithArguments(ffmpegArguments),
-                    killToken,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
+            if (ffmpegOutputOptions is null)
+            {
+                await ToolRunner
+                    .RunMkvToolNixAsync(
+                        MkvMerge
+                            .Builder.Create(MkvMergeCommand)
+                            .GlobalOptions(global => global.Quiet().NoDate())
+                            .OutputOptions(output => output.OutputFile(tempFile))
+                            .InputOptions(input => input.InputFile(fileInfo.FullName))
+                            .Build(),
+                        killToken,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                _ = await ToolRunner
+                    .RunCheckedAsync(
+                        FfMpeg
+                            .Builder.Create("ffmpeg")
+                            .GlobalOptions(global => global.NoStdIn().OverwriteOutput())
+                            .InputOptions(input => input.InputFile(fileInfo.FullName))
+                            .OutputOptions(output =>
+                            {
+                                ffmpegOutputOptions(output);
+                                _ = output.OutputFile(tempFile);
+                            })
+                            .Build(),
+                        killToken,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
+
+            // Either tool can leave a stream out and still report success.
+            if (sourceStreams is not null)
+            {
+                StreamCounts source = StreamCounts.Of([
+                    .. sourceStreams.Where(stream => !isLeftOut(stream)),
+                ]);
+                StreamCounts converted = StreamCounts.Of(
+                    await ProbeStreamsAsync(tempFile).ConfigureAwait(false)
+                );
+                if (converted.HasFewerThan(source))
+                {
+                    Log.Error(
+                        "The conversion lost a stream, the source has {SourceStreams} and the output {OutputStreams}: '{FilePath}'",
+                        source,
+                        converted,
+                        fileInfo.FullName
+                    );
+                    return new(ProcessResult.Failure);
+                }
+            }
 
             // The output gets its final name last, so a kill during these writes leaves only the original.
             string? failure = await WriteConvertedMetadataAsync(metadata, tempFile, outputExtension)
@@ -790,7 +883,7 @@ internal sealed class ProcessTask(
             {
                 string target = runState.ReserveFreeName(
                     Path.ChangeExtension(fileInfo.FullName, outputExtension),
-                    File.Exists
+                    MediaUtilities.ExistsIgnoringCase
                 );
                 reservedName = target;
                 if (!options.SkipBackup)
@@ -882,13 +975,42 @@ internal sealed class ProcessTask(
         }
     }
 
-    // Returns why a write failed, or null once the metadata copy and the created date have landed.
+    // Returns why a write failed, or null once the metadata of the output has landed.
     private async Task<string?> WriteConvertedMetadataAsync(
         ExifToolJson metadata,
         string outputFile,
         string outputExtension
     )
     {
+        string? make = metadata.CameraMake;
+        string? model = metadata.CameraModel;
+
+        // ExifTool cannot write MKV, so mkvpropedit writes what an MKV output gets.
+        if (outputExtension == MediaUtilities.MkvExtension)
+        {
+            string? recordedDate = metadata.GetDateString() ?? InferCreatedDate();
+            if (
+                !string.IsNullOrEmpty(recordedDate)
+                || !string.IsNullOrEmpty(make)
+                || !string.IsNullOrEmpty(model)
+            )
+            {
+                await MkvMetadata
+                    .WriteAsync(
+                        outputFile,
+                        recordedDate,
+                        [],
+                        make,
+                        model,
+                        false,
+                        killToken,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
+            return null;
+        }
+
         Log.Debug(
             "exiftool: Copying metadata from '{SourcePath}' to '{DestinationPath}'",
             fileInfo.FullName,
@@ -897,28 +1019,74 @@ internal sealed class ProcessTask(
         string? failure = await MediaUtilities
             .WriteExifToolAsync(
                 ExifToolCommand,
-                ["-TagsFromFile", fileInfo.FullName, "-all:all", "-overwrite_original", outputFile],
+                outputFile,
+                exifTool =>
+                    exifTool.TagsFromFile(fileInfo.FullName).CopyAllTags().OverwriteOriginal(),
                 false,
                 killToken,
                 cancellationToken
             )
             .ConfigureAwait(false);
-        string? createdDate = metadata.GetDateString() ?? InferCreatedDate();
-        if (failure is null && !string.IsNullOrEmpty(createdDate))
+        if (failure is not null)
         {
-            failure = await MediaUtilities
-                .TrySetCreateDateAsync(
-                    createdDate,
-                    outputFile,
-                    ExifToolCommand,
-                    false,
-                    killToken,
-                    cancellationToken,
-                    outputExtension
-                )
-                .ConfigureAwait(false);
+            return failure;
         }
-        return failure;
+
+        string? createdDate = metadata.GetDateString() ?? InferCreatedDate();
+        Action<ExifTool.Options>? setDate = string.IsNullOrEmpty(createdDate)
+            ? null
+            : MediaUtilities.CreateDateOptions(createdDate, outputFile, outputExtension);
+        // The copy above leaves out what a camera wrote in the video stream.
+        bool isVideo = outputExtension == MediaUtilities.VideoOutputExtension;
+        bool setCamera = isVideo && (!string.IsNullOrEmpty(make) || !string.IsNullOrEmpty(model));
+        // The remux writes MKV keywords as a tag that no other converted file holds.
+        string[] subjects = MediaUtilities.IsMkv(fileInfo.Extension)
+            ? await MkvMetadata
+                .ReadKeywordsAsync(fileInfo.FullName, killToken, cancellationToken)
+                .ConfigureAwait(false)
+            : [];
+        if (setDate is null && !setCamera && subjects.Length == 0)
+        {
+            return null;
+        }
+
+        Log.Debug(
+            "exiftool: Setting created date '{CreatedDate}', camera '{Make}' '{Model}', and subjects {Subjects} on '{DestinationPath}'",
+            createdDate,
+            make,
+            model,
+            subjects,
+            outputFile
+        );
+        return await MediaUtilities
+            .WriteExifToolAsync(
+                ExifToolCommand,
+                outputFile,
+                exifTool =>
+                {
+                    if (setDate is null)
+                    {
+                        _ = exifTool.OverwriteOriginal();
+                    }
+                    else
+                    {
+                        setDate(exifTool);
+                    }
+                    if (setCamera && !string.IsNullOrEmpty(make))
+                    {
+                        _ = exifTool.SetTag("Keys:Make", make);
+                    }
+                    if (setCamera && !string.IsNullOrEmpty(model))
+                    {
+                        _ = exifTool.SetTag("Keys:Model", model);
+                    }
+                    MediaUtilities.AddSubjects(exifTool, subjects);
+                },
+                false,
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
     }
 
     private string? InferCreatedDate()
@@ -993,7 +1161,7 @@ internal sealed class ProcessTask(
         // Append .bak or .bakN to make unique backup file name
         string backupFileName = fileName + ".bak";
         int counter = 1;
-        while (File.Exists(backupFileName))
+        while (MediaUtilities.ExistsIgnoringCase(backupFileName))
         {
             backupFileName = fileName + $".bak{counter}";
             counter++;
@@ -1049,21 +1217,17 @@ internal sealed class ProcessTask(
 
     private static bool IsNameTaken(string sourceFileName, string targetFileName)
     {
-        if (!File.Exists(targetFileName))
-        {
-            return false;
-        }
         if (!string.Equals(sourceFileName, targetFileName, StringComparison.OrdinalIgnoreCase))
         {
-            return true;
+            return MediaUtilities.ExistsIgnoringCase(targetFileName);
         }
 
-        // A case-insensitive filesystem reports the source itself under a case-only variant of its name.
-        string targetName = Path.GetFileName(targetFileName);
-        return Directory
-            .EnumerateFiles(Path.GetDirectoryName(targetFileName)!)
+        // The source is itself a variant of the target, so only another variant holds the name.
+        string sourceName = Path.GetFileName(sourceFileName);
+        return MediaUtilities
+            .EnumerateFilesIgnoringCase(targetFileName)
             .Any(file =>
-                string.Equals(Path.GetFileName(file), targetName, StringComparison.Ordinal)
+                !string.Equals(Path.GetFileName(file), sourceName, StringComparison.Ordinal)
             );
     }
 
@@ -1080,69 +1244,21 @@ internal sealed class ProcessTask(
     private string? FindCompanionImagePath()
     {
         // For example, IMG_1234.mov -> IMG_1234.heic / IMG_1234.HEIC
-        foreach (string extension in s_liveVideoImageExtensions)
-        {
-            string candidate = Path.ChangeExtension(fileInfo.FullName, extension);
-            if (File.Exists(candidate))
-            {
-                return candidate;
-            }
-
-            string candidateUpper = Path.ChangeExtension(
-                fileInfo.FullName,
-                extension.ToUpperInvariant()
-            );
-            if (File.Exists(candidateUpper))
-            {
-                return candidateUpper;
-            }
-        }
+        string stem = Path.GetFileNameWithoutExtension(fileInfo.FullName);
+        List<string> stems = [stem];
 
         // For example, IMG_1234_HEVC.mov -> IMG_1234.heic / IMG_1234.HEIC
-        string nameNoExt = Path.GetFileNameWithoutExtension(fileInfo.FullName);
-        if (nameNoExt.EndsWith(HevcSuffix, StringComparison.OrdinalIgnoreCase))
+        if (stem.EndsWith(HevcSuffix, StringComparison.OrdinalIgnoreCase))
         {
-            string dir = fileInfo.DirectoryName!;
-            string stripped = nameNoExt[..^HevcSuffix.Length];
-            foreach (string extension in s_liveVideoImageExtensions)
-            {
-                string candidate = Path.Combine(dir, stripped + extension);
-                if (File.Exists(candidate))
-                {
-                    return candidate;
-                }
-
-                string candidateUpper = Path.Combine(dir, stripped + extension.ToUpperInvariant());
-                if (File.Exists(candidateUpper))
-                {
-                    return candidateUpper;
-                }
-            }
+            stems.Add(stem[..^HevcSuffix.Length]);
         }
 
-        return null;
-    }
-
-    internal static bool IsMixedCaseExtension(ReadOnlySpan<char> extension)
-    {
-        bool hasLower = false,
-            hasUpper = false;
-        foreach (char c in extension)
-        {
-            if (char.IsLower(c))
-            {
-                hasLower = true;
-            }
-            else if (char.IsUpper(c))
-            {
-                hasUpper = true;
-            }
-            if (hasLower && hasUpper)
-            {
-                return true;
-            }
-        }
-        return false;
+        return stems
+            .SelectMany(_ => s_liveVideoImageExtensions, (name, extension) => name + extension)
+            .SelectMany(name =>
+                MediaUtilities.FindFilesIgnoringCase(Path.Combine(fileInfo.DirectoryName!, name))
+            )
+            .FirstOrDefault();
     }
 
     internal static void GetFileMediaExtension(

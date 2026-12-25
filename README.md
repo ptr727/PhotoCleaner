@@ -30,6 +30,7 @@ Utility to prepare photos and videos for import into photo managers.
 
 - Added `verify` command to detect possibly corrupt images, e.g. Immich fails to generate a preview image.
 - Added `-validate` to exiftool to report metadata warnings and errors.
+- `process` now converts camera MTS and M2TS videos, to MP4 or MKV by their codecs. A native run needs MKVToolNix 82 or newer.
 
 > **Breaking**: commands now exit `2` when they complete with per-file failures.
 
@@ -65,31 +66,36 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   (MIME type) and normalizes to the preferred extension (e.g. `.jpeg` -> `.jpg`). It also
   strips compound extensions (e.g. `photo.heic.jpg` -> `photo.jpg`). When another file already holds
   the corrected name, the renamed file takes the next free name (e.g. `photo_1.jpg`).
-- **Renames mixed-case extensions**: Converts mixed-case extensions to lowercase
-  (e.g. `.Jpg` -> `.jpg`). An all-uppercase extension such as `.JPG` is kept.
-- **Handles Live Photos**: Removes Apple Live Photo video components. Videos <= 1s are
-  removed, except camera MTS and M2TS clips. Videos <= 4s with a companion image are removed when both files share the same
+- **Lowercases extensions**: Renames a media file whose extension holds a capital, such as `.JPG`
+  to `.jpg`. The rest of the name keeps its case. A file that `--db` records as processed is skipped
+  while unchanged, so it keeps its name until `--reprocess`. `import` gives the library file a
+  lowercase extension too. It never renames the source, and it does not rename existing library files.
+- **Handles Live Photos**: Removes Apple Live Photo video components. MOV, MP4, and MKV
+  videos <= 1s are removed. An MKV that records no duration is checked only once it becomes an MP4. MOV and MP4 videos <= 4s with a companion image are removed when both files share the same
   `ContentIdentifier` EXIF tag. With `--db` the image is found by that tag in the database,
   whatever its name or folder. Without `--db` it is the same-folder file with the same basename,
   or the basename with the `_hevc` suffix stripped.
   Longer videos with a matching image trigger a warning but are kept.
-- **Converts video formats**: Remuxes M2T and MKV to MP4, and re-encodes WMV, ASF, AVI, 3GP,
-  and GIF to MP4 (H.264/AAC). Camera MTS and M2TS videos are not converted. It re-encodes PCM audio
-  to AAC in MOV and MP4 files while preserving the video stream. A GIF with one frame, no duration,
-  or one no longer than `--duration` becomes a PNG instead. All source metadata (including
-  `ContentIdentifier` and other QuickTime tags) is copied to the converted file using
-  `exiftool -TagsFromFile`.
+- **Converts video formats**: Remuxes MTS, M2TS, M2T, and MKV to MP4 when MP4 can hold the file.
+  That means every video, audio, and subtitle stream, with no attachment. Otherwise an MTS, M2TS, or M2T
+  is remuxed to MKV. An MKV stays as it is. See [Video Containers](#video-containers).
+  It re-encodes WMV, ASF, AVI, 3GP, and GIF to MP4 (H.264/AAC). In a MOV or MP4
+  with PCM audio, it re-encodes to AAC the PCM and any audio that MP4 cannot hold, and copies the rest. A GIF with one frame, no duration, or one no longer than
+  `--duration` becomes a PNG instead. Source metadata (including `ContentIdentifier` and other
+  QuickTime tags) is copied to a converted MP4 or PNG using `exiftool -TagsFromFile`. A converted
+  MKV gets only the creation date and the camera make and model. An MP4 from a transport stream gets
+  the make and model too. The keywords of an MKV become `XMP:Subject` tags in an MP4.
 - **Imports into date folders** (via `import` command): Copies (default) or moves supported
   media files from source directories into `outpath/date/filename` using EXIF date metadata.
   Falls back to a deterministic `0001/01` bucket when no date is found. Supports a custom
   `--format` string (default `yyyy/MM/dd`) validated as a date-only pattern. SQLite
   deduplication via `--db` (Import.db) tracks source file hashes keyed by source path so
   re-runs skip already-imported files. `--tagpath` writes the source sub-directory path
-  components as `XMP:Subject` tags on the destination file. `--tags` applies explicit
-  comma-separated `XMP:Subject` tags to every imported file. `--datepath` infers and writes
-  EXIF (XMP for a GIF) or QuickTime creation dates from filenames or directory path
-  structures when metadata is absent. It is opt-in, and it applies before the file is moved
-  to a date-based directory so the source path is still available.
+  components as `XMP:Subject` tags on the destination file, or as `KEYWORDS` in an MKV. `--tags`
+  applies explicit comma-separated tags to every imported file the same way. `--datepath` infers
+  creation dates from filenames or directory path structures when metadata is absent. It writes EXIF
+  (XMP for a GIF) or QuickTime dates, or a `DATE_RECORDED` tag in an MKV. It is opt-in, and
+  it applies before the file is moved to a date-based directory so the source path is still available.
   `--date` sets one creation date on every file instead, replacing any date a file has.
   A failed `--tagpath`, `--tags`, `--datepath`, or `--date` write, including one exiftool reports as
   unchanged, counts the file as failed, so `import` exits non-zero. So does a failed mtime
@@ -123,6 +129,9 @@ is validated. Original files are preserved with a `.bak` extension before any mo
 detailed logging of all operations.
 
 ## Usage
+
+A native `process` run needs ExifTool, FFmpeg with `ffprobe`, and MKVToolNix on the `PATH`. MKVToolNix 82 is the oldest version tested, and older versions are not supported. The Docker image holds all of them.
+An `import` that writes a date or tags to an MKV needs MKVToolNix too, `mkvextract` included.
 
 ### Command Line Syntax
 
@@ -193,8 +202,8 @@ Options:
   --format <format>              Date format for output subdirectory names; use '/' to create nested subdirectories (e.g. yyyy/MM/dd) [default: yyyy/MM/dd]
   --deleteempty                  Delete empty subdirectories under the target directory after the command completes
   --move                         Move files instead of copying (default: copy)
-  --tagpath                      Apply path sub-directory components as XMP Subject tags to the organized file
-  --tags <tags>                  Comma-separated XMP Subject tags to apply to every organized file (e.g. "vacation,family")
+  --tagpath                      Apply path sub-directory components as tags to the organized file
+  --tags <tags>                  Comma-separated tags to apply to every organized file (e.g. "vacation,family")
   --datepath                     Set missing creation date from file path
   --date <date>                  Set this creation date on every file, replacing any date it has (yyyy, yyyy-MM or yyyy-MM-dd)
   --failunwritable               Count a file as failed when its type cannot take a requested --tags, --tagpath, --datepath or --date write (default: warn)
@@ -271,12 +280,13 @@ Options:
   `--path` into tokens and writes each token as an `XMP:Subject` tag on the destination file
   using exiftool. Files at the root of `--path` receive no tags. Tags are applied with a
   remove-then-add pattern (`-XMP:Subject-= / -XMP:Subject+=`) so existing tags are preserved
-  and duplicates are not created. Only the detected types in `import`'s exiftool write list are
-  tagged, and any other type imports with a warning naming the tags it skipped.
-- `--tags`: optional (`import` only). A comma-separated list of `XMP:Subject` tags applied to
+  and duplicates are not created. An MKV takes the tags as keywords instead, see
+  [MKV Dates and Tags](#mkv-dates-and-tags). Only MKV and the detected types in `import`'s exiftool
+  write list are tagged. Any other type imports with a warning naming the tags it skipped.
+- `--tags`: optional (`import` only). A comma-separated list of tags applied to
   every organized file (e.g. `--tags "vacation,family trip,2018"`). Tags are applied using the
   same remove-then-add pattern as `--tagpath`. Can be combined with `--tagpath`, and both sets of
-  tags are merged. Only types in the same write list are tagged, as with `--tagpath`.
+  tags are merged. The same types are tagged as with `--tagpath`.
 - `--datepath`: optional (`import`, `process`). When a file has no embedded creation date, infers
   one from the filename or the directories below `--path` (via `DateFromPath`). It writes the
   inferred date to the destination file before restoring mtime. A date in `--path` itself or in a
@@ -285,8 +295,8 @@ Options:
   written with no offset, since its zone is unknown. A year directory gives
   January 1, and only when no directory in the path holds a full date. Opt-in because writing to
   files is destructive. Use it on `import`, since the source path can hold a date that the
-  organized path does not. A type outside that write list imports without the date, with a warning naming
-  the skipped date.
+  organized path does not. A type that is neither MKV nor in that write list imports without the date,
+  with a warning naming the skipped date.
   - For `process`, only a converted file is dated, and only when its source has no date. The date
     comes from the source's file name, or else from its folders below `--path`:
     - A folder named `2009-01-02`, `2009_01_02`, or `20090102` gives that day, and so do nested
@@ -297,22 +307,27 @@ Options:
 
     So an `.avi` that `import --datepath` filed under its default folder format gets that day in
     the `.mp4`. A video date is read as UTC, so a time with no known zone is stored as it stands.
+    When the source date has an offset other than UTC, the `.mp4` also gets a `Keys:CreationDate` tag.
+    That tag keeps the offset, so Immich shows the local time.
+    An MKV output stores the date as a `DATE_RECORDED` tag, with its offset only when the source date has one.
 - `--date <date>`: optional (`import` only). Sets one creation date on every file in the run. Use it
   for photos of old prints, where the file holds the day it was photographed or sent.
   - It takes `yyyy`, `yyyy-MM`, or `yyyy-MM-dd`. A missing month or day becomes 1, so `1995` is
-    1995-01-01. Any other value, or a date in the future, is refused before a file is touched.
+    1995-01-01. Any other value, or a date more than one day ahead of UTC, is refused before a file
+    is touched. A date up to one day ahead passes, which a time zone ahead of UTC needs.
   - It wins over the date in the file name and over any date the file holds. The log names the date
     it replaces. A creation date held in another tag, such as an XMP or IPTC one, is cleared.
-  - In a video it also sets the modified date and the creation date of each track. The modified dates
-    of an image, the modified dates of a video's tracks, and all GPS times stay.
+  - In an MP4, MOV, or 3GP file it also sets the modified date and the creation date of each track.
+    The modified dates of an image, the modified dates of a video's tracks, and all GPS times stay.
+  - In an MKV it also removes the older dates, see [MKV Dates and Tags](#mkv-dates-and-tags).
   - The output directory uses the given date.
   - It cannot be combined with `--datepath`.
-  - A type outside that write list imports without the date, as with `--datepath`. Its output
-    directory still uses the given date.
+  - A type that is neither MKV nor in that write list imports without the date, as with
+    `--datepath`. Its output directory still uses the given date.
   - With `--db`, a file imported before is skipped, so its date does not change.
   - An MP4, MOV, or 3GP file cannot hold 1904-01-01 or an earlier date, and is left undated by one.
-- `--failunwritable`: optional (`import` only). A type outside that write list counts as
-  failed when given a `--tagpath`, `--tags`, `--datepath`, or `--date` write it cannot take. It is
+- `--failunwritable`: optional (`import` only). A type that is neither MKV nor in that write list
+  fails when given a `--tagpath`, `--tags`, `--datepath`, or `--date` write it cannot take. It is
   not copied or moved, where by default it imports with a warning.
 - `--db <path>`: optional for `import` and `process`, **required** for `index`. Path to a
   SQLite database file. Uses a single `files` table (`path` PRIMARY KEY, `sha256`, `sha1`,
@@ -389,8 +404,8 @@ Options:
   in use. Use when file content may have changed without the modification timestamp being
   updated.
 - `--duration`: optional (`process` only). Overrides the short-video deletion threshold
-  (default `1.0` seconds). Videos in a live-photo-compatible format whose duration is <= this
-  value are deleted, except camera MTS and M2TS clips. A GIF at or under it becomes a PNG of its first frame, so raising it
+  (default `1.0` seconds). MOV, MP4, and MKV videos whose duration is <= this
+  value are deleted, and so is a camera clip once it is converted. A GIF at or under it becomes a PNG of its first frame, so raising it
   also turns longer animated GIFs into stills. Must be `> 0`.
 - `--reprocess`: optional (`process`, `verify`). When set, ignores the `is_processed` flag in
   the database and processes every file regardless of prior run history. Useful after changing
@@ -559,22 +574,24 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
       IPTC fields), so failing on warnings would condemn most of a library. This is a cheap net
       for a rare case, not a substitute for the `verify` command.
    1. Rename to canonical MIME extension, correcting mismatches and stripping compound extensions.
-   2. Rename mixed-case extension to lowercase.
-   3. Delete short or Live Photo video clips. Videos <= 1s are deleted, except
-      camera MTS and M2TS clips, which are never converted to MP4. Videos <= 4s are deleted when a companion image shares a matching `ContentIdentifier` tag. With `--db`
+   2. Rename an extension holding a capital to lowercase.
+   3. Delete short or Live Photo video clips. MOV, MP4, and MKV videos <= 1s are deleted.
+      An MKV that records no duration is checked only once it becomes an MP4. MOV and MP4 videos <= 4s are deleted when a companion image shares a matching `ContentIdentifier` tag. With `--db`
       the image is found in the database by that tag. Without it, a direct name match or
       `_hevc`-suffix match in the same folder is used.
-   4. Convert legacy or incompatible video formats to MP4:
-      - Remux: M2T, MKV (stream copy, no quality loss)
-      - Not converted: camera MTS and M2TS, which have 192-byte packets and are named `.mts`. A
-        file with 188-byte packets is renamed to `.m2t` first, whatever its name, then remuxed
+   4. Convert legacy or incompatible video formats:
+      - Remux: MTS, M2TS, M2T, MKV, to MP4 or MKV by their codecs (no re-encoding), see
+        [Video Containers](#video-containers)
       - Re-encode: WMV, ASF, AVI, 3GP, GIF (H.264 CRF 21 / AAC 128k, padded to even dimensions)
       - Still image: a GIF with one frame, no duration, or no longer than `--duration` takes its
         first frame to PNG. As an MP4 the short clip rule would delete it
-      - Re-encode PCM audio: MOV, MP4 with PCM audio (AAC 128k, video stream copied)
-      - A short clip converted from M2T, MKV, WMV, ASF, AVI, or 3GP is deleted by its next
+      - Re-encode PCM audio: MOV, MP4 with any PCM audio stream (PCM and audio that MP4 cannot hold to AAC 128k, the rest copied)
+      - A short clip converted from MTS, M2TS, M2T, WMV, ASF, AVI, or 3GP is deleted by its next
         pass. Under `--skipbackup` nothing of it is kept
-      - After every conversion: all source metadata copied to output via `exiftool -TagsFromFile`.
+      - After a conversion to MP4 or PNG, source metadata is copied to the output via
+        `exiftool -TagsFromFile`. An MKV output gets only the creation date and the camera make
+        and model. An MP4 from a transport stream gets the make and model too. The keywords of an
+        MKV become `XMP:Subject` tags in an MP4.
         With `--datepath`, a source with no date takes one from its name or folder
    5. Warn on DNG version > v1.4.
 5. **Reprocess loop**: Any file that was renamed or converted runs through the steps again until stable.
@@ -585,13 +602,49 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
 The `import` command applies the same exiftool validation, skipping any file that reports errors
 rather than pulling it into the collection.
 
+### Video Containers
+
+`process` reads every stream of an MTS, M2TS, M2T, or MKV file with `ffprobe`. MP4 is preferred. It can hold these codecs:
+
+- Video: H.264, HEVC, AV1, VP9, MPEG-4, and MPEG-2, plus MJPEG and PNG for cover art.
+- Audio: AAC, AC-3, E-AC-3, MP3, MP2, ALAC, DTS, FLAC, and Opus.
+- Subtitles: `mov_text` only.
+
+Any other codec, such as PCM, Vorbis, or SRT subtitles, keeps a file out of MP4, and so does an attachment. A transport stream that MP4 cannot hold is remuxed to MKV with `mkvmerge`. When that MKV holds only codecs from the list, as with LATM AAC sound, the next pass remuxes it to MP4.
+
+A re-encode keeps every video, audio, and subtitle stream too:
+
+- WMV, ASF, AVI, 3GP, and a GIF that becomes an MP4 get H.264 video and AAC audio. The log names a cover picture as left out. The metadata copy puts the one of a 3GP back.
+- A MOV or MP4 with PCM audio gets AAC for each PCM stream, and for audio in a codec outside the list above. The video and the other audio streams are copied.
+- Subtitles become `mov_text`. A bitmap subtitle cannot become text, so that file fails.
+
+A conversion to MP4 or MKV takes no data stream from its source, and the log names each one. An MP4 can still hold the chapters or timecode of the source, which `ffprobe` lists as data streams. A conversion whose output lost a video, audio, or subtitle stream fails, apart from the cover picture above. A failed conversion leaves the source in place.
+
+Of the source's metadata, PhotoCleaner writes only the creation date and the camera make and model to a converted MKV. The original keeps every tag in its backup, so `--skipbackup` loses them.
+
+A camera can record its make and model in the video stream of a transport stream. A converted MP4 or MKV gets what ExifTool reads there, which for some cameras is the make alone.
+
+A camera clip at or under `--duration` is converted first, and the next pass deletes it. Its original stays in a `.bak` file unless `--skipbackup` is set.
+
+### MKV Dates and Tags
+
+ExifTool cannot write MKV, so PhotoCleaner writes it with `mkvpropedit`, after `mkvextract` reads the tags the file holds. The other tags of the file stay.
+
+- A date goes into a `DATE_RECORDED` tag, with its offset when the date has one.
+- `import --date` also removes the segment date. It removes every older creation date tag, such as `DATE_DIGITIZED`, from the file and its tracks. Other dates, such as `DATE_RELEASED`, stay.
+- `import --datepath` dates only a file that has no date.
+- The `--tags` and `--tagpath` values join the keywords the file has, in one `KEYWORDS` tag separated by commas. A comma in a folder name therefore splits it into two keywords.
+- Under `--move`, `import` edits a copy beside the library file and renames it over that file, so it needs room for both.
+
+Reading the date or tags of an MKV back, as an `import` of one that `process` made does, needs a newer ExifTool than 12.76. 13.25 is the oldest version checked that does. With an older one, `import` files that MKV under the no-date folder, unless `--date` or `--datepath` gives a date. ExifTool can also miss tags in an MKV that another tool has edited.
+
 ## Undo Flow
 
 Every file modification or deletion made by `process` creates a `.bak` backup alongside the
 original, with these exceptions. A file deleted because it matches the Immich trash database has no backup.
 Neither does a rename, such as the extension renames described below, and `--skipbackup` keeps none once a change completes.
 A converted output culled in the same run is deleted with no backup, since its original already has one.
-So is a converted output converted again in the same run, such as a PCM remux re-encoded to AAC.
+So is a converted output converted again in the same run, such as an MKV remuxed again to MP4.
 The first backup is `X.bak`. When that already exists from a prior run, the next is
 `X.bak1`, then `X.bak2`, and so on. The `undo` command reverses each change that left a backup.
 It scans the given directories for backup files of supported media types and reverses only what
@@ -614,7 +667,8 @@ stays beside the restored original.
 
 **Known limitation**: extension renames (e.g. `photo.JPEG` -> `photo.jpg`) create no backup and
 cannot be undone by this command. When another file already holds the target name, the renamed
-file takes the next free name (e.g. `photo_1.jpg`) and the other file is left untouched.
+file takes the next free name (e.g. `photo_1.jpg`) and the other file is left untouched. A name
+is taken in any case, so `photo.jpg` is not free beside another file named `photo.JPG`.
 
 ## Import Flow
 
@@ -653,14 +707,16 @@ directories to `outpath/date/filename`:
 4. **Subdirectory naming**: the date is formatted using `--format` (default `"yyyy/MM/dd"`).
    The format is validated at startup, and time components are rejected.
 5. **Copy or move**: by default files are copied and the source is preserved. Pass `--move`
-   to remove the source file after a successful copy.
+   to remove the source file after a successful copy. The library name has a lowercase extension,
+   so `IMG_0001.JPG` lands as `IMG_0001.jpg`. The rest of the source name is kept, and only the
+   last extension changes. Existing library files are not renamed.
 6. **Tagging**: `--tagpath` splits the source sub-directory path relative to `--path` into
-   tokens and writes each as an `XMP:Subject` tag. `--tags` applies explicit comma-separated
+   tokens and writes each as an `XMP:Subject` tag. An MKV takes keywords instead. `--tags` applies explicit comma-separated
    tags to every file. Both can be combined, and tags are merged and deduplicated. Applied after
    copy/move, before mtime restore. Files at the root of `--path` receive no path tags.
 7. **Collision handling**: a taken name gets a `_1`, `_2`, ... suffix (e.g. `photo_1.jpg`),
    and a warning is logged. A name is taken when a file in the destination already has it,
-   or when another file in the same run took it first. With `--db`, a source that needs
+   or when another file in the same run took it first. Both checks ignore case. With `--db`, a source that needs
    no date or tags written is skipped when the taken name holds an exact copy of it. The run
    then adds the missing row for that source.
 8. **Unsupported files**: non-media files are counted as ignored and left in place.
@@ -944,8 +1000,8 @@ docker run --rm \
 process database knows a HEIC, HEIF, JPG, or JPEG still with the same Apple `ContentIdentifier`. The video
 is under the Live Photo length bound. File names and date folders do not matter. It also removes a
 video at or under the `--duration` threshold. That covers a clip in any supported video format
-except GIF, which becomes a PNG, and camera MTS and M2TS, which are kept. A clip that needs conversion is deleted after `process` converts
-it to MP4. `import` keeps the original and the
+except GIF, which becomes a PNG. An MKV that records no duration is checked only once it becomes an MP4. A clip that needs conversion is deleted after `process` converts
+it. `import` keeps the original and the
 edited rendition. The `-edited` name tells them apart.
 
 The Immich trash database keeps removed photos out at import and at process.
@@ -1056,9 +1112,12 @@ winget install Microsoft.DotNet.SDK.11
 winget install Microsoft.VisualStudioCode
 winget install Gyan.FFmpeg
 winget install OliverBetz.ExifTool
+winget install MoritzBunkus.MKVToolNix
 winget install Python.Python.3.13
 winget install astral-sh.uv
 ```
+
+Check that the MKVToolNix folder is on the `PATH`, and add it when it is not.
 
 #### Linux
 
@@ -1066,6 +1125,7 @@ winget install astral-sh.uv
 apt install dotnet-sdk-11.0
 apt install ffmpeg
 apt install exiftool
+apt install mkvtoolnix
 apt install python3
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
@@ -1125,6 +1185,7 @@ The third-party tools, libraries, and actions this project depends on.
 - [Husky.Net][husky-link]: Git hook manager for .NET.
 - [Immich][immich-link]: Self-hosted photo and video management platform.
 - [markdownlint-cli2][markdownlint-link]: Markdown linter.
+- [MKVToolNix][mkvtoolnix-link]: MKV remuxer and tag editor.
 - [Nerdbank.GitVersioning][nbgv-link]: Version computation from git height.
 - [Paths Filter][paths-filter-link]: GitHub action that filters jobs by changed paths.
 - [Qodo][qodo-link]: AI code review service.
@@ -1190,6 +1251,7 @@ Licensed under the [MIT License][license]\
 [immich-cli-link]: https://docs.immich.app/features/command-line-interface
 [immich-go-link]: https://github.com/simulot/immich-go
 [immich-link]: https://immich.app
+[mkvtoolnix-link]: https://mkvtoolnix.download/
 [markdownlint-link]: https://github.com/DavidAnson/markdownlint-cli2
 [nbgv-link]: https://github.com/dotnet/Nerdbank.GitVersioning
 [paths-filter-link]: https://github.com/dorny/paths-filter

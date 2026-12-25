@@ -18,9 +18,6 @@ dotnet_diagnostic.CS1591.severity = none
 # Ignore making public types internal
 dotnet_diagnostic.CA1515.severity = none
 
-# Test fixture helpers don't need ConfigureAwait (not library code)
-dotnet_diagnostic.CA2007.severity = none
-
 # Serilog RenderMessage locale is intentional for test assertions
 dotnet_diagnostic.CA1305.severity = none
 

@@ -176,13 +176,12 @@ internal sealed class ProcessCommand(
         string name = Path.GetFileNameWithoutExtension(fileName);
         string extension = Path.GetExtension(fileName);
 
-        string uniqueFileName = Path.Combine(directory, $"{name}_{counter}{extension}");
-        counter++;
-        while (File.Exists(uniqueFileName))
+        string uniqueFileName;
+        do
         {
-            counter++;
             uniqueFileName = Path.Combine(directory, $"{name}_{counter}{extension}");
-        }
+            counter++;
+        } while (MediaUtilities.ExistsIgnoringCase(uniqueFileName));
         return uniqueFileName;
     }
 }

@@ -10,6 +10,25 @@ public sealed class ExifToolJsonTests
     private static ExifToolJson Deserialize(string json) =>
         JsonSerializer.Deserialize(json, ExifToolJsonContext.Default.ExifToolJson)!;
 
+    // ExifTool shows a text date that is a year alone as a number.
+    [Theory]
+    [InlineData("EXIF:DateTimeOriginal")]
+    [InlineData("EXIF:CreateDate")]
+    [InlineData("EXIF:ModifyDate")]
+    [InlineData("RIFF:DateTimeOriginal")]
+    [InlineData("IPTC:DateCreated")]
+    [InlineData("IPTC:TimeCreated")]
+    [InlineData("IPTC:DigitalCreationDate")]
+    [InlineData("IPTC:DigitalCreationTime")]
+    [InlineData("Matroska:DateTimeOriginal")]
+    [InlineData("Matroska:CreateDate")]
+    public void DateTag_BareNumber_Deserializes(string tag)
+    {
+        Action act = () => Deserialize($$"""{"{{tag}}": 2020}""");
+
+        act.Should().NotThrow();
+    }
+
     [Fact]
     public void XMPSubject_StringArray_DeserializesCorrectly()
     {
@@ -37,9 +56,9 @@ public sealed class ExifToolJsonTests
     [Fact]
     public void XMPSubject_MixedArray_DeserializesAllAsStrings()
     {
-        ExifToolJson result = Deserialize("""{"XMP:Subject": ["tag1", 2009, "tag2"]}""");
+        ExifToolJson result = Deserialize("""{"XMP:Subject": ["tag1", 2009, 2024.10, "tag2"]}""");
 
-        result.XMPSubject.Should().BeEquivalentTo(["tag1", "2009", "tag2"]);
+        result.XMPSubject.Should().BeEquivalentTo(["tag1", "2009", "2024.10", "tag2"]);
     }
 
     [Fact]
@@ -81,6 +100,7 @@ public sealed class ExifToolJsonTests
             new ExifToolJson { H264DateTimeOriginal = "2024:01:15 12:30:45" },
             new ExifToolJson { ASFCreationDate = "2024:01:15 12:30:45" },
             new ExifToolJson { MatroskaDateTimeOriginal = "2024:01:15 12:30:45" },
+            new ExifToolJson { MatroskaCreateDate = "2024:01:15 12:30:45" },
             new ExifToolJson { XMPDateTimeOriginal = "2024:01:15 12:30:45" },
             new ExifToolJson { XMPDateCreated = "2024:01:15 12:30:45" },
             new ExifToolJson { CompositeDateTimeCreated = "2024:01:15 12:30:45-08:00" },
@@ -405,7 +425,7 @@ public sealed class ExifToolJsonTests
         DateTime? result = json.GetDate();
 
         result.Should().NotBeNull();
-        result!.Value.Date.Should().Be(new DateTime(2020, 1, 2));
+        result.Value.Date.Should().Be(new DateTime(2020, 1, 2));
         result.Value.Hour.Should().Be(3);
         json.IsDateSet().Should().BeTrue();
     }
@@ -643,4 +663,20 @@ public sealed class ExifToolJsonTests
         errors.Should().Be(0);
         warnings.Should().Be(0);
     }
+
+    [Fact]
+    public void GetDateString_CameraDateWithDaylightSavingFlag_DropsTheFlag()
+    {
+        ExifToolJson metadata = new() { H264DateTimeOriginal = "2024:08:07 10:11:12+02:00 DST" };
+
+        metadata.GetDateString().Should().Be("2024:08:07 10:11:12+02:00");
+    }
+
+    [Theory]
+    [InlineData("Canon", "Canon")]
+    [InlineData("Unknown (0x313)", null)]
+    public void CameraMake_ForEachH264Make_LeavesOutAnUnknownCode(string make, string? expected) =>
+        new ExifToolJson { H264Make = make }
+            .CameraMake.Should()
+            .Be(expected);
 }

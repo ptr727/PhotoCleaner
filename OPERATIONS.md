@@ -4,7 +4,7 @@ How this repository is run. It ships a .NET console application and a multi-arch
 
 ## Local Verification
 
-This section covers what verifying a change in this repository requires, and specifically the part of its contract CI structurally cannot exercise. CI builds, formats-verifies, and unit-tests the code, and runs the lint set. It installs `exiftool` and `ffmpeg` for the unit tests, but it never runs the application against a real media library or a live Immich server. The `verify` command's Immich decode path and any end-to-end run of `process`/`undo` against real files are exercised only by a local, manual run.
+This section covers what verifying a change in this repository requires, and specifically the part of its contract CI structurally cannot exercise. CI builds, formats-verifies, and unit-tests the code, and runs the lint set. It installs the media tools for the unit tests, but it never runs the application against a real media library or a live Immich server. The `verify` command's Immich decode path and any end-to-end run of `process`/`undo` against real files are exercised only by a local, manual run.
 
 Local and CI runs read the same committed configuration, but they invoke it differently: locally the formatter writes, and in CI it only verifies. The [`.NET Format`](./.vscode/tasks.json) task is the local clean-compile chain, meaning `dotnet csharpier format`, then `dotnet build`, then the style verify. Run the chain and the suite before committing, since the chain never runs the tests and a change that compiles and formats cleanly can still be broken. CSharpier and Husky.Net are local tools declared in [`.config/dotnet-tools.json`](./.config/dotnet-tools.json), and neither the `.NET Format` task nor the two tasks it depends on restores them, so run `dotnet tool restore` on a fresh clone before that task or the chain below. A clone whose package cache does not already hold the tools otherwise fails on the format step:
 
@@ -95,6 +95,7 @@ The application shells out to external tools rather than reimplementing them, so
 
 - **exiftool** reads and writes metadata, invoked through `MediaUtilities.GetExifToolJsonAsync`. It is installed in the Docker image, and a native run needs it on `PATH`. Catalog reads need version 12.63 or newer for `ImageDataHash`.
 - **ffmpeg** handles video, and is installed in the image alongside exiftool.
+- **MKVToolNix** writes the MKV files, their dates, and their tags, through `mkvmerge`, `mkvextract`, and `mkvpropedit`. A native run needs version 82 or newer on `PATH`, and the image holds it.
 - **Docker** is a runtime dependency of `verify` alone, which runs the Immich decoder inside the `immich-server` image. The preflight exits `1` when the `docker` command is missing or the image cannot be prepared, so an unreachable daemon fails the run rather than condemning files.
 
 Every other command runs natively, so outside `verify` Docker is a packaging and tooling concern only, meaning the shipped image and the containerized linters above.

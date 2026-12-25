@@ -14,7 +14,7 @@ internal sealed class ImportTask(
     private const string DestinationPrefix = "dest:";
     private readonly ConcurrentDictionary<string, Claim> _claims = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Claim> _destinations = new(
-        MediaUtilities.PathComparer
+        StringComparer.OrdinalIgnoreCase
     );
 
     internal string ExifToolCommand { get; init; } = "exiftool";
@@ -373,7 +373,9 @@ internal sealed class ImportTask(
 
         string requestedDest = BuildDestinationPath(file, meta, newDate);
         string detectedExtension = "." + (meta?.FileTypeExtension ?? string.Empty);
-        bool canWriteTags = s_exiftoolWriteExtensions.Contains(detectedExtension);
+        bool canWriteTags =
+            MediaUtilities.IsMkv(detectedExtension)
+            || s_exiftoolWriteExtensions.Contains(detectedExtension);
         if (options.Date is not null && canWriteTags)
         {
             if (meta?.GetRecordedDateString() is { } replaced)
@@ -693,13 +695,14 @@ internal sealed class ImportTask(
     private static async Task FlushAndRenameAsync(
         string tempFile,
         string destFile,
-        CancellationToken killToken
+        CancellationToken killToken,
+        bool overwrite = false
     )
     {
         await MediaUtilities
             .RunBlockingAsync(() => MediaUtilities.FlushToDisk(tempFile), killToken)
             .ConfigureAwait(false);
-        File.Move(tempFile, destFile);
+        File.Move(tempFile, destFile, overwrite);
     }
 
     // The outer release then frees nothing.
@@ -707,6 +710,23 @@ internal sealed class ImportTask(
     {
         ReleaseClaims(claimed, true);
         claimed.Clear();
+    }
+
+    private static void SetReadOnly(string path, bool readOnly)
+    {
+        FileAttributes attributes = File.GetAttributes(path);
+        // A dot name reads as Hidden on macOS, and writing that back would keep a renamed copy hidden.
+        if (
+            !OperatingSystem.IsWindows()
+            && Path.GetFileName(path).StartsWith('.', StringComparison.Ordinal)
+        )
+        {
+            attributes &= ~FileAttributes.Hidden;
+        }
+        File.SetAttributes(
+            path,
+            readOnly ? attributes | FileAttributes.ReadOnly : attributes & ~FileAttributes.ReadOnly
+        );
     }
 
     // Returns the name of the write that failed, or null when every write landed.
@@ -720,6 +740,18 @@ internal sealed class ImportTask(
         CancellationToken cancellationToken
     )
     {
+        if (MediaUtilities.IsMkv(detectedExtension))
+        {
+            return await WriteMkvMetadataAsync(
+                    sourceFile,
+                    destFile,
+                    createdDate,
+                    tags,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+        }
+
         // Write the date to destination before restoring mtime
         if (
             !string.IsNullOrEmpty(createdDate)
@@ -756,6 +788,96 @@ internal sealed class ImportTask(
             )
             ? "tags"
             : null;
+    }
+
+    // The date and the tags go in one write, and the failure returns as for an exiftool write.
+    private async Task<string?> WriteMkvMetadataAsync(
+        string sourceFile,
+        string destFile,
+        string createdDate,
+        string[] tags,
+        CancellationToken cancellationToken
+    )
+    {
+        if (createdDate.Length == 0 && tags.Length == 0)
+        {
+            return null;
+        }
+
+        string what =
+            tags.Length == 0 ? "created date"
+            : createdDate.Length == 0 ? "tags"
+            : "created date and tags";
+        string? failure = null;
+        string? tempFile = null;
+        try
+        {
+            // The write is made in place, and a moved file can be the only copy.
+            if (options.Move)
+            {
+                tempFile = await CopyToTemporaryAsync(destFile, destFile, killToken)
+                    .ConfigureAwait(false);
+            }
+
+            // The edit is made in place, and a copy of a read-only source is read-only too.
+            // A moved file is left alone, since another user can own it.
+            string edited = tempFile ?? destFile;
+            bool isReadOnly = File.GetAttributes(edited).HasFlag(FileAttributes.ReadOnly);
+            if (isReadOnly)
+            {
+                SetReadOnly(edited, false);
+            }
+
+            await MkvMetadata
+                .WriteAsync(
+                    edited,
+                    createdDate,
+                    tags,
+                    null,
+                    null,
+                    options.Date is not null,
+                    killToken,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+
+            if (tempFile is not null)
+            {
+                // Windows replaces no read-only file.
+                if (isReadOnly && OperatingSystem.IsWindows())
+                {
+                    SetReadOnly(destFile, false);
+                }
+                await FlushAndRenameAsync(tempFile, destFile, killToken, true)
+                    .ConfigureAwait(false);
+            }
+
+            if (isReadOnly)
+            {
+                SetReadOnly(destFile, true);
+            }
+        }
+        // A missing tool fails to start with a Win32Exception.
+        catch (Exception ex)
+            when (ex
+                    is InvalidOperationException
+                        or IOException
+                        or UnauthorizedAccessException
+                        or System.ComponentModel.Win32Exception
+                        or System.Xml.XmlException
+            )
+        {
+            failure = ex.Message;
+        }
+        finally
+        {
+            if (tempFile is not null)
+            {
+                MediaUtilities.RemoveTemporaryFile(tempFile);
+            }
+        }
+
+        return ReportWrite(failure, what, sourceFile, destFile) ? null : what;
     }
 
     // The row identifies the source file, not the destination.
@@ -845,7 +967,7 @@ internal sealed class ImportTask(
         List<(string Key, Claim Claim)> claimed
     ) =>
         MediaUtilities.GetUniqueFileName(requestedDest, candidate =>
-            File.Exists(candidate) || !TryReserve(candidate, file, claimed)
+            MediaUtilities.ExistsIgnoringCase(candidate) || !TryReserve(candidate, file, claimed)
         );
 
     // A kill between the rename and the row leaves a whole library file that no row names.
@@ -865,13 +987,9 @@ internal sealed class ImportTask(
                 return true;
             }
 
-            if (!File.Exists(candidate))
-            {
-                return false;
-            }
-
-            taken.Add(candidate);
-            return true;
+            List<string> existing = MediaUtilities.FindFilesIgnoringCase(candidate);
+            taken.AddRange(existing);
+            return existing.Count > 0;
         });
 
         long length = new FileInfo(file).Length;
@@ -965,12 +1083,12 @@ internal sealed class ImportTask(
         DateTime date = overrideDate ?? meta?.GetDate() ?? DateTime.MinValue;
         string dateDir = date.ToString(options.Format, CultureInfo.InvariantCulture)
             .Replace('/', Path.DirectorySeparatorChar);
-        string destPath = Path.Combine(
+        string fileName = Path.GetFileName(filePath);
+        return Path.Combine(
             options.OutPath!.FullName,
             dateDir,
-            Path.GetFileName(filePath)
+            Path.ChangeExtension(fileName, Path.GetExtension(fileName).ToLowerInvariant())
         );
-        return destPath;
     }
 
     // Only a run holding a database or matching by image hash asks for the image hash.
@@ -1011,7 +1129,6 @@ internal sealed class ImportTask(
             );
     }
 
-    // Remove-then-add per value replaces an existing copy instead of doubling it.
     // -overwrite_original skips exiftool's _original backup.
     private Task<string?> ApplyTagsAsync(
         string[] tags,
@@ -1019,16 +1136,6 @@ internal sealed class ImportTask(
         CancellationToken cancellationToken
     )
     {
-        List<string> args = [with((tags.Length * 2) + 2)];
-        foreach (string tag in tags)
-        {
-            args.Add($"-XMP:Subject-={tag}");
-            args.Add($"-XMP:Subject+={tag}");
-        }
-
-        args.Add("-overwrite_original");
-        args.Add(destFile);
-
         Log.Information(
             "Applying path tags [{Tags}] to '{FilePath}'",
             string.Join(", ", tags),
@@ -1037,7 +1144,12 @@ internal sealed class ImportTask(
         Log.Debug("exiftool: Setting XMP:Subject on '{FilePath}'", destFile);
         return MediaUtilities.WriteExifToolAsync(
             ExifToolCommand,
-            [.. args],
+            destFile,
+            options =>
+            {
+                MediaUtilities.AddSubjects(options, tags);
+                _ = options.OverwriteOriginal();
+            },
             true,
             killToken,
             cancellationToken

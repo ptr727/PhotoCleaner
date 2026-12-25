@@ -17,7 +17,7 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
 
         // Assert
         line.Should().NotBeNull();
-        line!.Path.Should().Be("/photos/IMG_0969.HEIC");
+        line.Path.Should().Be("/photos/IMG_0969.HEIC");
         line.Ok.Should().BeTrue();
         line.Via.Should().Be("decode");
     }
@@ -35,7 +35,7 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
 
         // Assert
         line.Should().NotBeNull();
-        line!.Ok.Should().BeFalse();
+        line.Ok.Should().BeFalse();
         line.Error.Should().Contain("corrupt header");
     }
 
@@ -92,7 +92,7 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
 
         // Assert
         line.Should().NotBeNull();
-        line!.Path.Should().Be("/photos/a.jpg");
+        line.Path.Should().Be("/photos/a.jpg");
         line.Ok.Should().BeTrue();
     }
 

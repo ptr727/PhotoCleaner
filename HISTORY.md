@@ -23,11 +23,36 @@ Utility to prepare photos and videos for import into photo managers.
   - A date has to stand alone in the name, so part of a longer number is not a date.
   - The nearest directory that holds a full date gives the date, where the outermost one did before. A year directory counts only when no directory holds a full date.
   - Only the directories below `--path` are read. Before, a date in `--path` itself or in a directory above it could date the file.
+- `process` and `import` lowercase media extensions, and keep the case of the rest of a name:
+  - `process` renames the file, so `IMG_0001.JPG` becomes `IMG_0001.jpg`. Before, only a mixed-case extension was lowercased.
+  - An unchanged file that `--db` records as processed keeps its name until `--reprocess`.
+  - `import` lowercases the extension of the library name. It never renames the source, and it does not rename existing library files.
+  - Both treat a name as taken when a file holds it in any case. So a converted `clip.mts` becomes `clip_1.mp4` beside a `clip.MP4`.
 - `import --date` sets one creation date on every file, for photos of old prints. It replaces any date a file has.
+- `import` writes dates and tags into MKV files, where it imported them without either before:
+  - It now needs MKVToolNix for such a write, and `--failunwritable` accepts an MKV.
+  - A `DATE_DIGITIZED` tag now dates an MKV that has no other date.
+  - A year alone in an MKV date tag, or in an EXIF, IPTC, or AVI one, no longer fails the read of the file.
+  - Reading them back needs a newer ExifTool than 12.76. 13.25 is the oldest version checked that does.
+- `process` chooses the container of a remuxed video from its codecs:
+  - Camera MTS and M2TS videos are converted, where they were kept before.
+  - MP4 is used when it can hold every stream. Otherwise a transport stream becomes MKV, and an MKV stays as it is.
+  - The MP4 remux keeps every video, audio, and subtitle stream. Before, it kept one of each type, so an MKV lost its other audio tracks and its SRT subtitles.
+  - A remux whose output has fewer streams fails, and the source stays.
+  - A converted MKV gets the creation date and the camera make and model, and no other tag.
+  - A converted MP4 from a transport stream now gets the camera make and model too.
+  - The keywords of an MKV become `XMP:Subject` tags in its MP4.
+  - An MTS or M2TS clip at or under `--duration` is now deleted too, once it is converted. A `.bak` file keeps it unless `--skipbackup` is set.
+- A conversion that re-encodes keeps every video, audio, and subtitle stream. Before, it kept one of each type:
+  - PCM audio in any stream of a MOV or MP4 starts its conversion. The PCM streams become AAC, and so does audio that MP4 cannot hold.
+  - Subtitles become `mov_text`. A file with a bitmap subtitle fails, and the source stays.
+  - A re-encode leaves out a cover picture. The metadata copy puts the one of a 3GP back.
+  - An output with fewer streams fails the file.
+- A camera date with a daylight saving flag is now read.
 - `process --datepath` gives a converted video the date in its name or folder when the source holds none, where the output was left undated before.
 - A date held only in `XMP:DateTimeOriginal`, `XMP:DateCreated`, or the IPTC date counts as an embedded date. A day with no time counts too, and reads as midnight.
 - An XMP date that holds a year alone no longer fails the import.
-- A converted video keeps the right moment when its source date has a time zone offset.
+- A converted video keeps the right moment and the local time when its source date has a time zone offset.
 - Ctrl+C and SIGTERM stop a run cleanly, and closing the terminal now runs the same cleanup:
   - Each running tool is asked to stop once, and is killed if it has not ended after five seconds. Before, a tool could get the signal twice, or keep running after PhotoCleaner ended.
   - A stopped `verify` removes its Immich container.
@@ -45,6 +70,7 @@ Utility to prepare photos and videos for import into photo managers.
   - A file that keeps changing is reported as failed after 10 passes. Before, nothing stopped such a loop.
 - Moved to .NET 11. The released executables now need the .NET 11 runtime, and the Docker image already holds it.
 - **Breaking**:
+  - A native run needs MKVToolNix 82 or newer, the oldest version tested.
   - Commands now exit `2` when they complete with per-file failures, where `process` previously exited `0`. `0` still means success and `1` still means the command could not run.
   - `trash` exits `2` when pagination stops early and the trash database ends up short of the server, where it previously reported success.
 
