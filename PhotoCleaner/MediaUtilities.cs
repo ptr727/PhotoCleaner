@@ -540,6 +540,7 @@ internal static class MediaUtilities
     )
     {
         string[] clearTags = replace ? s_clearDateTags : [];
+        string dateWithOffset = createdDate;
         extension ??= Path.GetExtension(outputFile);
         DateTimeOffset? zoned = ExifToolJson.HasOffset(createdDate)
             ? ExifToolJson.ParseDate(createdDate)
@@ -583,8 +584,8 @@ internal static class MediaUtilities
                 if (isTooOld)
                 {
                     _ = options
-                        .SetTag("XMP:CreateDate", localDate ?? createdDate)
-                        .SetTag("XMP:DateTimeOriginal", localDate ?? createdDate);
+                        .SetTag("XMP:CreateDate", dateWithOffset)
+                        .SetTag("XMP:DateTimeOriginal", dateWithOffset);
                 }
                 // The two dates above are UTC, so this one keeps the local time a reader shows.
                 if (localDate is not null)

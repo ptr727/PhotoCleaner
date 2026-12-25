@@ -182,7 +182,7 @@ internal sealed class ProcessCommand(
             FileTrace trace = _traces[file];
             if (!options.DryRun)
             {
-                // An XMP file beside an unsupported type is in the list, so it is renamed on its own.
+                // An XMP file beside an unsupported type is in the list as a file of its own, so it stays.
                 if (Sidecar.Find(file) is { } sidecar && _traces.ContainsKey(sidecar))
                 {
                     File.Move(file, uniqueFileName, false);

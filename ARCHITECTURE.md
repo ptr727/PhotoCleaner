@@ -662,7 +662,7 @@ The metadata goes on stem.temp before either file is renamed, so a failed write 
 
 `ProcessTask.MergeSidecarAsync()` copies the sidecar over what came from the original. When the sidecar holds tags, it first clears the tag fields of the output, since one left over could hide them. A sidecar date replaces every other date. For an MKV output the sidecar is copied to `stem.temp.xmp`, so it takes its final name with the output. A sidecar that ExifTool cannot read fails the conversion before it starts.
 
-`Sidecar.MoveWithFile()` does every rename in `process` and `undo`, the backup included. It moves the sidecar first, and back again when the file cannot follow. The case variant rename is an exception for an unsupported type. `FileEnumerator` lists the XMP file of such a type, so `ProcessCommand` renames that file on its own. `Sidecar.IsNameTaken()` counts a name as taken when only a sidecar holds it. `ProcessTask.FindOutputSidecar()` sets the path for the report after each pass.
+`Sidecar.MoveWithFile()` does every rename in `process` and `undo`, the backup included. It moves the sidecar first, and back again when the file cannot follow. The case variant rename is an exception for an unsupported type. `FileEnumerator` lists the XMP file of such a type, so `ProcessCommand` renames the media file alone. The XMP file keeps its name unless it has a case variant too. `Sidecar.IsNameTaken()` counts a name as taken when only a sidecar holds it. `ProcessTask.FindOutputSidecar()` sets the path for the report after each pass.
 
 ```mermaid
 flowchart TD

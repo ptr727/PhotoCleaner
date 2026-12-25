@@ -2330,6 +2330,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
     [InlineData("a.mp4", "1965:07:14 00:00:00", "-QuickTime:CreateDate=0000:00:00 00:00:00")]
     [InlineData("a.mp4", "1965:07:14 00:00:00", "-XMP:DateTimeOriginal=1965:07:14 00:00:00")]
     [InlineData("a.mov", "1890:07:14 10:00:00+02:00", "-XMP:CreateDate=1890:07:14 10:00:00+02:00")]
+    [InlineData("a.mp4", "1965:07:14 10:00:00Z", "-XMP:CreateDate=1965:07:14 10:00:00Z")]
     public void CreateDateOptions_KeepsTheInstant(string file, string date, string expected) =>
         CreateDateCommandLine(file, date)
             .Should()
