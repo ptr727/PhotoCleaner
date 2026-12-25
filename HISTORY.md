@@ -41,6 +41,8 @@ Utility to prepare photos and videos for import into photo managers.
   - Before, an AVI, WMV, or MTS file was imported without them, with a warning.
   - A sidecar beside a source file is carried along, and its date and tags count as those of the file.
   - `--failunwritable` now fails a file only when its sidecar cannot be written either.
+  - `process` merges the sidecar into the MP4 or PNG it converts the file to. A converted MKV keeps it beside it.
+  - `process` renames, backs up, and deletes a sidecar with its file, and `undo` brings it back.
   - The report names the sidecar in a new `sidecar` field, and its schema version is now 1.1.
 - `import` writes dates and tags into MKV files, where it imported them without either before:
   - It now needs MKVToolNix for such a write, and `--failunwritable` accepts an MKV.

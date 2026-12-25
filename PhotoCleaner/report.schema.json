@@ -228,7 +228,7 @@
           ]
         },
         "sidecar": {
-          "description": "Full path of the XMP file beside the output, or null without one. It holds what the output itself cannot, or what a sidecar beside the source held.",
+          "description": "Full path of the XMP file beside the output, or null without one. It holds what the output itself cannot, or what the sidecar of the source held.",
           "type": [
             "string",
             "null"

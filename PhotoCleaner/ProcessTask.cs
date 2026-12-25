@@ -78,7 +78,7 @@ internal sealed class ProcessTask(
         ".jpeg", // Non-canonical version required, matching file may not yet have been normalized
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    public static Task<ProcessOutcome> ExecuteAsync(
+    public static async Task<ProcessOutcome> ExecuteAsync(
         CommandLine.Options options,
         FileInfo fileInfo,
         Database? database,
@@ -99,7 +99,37 @@ internal sealed class ProcessTask(
             killToken,
             cancellationToken
         );
-        return processTask.ExecuteAsync();
+        try
+        {
+            return await processTask.ExecuteAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            trace.Sidecar = processTask.FindOutputSidecar();
+        }
+    }
+
+    // Null without a sidecar, or with one that cannot be read.
+    private ExifToolJson? _sidecarMetadata;
+
+    // A dry run names the sidecar that a run would leave beside the output.
+    private string? FindOutputSidecar()
+    {
+        if (trace.Output is not { } output)
+        {
+            return null;
+        }
+
+        if (!options.DryRun)
+        {
+            return Sidecar.Find(output);
+        }
+
+        bool isMerged =
+            trace.Change is ReportReason.Converted
+            && !MediaUtilities.IsMkv(Path.GetExtension(output));
+        string? sidecar = isMerged ? null : Sidecar.Find(fileInfo.FullName);
+        return sidecar is null || output == fileInfo.FullName ? sidecar : Sidecar.NameFor(output);
     }
 
     internal async Task<ProcessOutcome> ExecuteAsync()
@@ -204,7 +234,14 @@ internal sealed class ProcessTask(
         {
             trace.SetImageHash(FileMetadata.FromExifTool(metadata)?.ImageHash);
         }
-        trace.SetDate(metadata.GetDate(), ReportDateSource.Embedded);
+        if (Sidecar.Find(fileInfo.FullName) is { } sidecar)
+        {
+            ExifToolJson? held = await MediaUtilities
+                .GetExifToolJsonAsync(sidecar, killToken, cancellationToken)
+                .ConfigureAwait(false);
+            _sidecarMetadata = held is not null && Sidecar.IsReadable(held) ? held : null;
+        }
+        trace.SetDate(_sidecarMetadata?.GetDate() ?? metadata.GetDate(), ReportDateSource.Embedded);
 
         if (!CheckExifToolValidation(metadata))
         {
@@ -288,6 +325,7 @@ internal sealed class ProcessTask(
             return new(ProcessResult.Failure, ReportReason.DeleteFailed);
         }
 
+        Sidecar.DeleteOf(fileInfo.FullName);
         trace.Output = null;
 
         // A later file taking this name must not read as this run's converted output.
@@ -671,6 +709,7 @@ internal sealed class ProcessTask(
         if (options.SkipBackup)
         {
             File.Delete(fileInfo.FullName);
+            Sidecar.DeleteOf(fileInfo.FullName);
             return;
         }
 
@@ -682,6 +721,7 @@ internal sealed class ProcessTask(
                 marker[..^UndoTask.MarkerExtension.Length]
             );
             File.Delete(fileInfo.FullName);
+            Sidecar.DeleteOf(fileInfo.FullName);
             if (MediaUtilities.TryDeleteFile(marker) is { } failure)
             {
                 Log.Warning(failure, "Failed to remove '{FilePath}'", marker);
@@ -816,6 +856,17 @@ internal sealed class ProcessTask(
             // Nothing to do
             return null;
         }
+        string? sourceSidecar = Sidecar.Find(fileInfo.FullName);
+        if (sourceSidecar is not null && _sidecarMetadata is null)
+        {
+            Log.Error(
+                "Not converting '{FilePath}', since exiftool cannot read its sidecar '{SidecarPath}'",
+                fileInfo.FullName,
+                sourceSidecar
+            );
+            return new(ProcessResult.Failure, ReportReason.MetadataWriteFailed);
+        }
+
         string requestedFile = Path.ChangeExtension(fileInfo.FullName, outputExtension);
         // A re-encode needs no probe to be chosen, so a dry run makes one only for its report.
         if (
@@ -839,7 +890,7 @@ internal sealed class ProcessTask(
         if (options.DryRun)
         {
             // Only a report names the date that a run would write.
-            if (options.Report is not null && metadata.GetDate() is null)
+            if (options.Report is not null && trace.Date is null)
             {
                 _ = InferCreatedDate();
             }
@@ -854,6 +905,8 @@ internal sealed class ProcessTask(
         {
             File.Delete(tempFile);
         }
+        string tempSidecar = Sidecar.NameFor(tempFile);
+        MediaUtilities.RemoveTemporaryFile(tempSidecar);
 
         try
         {
@@ -927,6 +980,13 @@ internal sealed class ProcessTask(
                 return new(ProcessResult.Failure, ReportReason.MetadataWriteFailed);
             }
 
+            // An MKV cannot hold everything a sidecar can, so the sidecar goes along with it.
+            if (sourceSidecar is not null && outputExtension == MediaUtilities.MkvExtension)
+            {
+                File.Copy(sourceSidecar, tempSidecar);
+                MediaUtilities.FlushToDisk(tempSidecar);
+            }
+
             // Restore original file's modified timestamp on the converted output
             File.SetLastWriteTimeUtc(tempFile, sourceLastWriteTimeUtc);
             await MediaUtilities
@@ -941,10 +1001,7 @@ internal sealed class ProcessTask(
             string? reservedName = null;
             try
             {
-                string target = runState.ReserveFreeName(
-                    requestedFile,
-                    MediaUtilities.ExistsIgnoringCase
-                );
+                string target = runState.ReserveFreeName(requestedFile, Sidecar.IsNameTaken);
                 reservedName = target;
                 if (!options.SkipBackup)
                 {
@@ -977,6 +1034,7 @@ internal sealed class ProcessTask(
             {
                 Log.Information("Deleting original after conversion: '{FilePath}'", backupFile);
                 File.Delete(backupFile);
+                Sidecar.DeleteOf(backupFile);
             }
             else
             {
@@ -989,6 +1047,7 @@ internal sealed class ProcessTask(
         {
             // Clean up temp file if conversion did not complete (rename did not happen)
             MediaUtilities.RemoveTemporaryFile(tempFile);
+            MediaUtilities.RemoveTemporaryFile(tempSidecar);
         }
     }
 
@@ -1047,13 +1106,16 @@ internal sealed class ProcessTask(
     {
         string? make = metadata.CameraMake;
         string? model = metadata.CameraModel;
+        string? sidecarDate = _sidecarMetadata?.GetDateString();
 
         // ExifTool cannot write MKV, so mkvpropedit writes what an MKV output gets.
         if (outputExtension == MediaUtilities.MkvExtension)
         {
-            string? recordedDate = metadata.GetDateString() ?? InferCreatedDate();
+            string? recordedDate = sidecarDate ?? metadata.GetDateString() ?? InferCreatedDate();
+            string[] keywords = _sidecarMetadata?.XMPSubject ?? [];
             if (
                 !string.IsNullOrEmpty(recordedDate)
+                || keywords.Length > 0
                 || !string.IsNullOrEmpty(make)
                 || !string.IsNullOrEmpty(model)
             )
@@ -1062,10 +1124,10 @@ internal sealed class ProcessTask(
                     .WriteAsync(
                         outputFile,
                         recordedDate,
-                        [],
+                        keywords,
                         make,
                         model,
-                        false,
+                        sidecarDate is not null,
                         killToken,
                         cancellationToken
                     )
@@ -1095,19 +1157,30 @@ internal sealed class ProcessTask(
             return failure;
         }
 
-        string? createdDate = metadata.GetDateString() ?? InferCreatedDate();
+        if (await MergeSidecarAsync(outputFile).ConfigureAwait(false) is { } mergeFailure)
+        {
+            return mergeFailure;
+        }
+
+        string? createdDate = sidecarDate ?? metadata.GetDateString() ?? InferCreatedDate();
         Action<ExifTool.Options>? setDate = string.IsNullOrEmpty(createdDate)
             ? null
-            : MediaUtilities.CreateDateOptions(createdDate, outputFile, outputExtension);
+            : MediaUtilities.CreateDateOptions(
+                createdDate,
+                outputFile,
+                outputExtension,
+                sidecarDate is not null
+            );
         // The copy above leaves out what a camera wrote in the video stream.
         bool isVideo = outputExtension == MediaUtilities.VideoOutputExtension;
         bool setCamera = isVideo && (!string.IsNullOrEmpty(make) || !string.IsNullOrEmpty(model));
         // The remux writes MKV keywords as a tag that no other converted file holds.
-        string[] subjects = MediaUtilities.IsMkv(fileInfo.Extension)
-            ? await MkvMetadata
-                .ReadKeywordsAsync(fileInfo.FullName, killToken, cancellationToken)
-                .ConfigureAwait(false)
-            : [];
+        string[] subjects =
+            MediaUtilities.IsMkv(fileInfo.Extension) && !Sidecar.HoldsTags(_sidecarMetadata)
+                ? await MkvMetadata
+                    .ReadKeywordsAsync(fileInfo.FullName, killToken, cancellationToken)
+                    .ConfigureAwait(false)
+                : [];
         if (setDate is null && !setCamera && subjects.Length == 0)
         {
             return null;
@@ -1144,6 +1217,43 @@ internal sealed class ProcessTask(
                         _ = exifTool.SetTag("Keys:Model", model);
                     }
                     MediaUtilities.AddSubjects(exifTool, subjects);
+                },
+                false,
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+    }
+
+    // A photo manager reads the sidecar first, so its values replace those copied from the media file.
+    private async Task<string?> MergeSidecarAsync(string outputFile)
+    {
+        if (Sidecar.Find(fileInfo.FullName) is not { } sidecar)
+        {
+            return null;
+        }
+
+        Log.Information(
+            "Merging the sidecar '{SidecarPath}' into the file converted from '{FilePath}'",
+            sidecar,
+            fileInfo.FullName
+        );
+        return await MediaUtilities
+            .WriteExifToolAsync(
+                ExifToolCommand,
+                outputFile,
+                exifTool =>
+                {
+                    _ = exifTool.OverwriteOriginal();
+                    if (Sidecar.HoldsTags(_sidecarMetadata))
+                    {
+                        // Any of these left from the media file could hide the tags of the sidecar.
+                        _ = exifTool
+                            .SetTag("XMP:TagsList", string.Empty)
+                            .SetTag("XMP:HierarchicalSubject", string.Empty)
+                            .SetTag("XMP:Subject", string.Empty);
+                    }
+                    _ = exifTool.TagsFromFile(sidecar).CopyAllTags();
                 },
                 false,
                 killToken,
@@ -1194,6 +1304,7 @@ internal sealed class ProcessTask(
                 .ConfigureAwait(false);
             Log.Information("Deleting intermediate conversion: '{FilePath}'", backupFile);
             File.Delete(backupFile);
+            Sidecar.DeleteOf(backupFile);
             File.Delete(marker);
             marker = originalMarker;
         }
@@ -1228,7 +1339,7 @@ internal sealed class ProcessTask(
         // Append .bak or .bakN to make unique backup file name
         string backupFileName = fileName + ".bak";
         int counter = 1;
-        while (MediaUtilities.ExistsIgnoringCase(backupFileName))
+        while (Sidecar.IsNameTaken(backupFileName))
         {
             backupFileName = fileName + $".bak{counter}";
             counter++;
@@ -1307,6 +1418,16 @@ internal sealed class ProcessTask(
 
     private static bool IsNameTaken(string sourceFileName, string targetFileName)
     {
+        string? ownSidecar = Path.GetFileName(Sidecar.Find(sourceFileName));
+        if (
+            MediaUtilities
+                .FindFilesIgnoringCase(Sidecar.NameFor(targetFileName))
+                .Any(file => Path.GetFileName(file) != ownSidecar)
+        )
+        {
+            return true;
+        }
+
         if (!string.Equals(sourceFileName, targetFileName, StringComparison.OrdinalIgnoreCase))
         {
             return MediaUtilities.ExistsIgnoringCase(targetFileName);
@@ -1328,7 +1449,7 @@ internal sealed class ProcessTask(
             sourceFileName,
             targetFileName
         );
-        File.Move(sourceFileName, targetFileName, false);
+        Sidecar.MoveWithFile(sourceFileName, targetFileName);
     }
 
     private string? FindCompanionImagePath()

@@ -3396,12 +3396,12 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             .Be(leftOut);
 
     private static readonly string[] s_ac3Sound = ["-c:a", "ac3"];
-    private static readonly string[] s_lpcmSound = ["-c:a", "pcm_bluray", "-ac", "2"];
+    internal static readonly string[] s_lpcmSound = ["-c:a", "pcm_bluray", "-ac", "2"];
 
     // The 192 byte packets of a camera, which ExifTool names mts.
-    private static readonly string[] s_cameraStream = ["-mpegts_m2ts_mode", "1", "-f", "mpegts"];
+    internal static readonly string[] s_cameraStream = ["-mpegts_m2ts_mode", "1", "-f", "mpegts"];
 
-    private static Task MakeClipAsync(string path, params string[] arguments) =>
+    internal static Task MakeClipAsync(string path, params string[] arguments) =>
         TempDirectoryFixture.RunFfmpegAsync([
             "-f",
             "lavfi",
@@ -3644,7 +3644,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
     private static Task SetContentIdentifierAsync(string filePath, string contentId) =>
         TempDirectoryFixture.TagAsync(filePath, $"-Keys:ContentIdentifier={contentId}");
 
-    private static CommandLine.Options CreateOptions(
+    internal static CommandLine.Options CreateOptions(
         bool dryRun = false,
         bool skipBackup = false,
         bool rehash = false,

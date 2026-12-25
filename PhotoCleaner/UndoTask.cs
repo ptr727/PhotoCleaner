@@ -188,9 +188,9 @@ internal sealed partial class UndoTask(CommandLine.Options options, StringCompar
                 continue;
             }
 
-            string target = Exists(backup.Base)
+            string target = IsNameTaken(backup.Base)
                 ? MediaUtilities.GetUniqueFileName(backup.Base, candidate =>
-                    Exists(candidate) || _pending.Contains(candidate)
+                    IsNameTaken(candidate) || _pending.Contains(candidate)
                 )
                 : backup.Base;
             if (!_pathComparer.Equals(target, backup.Base))
@@ -234,6 +234,10 @@ internal sealed partial class UndoTask(CommandLine.Options options, StringCompar
     private bool Exists(string path) =>
         _taken.Contains(path) || (!_removed.Contains(path) && File.Exists(path));
 
+    // A sidecar left without its file holds the name too, since the restored original would get its values.
+    private bool IsNameTaken(string path) =>
+        Exists(path) || (Sidecar.Find(path) is { } sidecar && !_removed.Contains(sidecar));
+
     private bool IsDryRun([CallerMemberName] string function = "unknown")
     {
         if (options.DryRun)
@@ -253,6 +257,14 @@ internal sealed partial class UndoTask(CommandLine.Options options, StringCompar
         }
 
         _ = _removed.Add(path);
+        if (Sidecar.Find(path) is { } sidecar)
+        {
+            _ = _removed.Add(sidecar);
+            if (!options.DryRun)
+            {
+                Sidecar.DeleteOf(path);
+            }
+        }
         return true;
     }
 
@@ -262,7 +274,7 @@ internal sealed partial class UndoTask(CommandLine.Options options, StringCompar
         {
             try
             {
-                File.Move(backup, target);
+                Sidecar.MoveWithFile(backup, target);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
