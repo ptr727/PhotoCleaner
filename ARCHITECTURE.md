@@ -12,6 +12,7 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `ToolRunner.cs`: The one place that starts a child tool, being exiftool, ffprobe, ffmpeg, mkvmerge, mkvextract, mkvpropedit, and docker
   - `FfMpegBuilder.cs`, `FfProbeBuilder.cs`, `ExifToolBuilder.cs`, `MkvMergeBuilder.cs`, `MkvExtractBuilder.cs`, `MkvPropEditBuilder.cs`: Fluent builders for the media tool command lines, escaping every argument
   - `MediaStreams.cs`: The `ffprobe` stream model, the table of codecs MP4 can hold, and the stream counts a conversion has to keep
+  - `Sidecar.cs`: Names, finds, and recognizes the XMP file beside a media file
   - `MkvMetadata.cs`: Merges the date, keywords, make, and model of an MKV into its tags, with `mkvextract` and `mkvpropedit`
   - `CommandLine.cs`: System.CommandLine implementation for CLI parsing (`process`, `undo`, `import`, `index`, `trash`, and `verify` subcommands)
   - `MediaUtilities.cs`: Shared static utilities, `SupportedExtensions` (FrozenSet), `GetUniqueFileName`, `GetExifToolJsonAsync`, `TrySetCreateDateAsync`, `WriteExifToolAsync`, video/duration constants
@@ -225,7 +226,7 @@ flowchart TD
   dscope["DatabaseScope.RunAsync(): open --db read-write, or under --dryrun an in-memory copy"]
   hashver["MediaUtilities.EnsureImageHashSupportAsync(): with --db, need ExifTool 12.63 or newer"]
   warn["TrashDatabase.WarnIfImageHashMissing(): under --imagehash only"]
-  enum["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies"]
+  enum["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies and sidecars"]
   fixcase{"ProcessCommand.FixCaseConflicts(): two full paths equal ignoring case?"}
   dry{"--dryrun?"}
   dryloop["ProcessCommand.RenamedMixedCaseFiles(): log each conflict once, nothing moves"]
@@ -718,7 +719,7 @@ flowchart TD
   start["ImportCommand.ExecuteAsync(): start the import"] --> runner["CommandRunner.RunAsync(): wrap the whole run"]
   runner --> prepare["RunReport.PrepareAsync(): with --report, need ExifTool 12.63 or newer and a path that can be written"]
   prepare -->|"exception"| exitError
-  prepare --> enum["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies"]
+  prepare --> enum["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies and sidecars"]
   enum -->|"exception, e.g. unreadable subdirectory"| exitError(["Exit 1 Error"])
   enum --> trashQ{"--trashdb given?"}
   trashQ -->|"yes"| trashOpen["TrashDatabase.InitializeAsync(): open read-only, validate the schema"]
@@ -804,7 +805,7 @@ A claim waiter blocks until the owner finishes, then loops if the owner freed th
 
 #### Import Destination
 
-The folder date comes from `--date`, else the inferred path date, else the parsed metadata date, else `DateTime.MinValue`. A dry run ends here, before any file or database write. A file failed by `--failunwritable` ends here too, in a dry run as in a live one.
+The folder date comes from `--date`, else the inferred path date, else the parsed metadata date, else `DateTime.MinValue`. The date of a sidecar beside the source comes ahead of the one in the media file. A dry run ends here, before any file or database write.
 
 ```mermaid
 flowchart TD
@@ -825,15 +826,11 @@ flowchart TD
   minDate --> build
   inferred --> build["ImportTask.BuildDestinationPath(): --outpath, date by --format, file name"]
   build --> writeQ{"Detected file type MKV or in the ExifTool write list?"}
-  writeQ -->|"no"| skipQ{"ImportTask.ReportSkippedWrites(): tags, a given date, or an inferred date requested?"}
-  skipQ -->|"no"| libQ
-  skipQ -->|"yes"| failQ{"--failunwritable?"}
-  failQ -->|"yes"| unwritable(["Log an error naming the file and the tags or date it cannot take, Counted Failed, nothing written"])
-  failQ -->|"no"| dropped["Warn naming the file and the tags or date it skips"]
+  writeQ -->|"no"| toSidecar["Any tags, given date, or inferred date go to the sidecar"]
   writeQ -->|"yes"| logDate["With --date, log the date the file gets and the one it replaces"]
   logDate --> tags["ImportTask.ComputePathTags(): directory names under --path, with --tagpath"]
   tags --> addTags["Add the --tags values"]
-  dropped --> libQ{"--db given, no date or tags to write, and ImportTask.FindLibraryCopyAsync(): a library file under the name in any case, or its _N names up to the first free one, has the SHA-256?"}
+  toSidecar --> libQ{"--db given, no date or tags to write, and ImportTask.FindLibraryCopyAsync(): a library file under the name in any case, or its _N names up to the first free one, has the SHA-256?"}
   addTags --> libQ
   libQ -->|"yes"| libRow["ImportTask.WriteRowAsync(): keep the claims, then write the missing row, not under --dryrun"]
   libRow --> libSkipped(["Counted Skipped"])
@@ -854,6 +851,10 @@ The destination name is one of the file's claims, so a parallel file with the sa
 
 #### Import Copy and Writes
 
+Before the transfer, `ImportTask.StageSidecarAsync()` builds the sidecar under a `.photocleaner-` name. It copies the source's sidecar when there is one, then writes the values that the media type cannot hold. Immich reads the sidecar first, so one that already holds a date or tags gets the new ones as well as the media file. A failed write fails the file under `--failunwritable`. Otherwise it is a warning, and an existing sidecar is carried as it was.
+
+`ImportTask.PlaceSidecarAsync()` renames the sidecar into place just before the media file. A kill in between then leaves a sidecar without its file, never a library file that lacks its values. `ReserveDestination` treats a name as taken when only a sidecar has it, so the next run does not adopt that one. A file that does not reach the library takes its sidecar with it, on every path out of `ImportFileAsync()`. Under `--move` the source's sidecar is deleted last.
+
 An MKV takes its date and tags in one `MkvMetadata` write. `mkvpropedit` replaces tags as a whole, so `mkvextract` reads them first and the new values are merged in. A replaced date also removes the segment date, in a second `mkvpropedit` call. One call for both can leave ExifTool unable to find the tags. `mkvpropedit` edits in place and a moved file can be the only copy, so `--move` edits a copy and renames it over the file.
 
 For any other type, a `--date` write replaces the date the file holds. `MediaUtilities.CreateDateOptions()` first clears the tags in `s_clearDateTags`, with their offsets and sub-seconds, in every group ExifTool can write. Otherwise an XMP, IPTC, or Apple `CreationDate` tag could keep the old date, and a reader may prefer that tag. In a video, `ModifyDate`, `TrackCreateDate`, and `MediaCreateDate` are set to the new date. The modified dates of an image, the `TrackModifyDate` and `MediaModifyDate` of a video, and the GPS times stay. Import picks the tags by the detected type, since ExifTool writes image tags to a video named `.heic` without an error. A `--datepath` write clears nothing, since it runs only where no date parses.
@@ -869,8 +870,12 @@ A move is one rename, since a temporary name could strand the only copy. `MediaU
 ```mermaid
 flowchart TD
   start["ImportTask.ImportFileAsync(): read source size and mtime, create the date folder"]
-  start --> mvQ{"--move?"}
-  mvQ -->|"yes"| move["ImportTask.MoveIntoPlaceAsync(): rename, or between volumes copy, flush, rename, and delete the source"]
+  start --> sideQ{"Source has a sidecar, or values go to one?"}
+  sideQ -->|"no"| mvQ{"--move?"}
+  sideQ -->|"yes"| sideW["ImportTask.StageSidecarAsync(): copy the sidecar and write its values under a staged name"]
+  sideW -->|"written, or a warning"| mvQ
+  sideW -->|"write failed, --failunwritable"| failed
+  mvQ -->|"yes"| move["Place any sidecar, then ImportTask.MoveIntoPlaceAsync(): rename, or between volumes copy, flush, rename, and delete the source"]
   mvQ -->|"no"| copy["ImportTask.CopyToTemporaryAsync(): copy to name.ext.temp"]
   move -->|"IOException or access denied"| ioCatch["Log failed to copy or move"]
   copy -->|"IOException or access denied"| ioCatch
@@ -906,7 +911,7 @@ flowchart TD
   delQ -->|"no"| copyLeft["Log an error naming the copy, copy kept with no row, claims kept, S12"]:::suspect
   copyLeft --> failed
   mtime --> placeQ{"--move?"}
-  placeQ -->|"no"| place["MediaUtilities.FlushAndRenameAsync(): flush, then rename to the library name"]
+  placeQ -->|"no"| place["Place any sidecar, then MediaUtilities.FlushAndRenameAsync(): flush, then rename to the library name"]
   placeQ -->|"yes"| rowQ
   place -->|"exception"| rollback
   place --> rowQ{"ImportTask.WriteRowAsync(): --db given?"}
@@ -950,7 +955,7 @@ The index command requires `--db` and opens it read-write. It has no `--dryrun`,
 ```mermaid
 flowchart TD
   start["IndexCommand.ExecuteAsync(): start the index"] --> runner["CommandRunner.RunAsync(): wrap the whole run"]
-  runner --> enum["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies"]
+  runner --> enum["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies and sidecars"]
   enum -->|"exception"| exitError(["Exit 1 Error"])
   enum --> open["DatabaseScope.RunAsync(): create the --db folder, open read-write"]
   open --> init["Database.InitializeAsync(): create the table, upgrade the schema"]
@@ -1133,7 +1138,7 @@ Undo acts only on what process recorded. It reads every backup of supported medi
 
 ```mermaid
 flowchart TD
-  U1["CommandRunner.RunAsync(): run the undo work"] --> U2["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies"]
+  U1["CommandRunner.RunAsync(): run the undo work"] --> U2["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies and sidecars"]
   U2 -->|"exception"| UE
   U2 --> U3["UndoTask.IsUndoableBackup(): keep names ending .bak or .bakN whose base is supported media"]
   U3 -->|"another type"| U4(["Skipped, left as it is"])
@@ -1203,7 +1208,7 @@ Batches of 1024 files run in parallel, up to --threads at once. A per-file catch
 
 ```mermaid
 flowchart TD
-  V1["CommandRunner.RunAsync(): run the verify work"] --> V2["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies"]
+  V1["CommandRunner.RunAsync(): run the verify work"] --> V2["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies and sidecars"]
   V2 -->|"exception"| VE
   V2 --> V3["DatabaseScope.RunAsync(): open --db read-write when given, no ExifTool check"]
   V3 -->|"exception"| VE
@@ -1430,7 +1435,7 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 ### Undo Architecture (UndoTask.cs)
 
 - **Backup naming**: `X.bak` (first), `X.bak1`, `X.bak2`, ... (subsequent runs of `process`). A name is taken when a file holds it in any case.
-- **`FileEnumerator.Enumerate()`** enumerates all files but unfinished import copies, `.bak*` files included, before calling `Execute()`
+- **`FileEnumerator.Enumerate()`** enumerates all files but unfinished import copies and the sidecars of media files, `.bak*` files included, before calling `Execute()`
 - **Records only** in `UndoTask.Execute()`:
   - *Read*: every `.bak` or `.bakN` whose base is supported media, in base then number order, and the `.out` marker named after each one. A marker's output is its file name resolved beside the backup, so a moved or copied tree still matches. An empty, vanished, or unreadable backup, or an unreadable marker, fails only itself. An empty marker records no output.
   - *Reverse outputs*: a marker's output is deleted when it exists, one marker names it, and no backup holds its name. When the output is gone, every backup holding its name is an original. Two markers, or a backup holding the name of an output that still exists, are ambiguous. Then the group is left as it is and counted Failed, so the record survives for a hand fix.

@@ -27,6 +27,11 @@ internal static class FileEnumerator
                     Log.Warning("Skipping unfinished import copy: '{FilePath}'", file.FullName);
                     return;
                 }
+                if (Sidecar.IsSidecar(file.FullName))
+                {
+                    Log.Debug("Found a sidecar: '{FilePath}'", file.FullName);
+                    return;
+                }
                 fileNames.Add(file.FullName);
                 _ = Interlocked.Increment(ref count);
             });
