@@ -455,7 +455,7 @@ internal static class MediaUtilities
         values?.Any(value => value.Length > 0) == true ? values : null;
 
     // HierarchicalSubject separates levels with a bar, and the other fields use a slash.
-    private static string SwapLevelSeparator(string tag) =>
+    internal static string SwapLevelSeparator(string tag) =>
         string.Join('/', tag.Split('|').Select(part => part.Replace('/', '|')));
 
     // Remove-then-add per value replaces an existing copy instead of doubling it.

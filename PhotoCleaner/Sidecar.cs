@@ -72,12 +72,16 @@ internal static class Sidecar
     internal static bool HoldsDate(ExifToolJson? metadata) =>
         metadata?.GetRecordedDateString() is not null;
 
-    internal static bool HoldsTags(ExifToolJson? metadata) =>
-        new[]
-        {
-            metadata?.XMPTagsList,
-            metadata?.XMPHierarchicalSubject,
-            metadata?.XMPSubject,
-            metadata?.XMPKeywords,
-        }.Any(values => MediaUtilities.HeldValues(values) is not null);
+    internal static bool HoldsTags(ExifToolJson? metadata) => GetTags(metadata).Length > 0;
+
+    // Takes the first field that holds tags, in the order Immich reads them.
+    internal static string[] GetTags(ExifToolJson? metadata) =>
+        MediaUtilities.HeldValues(metadata?.XMPTagsList)
+        ?? MediaUtilities
+            .HeldValues(metadata?.XMPHierarchicalSubject)
+            ?.Select(MediaUtilities.SwapLevelSeparator)
+            .ToArray()
+        ?? MediaUtilities.HeldValues(metadata?.XMPSubject)
+        ?? MediaUtilities.HeldValues(metadata?.XMPKeywords)
+        ?? [];
 }

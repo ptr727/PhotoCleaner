@@ -1112,7 +1112,7 @@ internal sealed class ProcessTask(
         if (outputExtension == MediaUtilities.MkvExtension)
         {
             string? recordedDate = sidecarDate ?? metadata.GetDateString() ?? InferCreatedDate();
-            string[] keywords = _sidecarMetadata?.XMPSubject ?? [];
+            string[] keywords = Sidecar.GetTags(_sidecarMetadata);
             if (
                 !string.IsNullOrEmpty(recordedDate)
                 || keywords.Length > 0
@@ -1418,11 +1418,14 @@ internal sealed class ProcessTask(
 
     private static bool IsNameTaken(string sourceFileName, string targetFileName)
     {
+        // A volume that ignores case finds the source's own sidecar under the target's spelling.
         string? ownSidecar = Path.GetFileName(Sidecar.Find(sourceFileName));
         if (
             MediaUtilities
                 .FindFilesIgnoringCase(Sidecar.NameFor(targetFileName))
-                .Any(file => Path.GetFileName(file) != ownSidecar)
+                .Any(file =>
+                    !MediaUtilities.PathComparer.Equals(Path.GetFileName(file), ownSidecar)
+                )
         )
         {
             return true;

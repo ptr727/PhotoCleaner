@@ -90,7 +90,8 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   `--duration` becomes a PNG instead. Source metadata (including `ContentIdentifier` and other
   QuickTime tags) is copied to a converted MP4 or PNG using `exiftool -TagsFromFile`. A converted
   MKV gets only the creation date and the camera make and model. An MP4 from a transport stream gets
-  the make and model too. The keywords of an MKV become `XMP:Subject` tags in an MP4.
+  the make and model too. The keywords of an MKV become `XMP:Subject` tags in an MP4. An
+  [XMP sidecar](#xmp-sidecars) adds its date and tags to any of them.
 - **Imports into date folders** (via `import` command): Copies (default) or moves supported
   media files from source directories into `outpath/date/filename` using EXIF date metadata.
   Falls back to a deterministic `0001/01` bucket when no date is found. Supports a custom
@@ -306,8 +307,8 @@ Options:
   files is destructive. Use it on `import`, since the source path can hold a date that the
   organized path does not. For a type that is neither MKV nor in that write list, the date goes into
   an [XMP sidecar](#xmp-sidecars).
-  - For `process`, only a converted file is dated, and only when its source has no date. The date
-    comes from the source's file name, or else from its folders below `--path`:
+  - For `process`, only a converted file is dated, and only when neither its source nor the
+    source's [sidecar](#xmp-sidecars) has a date. The date comes from the source's file name, or else from its folders below `--path`:
     - A folder named `2009-01-02`, `2009_01_02`, or `20090102` gives that day, and so do nested
       folders such as `2009/01/02`. The dated folder nearest the file wins.
     - A year folder, as in `2009/01`, gives January 1, but only when no folder holds a full date.
@@ -701,9 +702,9 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
       - After a conversion to MP4 or PNG, source metadata is copied to the output via
         `exiftool -TagsFromFile`. An MKV output gets only the creation date and the camera make
         and model. An MP4 from a transport stream gets the make and model too. The keywords of an
-        MKV become `XMP:Subject` tags in an MP4. A sidecar is merged into the output, see
-        [XMP Sidecars](#xmp-sidecars).
-        With `--datepath`, a source with no date takes one from its name or folder
+        MKV become `XMP:Subject` tags in an MP4. With `--datepath`, a source with no date takes
+        one from its name or folder. A sidecar comes ahead of all of these, see
+        [XMP Sidecars](#xmp-sidecars)
    5. Warn on DNG version > v1.4.
 5. **Reprocess loop**: Any file that was renamed or converted runs through the steps again until stable.
    A file still changing after 10 passes is reported as failed.

@@ -54,7 +54,7 @@ Utility to prepare photos and videos for import into photo managers.
   - MP4 is used when it can hold every stream. Otherwise a transport stream becomes MKV, and an MKV stays as it is.
   - The MP4 remux keeps every video, audio, and subtitle stream. Before, it kept one of each type, so an MKV lost its other audio tracks and its SRT subtitles.
   - A remux whose output has fewer streams fails, and the source stays.
-  - A converted MKV gets the creation date and the camera make and model, and no other tag.
+  - A converted MKV gets the creation date and the camera make and model, and no other tag of its source.
   - A converted MP4 from a transport stream now gets the camera make and model too.
   - The keywords of an MKV become `XMP:Subject` tags in its MP4.
   - An MTS or M2TS clip at or under `--duration` is now deleted too, once it is converted. A `.bak` file keeps it unless `--skipbackup` is set.

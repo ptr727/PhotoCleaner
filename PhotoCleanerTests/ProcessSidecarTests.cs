@@ -112,6 +112,28 @@ public sealed class ProcessSidecarTests(TempDirectoryFixture fixture)
         Names().Should().BeEquivalentTo([.. backups, "clip.mkv", "clip.mkv.xmp"]);
     }
 
+    // Another tool can fill a field other than Subject alone.
+    [Theory]
+    [InlineData("-XMP:TagsList=Trip/Beach", "-XMP:Subject=Beach")]
+    [InlineData("-XMP:HierarchicalSubject=Trip|Beach", "-XMP:Subject=Beach")]
+    [InlineData("-XMP:Subject=Trip/Beach", "-XMP:Title=Kept")]
+    [InlineData("-XMP-pdf:Keywords=Trip/Beach", "-XMP:Title=Kept")]
+    public async Task Process_RemuxToMkv_TakesTheTagsImmichWouldShow(string field, string other)
+    {
+        string source = Path.Combine(_dir, "clip.mts");
+        await ProcessTaskTests.MakeClipAsync(
+            source,
+            [.. ProcessTaskTests.s_lpcmSound, .. ProcessTaskTests.s_cameraStream]
+        );
+        await TempDirectoryFixture.TagAsync(source + ".xmp", field, other);
+
+        FileTrace trace = await ProcessAsync(source);
+
+        (await MkvMetadata.ReadKeywordsAsync(trace.Output!, CancellationToken.None, Token))
+            .Should()
+            .Equal("Trip/Beach");
+    }
+
     [Theory]
     [InlineData("clip.avi")]
     [InlineData("clip.mts")]
