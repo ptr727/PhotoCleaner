@@ -1585,6 +1585,122 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    // Reads the fields in the order Immich does, with the keyword rules it turns on.
+    private static async Task<string[]> GetShownTagsAsync(string filePath)
+    {
+        foreach (string field in (string[])["TagsList", "HierarchicalSubject", "Keywords"])
+        {
+            BufferedCommandResult result = await Cli.Wrap("exiftool")
+                .WithArguments(["-use", "MWG", "-s3", "-sep", ",", $"-{field}", filePath])
+                .WithValidation(CommandResultValidation.None)
+                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+            string[] values = result.StandardOutput.Split(
+                ',',
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
+            );
+            if (values.Length > 0)
+            {
+                return values;
+            }
+        }
+        return [];
+    }
+
+    [Theory]
+    [InlineData("Old,New,A/B", "-XMP:Subject=Old")]
+    [InlineData("Old,New,A|B", "-XMP:HierarchicalSubject=Old", "-XMP:Subject=Old")]
+    [InlineData("P|Old,New,A|B", "-XMP:HierarchicalSubject=P|Old")]
+    [InlineData("P/Old,New,A/B", "-XMP:TagsList=P/Old", "-XMP:HierarchicalSubject=P|Old")]
+    [InlineData("Old,New,A/B", "-IPTC:Keywords=Old")]
+    [InlineData("2024,New,A/B", "-IPTC:Keywords=2024", "-IPTCDigest=new")]
+    [InlineData(
+        "Old,New,A/B",
+        "-IPTC:Keywords=Old",
+        "-IPTCDigest=00000000000000000000000000000000"
+    )]
+    [InlineData(
+        "Old,New,A/B",
+        "-IPTC:Keywords=Old",
+        "-XMP:Subject=Stale",
+        "-IPTCDigest=00000000000000000000000000000000"
+    )]
+    [InlineData("Old,New,A/B", "-XMP-pdf:Keywords=Old")]
+    [InlineData("New,A/B", "-Artist=Someone")]
+    public async Task ExecuteAsync_Tags_ShowBesideTheExistingOnes(
+        string expected,
+        params string[] existing
+    )
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            string jpg = Path.Combine(srcDir, "photo.jpg");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), jpg);
+            await SetExifDateAsync(jpg, "2024:06:15 10:00:00");
+            await TempDirectoryFixture.TagAsync(jpg, existing);
+
+            string dest = await ImportWithTagsAsync(jpg, srcDir, outDir, "New,A/B,New");
+
+            (await GetShownTagsAsync(dest)).Should().Equal(expected.Split(','));
+            string[] subjects = await GetXmpSubjectAsync(dest);
+            subjects.Should().Contain(["New", "A/B"]).And.OnlyHaveUniqueItems();
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_Tags_KeepTheKeywordsOfAVideo()
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            string mp4 = Path.Combine(srcDir, "clip.mp4");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.LiveVideoFile), mp4);
+            await TempDirectoryFixture.TagAsync(
+                mp4,
+                "-Keys:Keywords=Old",
+                "-CreateDate=2024:06:15 10:00:00"
+            );
+
+            string dest = await ImportWithTagsAsync(mp4, srcDir, outDir, "New");
+
+            (await GetShownTagsAsync(dest)).Should().Equal("Old", "New");
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    private static async Task<string> ImportWithTagsAsync(
+        string source,
+        string srcDir,
+        string outDir,
+        string tags
+    )
+    {
+        ImportTask task = new(
+            CreateOptions(outDir, tags: tags),
+            database: null,
+            skipDatabase: null,
+            trashDatabase: null,
+            new()
+        );
+        _ = await task.ExecuteAsync(
+            [source],
+            new DirectoryInfo(srcDir),
+            TestContext.Current.CancellationToken
+        );
+        return Path.Combine(outDir, "2024-06", Path.GetFileName(source));
+    }
+
     private static string ExifToolStub(string dir, string output, int exitCode) =>
         TempDirectoryFixture.WriteExifToolStub(
             dir,

@@ -617,6 +617,7 @@ internal sealed class ImportTask(
                     detectedExtension,
                     dateToWrite,
                     allTags,
+                    meta,
                     cancellationToken
                 )
                 .ConfigureAwait(false);
@@ -813,6 +814,7 @@ internal sealed class ImportTask(
         string detectedExtension,
         string createdDate,
         string[] tags,
+        ExifToolJson? metadata,
         CancellationToken cancellationToken
     )
     {
@@ -853,11 +855,12 @@ internal sealed class ImportTask(
             return "created date";
         }
 
-        // Apply XMP Subject tags before restoring mtime so ExifTool does not clobber it
+        // Apply tags before restoring mtime so ExifTool does not clobber it
         return
             tags.Length > 0
             && !ReportWrite(
-                await ApplyTagsAsync(tags, destFile, cancellationToken).ConfigureAwait(false),
+                await ApplyTagsAsync(tags, metadata, destFile, cancellationToken)
+                    .ConfigureAwait(false),
                 "tags",
                 sourceFile,
                 destFile
@@ -1206,6 +1209,7 @@ internal sealed class ImportTask(
     // -overwrite_original skips ExifTool's _original backup.
     private Task<string?> ApplyTagsAsync(
         string[] tags,
+        ExifToolJson? metadata,
         string destFile,
         CancellationToken cancellationToken
     )
@@ -1215,13 +1219,13 @@ internal sealed class ImportTask(
             string.Join(", ", tags),
             destFile
         );
-        Log.Debug("exiftool: Setting XMP:Subject on '{FilePath}'", destFile);
+        Log.Debug("exiftool: Setting tags on '{FilePath}'", destFile);
         return MediaUtilities.WriteExifToolAsync(
             ExifToolCommand,
             destFile,
             options =>
             {
-                MediaUtilities.AddSubjects(options, tags);
+                MediaUtilities.AddTags(options, tags, metadata);
                 _ = options.OverwriteOriginal();
             },
             true,

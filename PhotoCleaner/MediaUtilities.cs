@@ -397,12 +397,54 @@ internal static class MediaUtilities
         }
     }
 
-    // Remove-then-add per value replaces an existing copy instead of doubling it.
-    internal static void AddSubjects(ExifTool.Options options, IEnumerable<string> subjects)
+    internal static void AddSubjects(ExifTool.Options options, IEnumerable<string> subjects) =>
+        AddListValues(options, "XMP:Subject", subjects);
+
+    // Immich shows one tag field alone, so each field that can hide XMP:Subject gets the tags too.
+    // The order it uses is TagsList, HierarchicalSubject, then the keywords by the MWG rules.
+    internal static void AddTags(ExifTool.Options options, string[] tags, ExifToolJson? metadata)
     {
-        foreach (string subject in subjects)
+        // A first XMP:Subject hides the keywords stored elsewhere, so it takes them along.
+        string[] hiddenKeywords = metadata?.XMPSubject is null
+            ? metadata?.IPTCKeywords ?? metadata?.QuickTimeKeywords ?? metadata?.XMPKeywords ?? []
+            : [];
+        AddSubjects(options, [.. hiddenKeywords, .. tags]);
+
+        if (metadata?.XMPTagsList is not null)
         {
-            _ = options.RemoveTagValue("XMP:Subject", subject).AddTagValue("XMP:Subject", subject);
+            AddListValues(options, "XMP:TagsList", tags);
+        }
+        if (metadata?.XMPHierarchicalSubject is not null)
+        {
+            AddListValues(options, "XMP:HierarchicalSubject", tags.Select(SwapLevelSeparator));
+        }
+
+        // IPTC changed by a tool that left the digest alone is the newer one, so it is read first.
+        if (
+            metadata?.IPTCDigest is not null
+            && metadata.CurrentIPTCDigest is not null
+            && metadata.IPTCDigest != metadata.CurrentIPTCDigest
+        )
+        {
+            AddListValues(options, "IPTC:Keywords", tags);
+        }
+    }
+
+    // HierarchicalSubject separates levels with a bar, and the other fields use a slash.
+    private static string SwapLevelSeparator(string tag) =>
+        string.Join('/', tag.Split('|').Select(part => part.Replace('/', '|')));
+
+    // Remove-then-add per value replaces an existing copy instead of doubling it.
+    // A value given twice would still be added twice.
+    private static void AddListValues(
+        ExifTool.Options options,
+        string tag,
+        IEnumerable<string> values
+    )
+    {
+        foreach (string value in values.Distinct(StringComparer.Ordinal))
+        {
+            _ = options.RemoveTagValue(tag, value).AddTagValue(tag, value);
         }
     }
 
