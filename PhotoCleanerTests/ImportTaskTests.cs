@@ -1433,6 +1433,42 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    [Theory]
+    [InlineData("true")]
+    [InlineData("False")]
+    public async Task ExecuteAsync_OnlyTagIsABoolean_ImportsTheFile(string tag)
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            string jpg = Path.Combine(srcDir, "photo.jpg");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), jpg);
+            await SetXmpSubjectAsync(jpg, tag);
+            await SetExifDateAsync(jpg, "2024:06:15 10:00:00");
+
+            ImportTask task = new(
+                CreateOptions(outDir),
+                database: null,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            await task.ExecuteAsync(
+                [jpg],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            File.Exists(Path.Combine(outDir, "2024-06", "photo.jpg")).Should().BeTrue();
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ExecuteAsync_TagPath_PreservesExistingTags()
     {

@@ -29,6 +29,21 @@ public sealed class ExifToolJsonTests
         act.Should().NotThrow();
     }
 
+    [Theory]
+    [InlineData("2020")]
+    [InlineData("true")]
+    [InlineData("false")]
+    public void TextTag_UnquotedValue_KeepsItsText(string value)
+    {
+        ExifToolJson result = Deserialize(
+            $$"""{"XMP:CreateDate": {{value}}, "QuickTime:ContentIdentifier": {{value}}, "MakerNotes:ContentIdentifier": {{value}}}"""
+        );
+
+        result.XMPCreateDate.Should().Be(value);
+        result.QuickTimeContentIdentifier.Should().Be(value);
+        result.MakerNotesContentIdentifier.Should().Be(value);
+    }
+
     [Fact]
     public void XMPSubject_StringArray_DeserializesCorrectly()
     {
@@ -53,12 +68,24 @@ public sealed class ExifToolJsonTests
         result.XMPSubject.Should().BeEquivalentTo(["2009"]);
     }
 
+    [Theory]
+    [InlineData("true")]
+    [InlineData("false")]
+    public void XMPSubject_BareBoolean_DeserializesAsStringArray(string value)
+    {
+        ExifToolJson result = Deserialize($$"""{"XMP:Subject": {{value}}}""");
+
+        result.XMPSubject.Should().Equal(value);
+    }
+
     [Fact]
     public void XMPSubject_MixedArray_DeserializesAllAsStrings()
     {
-        ExifToolJson result = Deserialize("""{"XMP:Subject": ["tag1", 2009, 2024.10, "tag2"]}""");
+        ExifToolJson result = Deserialize(
+            """{"XMP:Subject": ["tag1", 2009, 2024.10, true, "tag2"]}"""
+        );
 
-        result.XMPSubject.Should().BeEquivalentTo(["tag1", "2009", "2024.10", "tag2"]);
+        result.XMPSubject.Should().Equal("tag1", "2009", "2024.10", "true", "tag2");
     }
 
     [Fact]
