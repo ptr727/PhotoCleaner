@@ -637,7 +637,7 @@ internal sealed class ImportTask(
                 }
 
                 await MediaUtilities
-                    .FlushAndRenameAsync(current, finalDest, killToken)
+                    .FlushAndRenameAsync(current, finalDest, false, killToken)
                     .ConfigureAwait(false);
                 current = finalDest;
                 trace.Output = finalDest;
@@ -757,7 +757,7 @@ internal sealed class ImportTask(
         try
         {
             await MediaUtilities
-                .FlushAndRenameAsync(tempFile, destFile, killToken)
+                .FlushAndRenameAsync(tempFile, destFile, false, killToken)
                 .ConfigureAwait(false);
         }
         catch
@@ -925,7 +925,7 @@ internal sealed class ImportTask(
                     SetReadOnly(destFile, false);
                 }
                 await MediaUtilities
-                    .FlushAndRenameAsync(tempFile, destFile, killToken, true)
+                    .FlushAndRenameAsync(tempFile, destFile, true, killToken)
                     .ConfigureAwait(false);
             }
 

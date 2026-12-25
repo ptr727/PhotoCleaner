@@ -526,7 +526,7 @@ a file more than once, and its one entry holds the final result.
 | `source` | The file as the run found it, relative to `--path`, with `/` between folders. |
 | `outcome` | What happened to the file, see below. |
 | `reason` | Why, as one of the codes below. |
-| `match` | The full path of the file this one matched. A match in `--db` or `--skipdb` is the path recorded there. For Import.db that is a source, and on a second run it can be the file itself. For a Live Photo video it is the still. A trash match has none. |
+| `match` | The full path of the file this one matched. A match in `--db` or `--skipdb` is the path recorded there. For Import.db that is a source, and on a second run it can be the file itself. For a Live Photo video it is the still, which can be gone when only `--db` still lists it. A trash match has none. |
 | `output` | The full path of the file the run leaves, or `null` when it leaves none. A failed file can have one, such as a moved file whose date was not written. |
 | `sha256` | The SHA-256 of the source as the run found it. It is `null` only for a file that could not be read. |
 | `sha1` | The SHA-1 of `output`, which Immich uses as its checksum. |

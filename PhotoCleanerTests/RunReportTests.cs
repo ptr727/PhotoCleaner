@@ -1,5 +1,4 @@
 using System.Text.Json;
-using CliWrap;
 using NJsonSchema;
 using PhotoCleaner;
 
@@ -484,9 +483,10 @@ public sealed class RunReportTests(TempDirectoryFixture fixture)
     [InlineData(true)]
     public async Task Process_LivePhotoVideo_ReportsItsStill(bool useDatabase)
     {
-        string still = await AddStillAsync("IMG_1.heic", "pair");
+        // The still loses its capital extension first, and the catalog keeps the row of the old name.
+        _ = await AddStillAsync("IMG_1.HEIC", "pair");
         string video = Add(TempDirectoryFixture.LiveVideoFile, "IMG_1.mp4");
-        await TagAsync(video, "-Keys:ContentIdentifier=pair");
+        await TempDirectoryFixture.TagAsync(video, "-Keys:ContentIdentifier=pair");
         _ = await AddStillAsync("IMG_2.heic", "other");
         _ = Add(TempDirectoryFixture.LiveVideoFile, "IMG_2.mp4");
         string[] options = useDatabase ? ["--db", InWork("Process.db")] : [];
@@ -495,7 +495,10 @@ public sealed class RunReportTests(TempDirectoryFixture fixture)
 
         JsonElement entry = Entry(report, "IMG_1.mp4");
         Verdict(entry).Should().Be("Deleted LivePhotoVideo");
-        Text(entry, "match").Should().Be(still);
+        // A volume that ignores case can answer for either name.
+        string? match = Text(entry, "match");
+        match.Should().BeEquivalentTo(Path.Combine(Media, "IMG_1.heic"));
+        File.Exists(match).Should().BeTrue();
         JsonElement other = Entry(report, "IMG_2.mp4");
         Verdict(other).Should().Be("Unchanged NothingToDo");
         // With a database the video pairs by its identifier alone, and this one has none.
@@ -801,31 +804,20 @@ public sealed class RunReportTests(TempDirectoryFixture fixture)
         return path;
     }
 
-    // The major brand at offset 8 is what makes ExifTool report HEIC.
     private async Task<string> AddStillAsync(string name, string contentId)
     {
-        string tagged = Add(TempDirectoryFixture.LongVideoFile, "tagged.mp4");
-        await TagAsync(tagged, $"-Keys:ContentIdentifier={contentId}");
-        byte[] still = await File.ReadAllBytesAsync(tagged, Token);
-        File.Delete(tagged);
-        "heic"u8.CopyTo(still.AsSpan(8));
-        string path = Path.Combine(Media, name);
-        await File.WriteAllBytesAsync(path, still, Token);
+        string path = Add(TempDirectoryFixture.LongVideoFile, name);
+        await TempDirectoryFixture.TagAsync(path, $"-Keys:ContentIdentifier={contentId}");
+        await TempDirectoryFixture.SetHeicBrandAsync(path);
         return path;
     }
 
     private async Task<string> AddPhotoAsync(string name, string date)
     {
         string path = Add(TempDirectoryFixture.SmallJpegFile, name);
-        await TagAsync(path, $"-EXIF:DateTimeOriginal={date}");
+        await TempDirectoryFixture.TagAsync(path, $"-EXIF:DateTimeOriginal={date}");
         return path;
     }
-
-    private static async Task TagAsync(string path, string argument) =>
-        _ = await Cli.Wrap("exiftool")
-            .WithArguments(["-overwrite_original", argument, path])
-            .WithValidation(CommandResultValidation.None)
-            .ExecuteAsync(Token);
 
     private static Task AppendAsync(string path, string text) =>
         File.AppendAllTextAsync(path, text, Token);

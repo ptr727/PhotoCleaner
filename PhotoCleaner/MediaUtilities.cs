@@ -426,8 +426,8 @@ internal static class MediaUtilities
     internal static async Task FlushAndRenameAsync(
         string tempFile,
         string destFile,
-        CancellationToken killToken,
-        bool overwrite = false
+        bool overwrite,
+        CancellationToken killToken
     )
     {
         await RunBlockingAsync(() => FlushToDisk(tempFile), killToken).ConfigureAwait(false);

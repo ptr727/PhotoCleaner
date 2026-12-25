@@ -567,18 +567,9 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             await CreateVideoAsync(videoPath, "uuid-order");
             string taggedPath = Path.Combine(workDir, "tagged.mp4");
             await CreateStillAsync(taggedPath, "uuid-order");
-            byte[] still = await File.ReadAllBytesAsync(
-                taggedPath,
-                TestContext.Current.CancellationToken
-            );
-            File.Delete(taggedPath);
-            // The major brand at offset 8 is what makes exiftool report HEIC
-            "heic"u8.CopyTo(still.AsSpan(8));
-            await File.WriteAllBytesAsync(
-                Path.Combine(workDir, stillName),
-                still,
-                TestContext.Current.CancellationToken
-            );
+            await TempDirectoryFixture.SetHeicBrandAsync(taggedPath);
+            // ExifTool writes no tag to a video under a name such as .png.
+            File.Move(taggedPath, Path.Combine(workDir, stillName));
 
             int exitCode = await new ProcessCommand(
                 CreateOptions(workDir, null),
@@ -728,11 +719,7 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
 
         if (arguments.Count > 0)
         {
-            // ExifTool may exit with code 1 for warnings, so suppress validation.
-            _ = await Cli.Wrap("exiftool")
-                .WithArguments([.. arguments, "-overwrite_original", path])
-                .WithValidation(CommandResultValidation.None)
-                .ExecuteAsync(TestContext.Current.CancellationToken);
+            await TempDirectoryFixture.TagAsync(path, [.. arguments]);
         }
     }
 

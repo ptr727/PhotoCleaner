@@ -476,7 +476,7 @@ internal sealed class Database(string dbPath, bool readOnly = false, bool inMemo
         );
 
     /// <summary>
-    /// Finds a cataloged image row carrying the given ContentIdentifier, whether or not its file still exists.
+    /// Finds a cataloged image row carrying the given ContentIdentifier. A row whose file is gone counts, but one whose file exists comes first.
     /// </summary>
     internal Task<string?> FindImagePathByContentIdentifierAsync(
         string contentIdentifier,
@@ -494,6 +494,8 @@ internal sealed class Database(string dbPath, bool readOnly = false, bool inMemo
                 _ = cmd.Parameters.AddWithValue("@contentIdentifier", contentIdentifier);
                 SqliteDataReader reader = await cmd.ExecuteReaderAsync(cancellationToken)
                     .ConfigureAwait(false);
+                // A renamed still keeps its old row, which sorts first when only the case changed.
+                string? gone = null;
                 try
                 {
                     while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -522,11 +524,15 @@ internal sealed class Database(string dbPath, bool readOnly = false, bool inMemo
                             )
                         )
                         {
-                            return path;
+                            if (File.Exists(path))
+                            {
+                                return path;
+                            }
+                            gone ??= path;
                         }
                     }
 
-                    return null;
+                    return gone;
                 }
                 finally
                 {

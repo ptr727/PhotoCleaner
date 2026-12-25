@@ -87,11 +87,8 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
 
     private static void Touch(string path) => File.WriteAllBytes(path, []);
 
-    private static async Task SetExifDateAsync(string filePath, string date) =>
-        await Cli.Wrap("exiftool")
-            .WithArguments(["-overwrite_original", $"-EXIF:DateTimeOriginal={date}", filePath])
-            .WithValidation(CommandResultValidation.None)
-            .ExecuteAsync();
+    private static Task SetExifDateAsync(string filePath, string date) =>
+        TempDirectoryFixture.TagAsync(filePath, $"-EXIF:DateTimeOriginal={date}");
 
     // -- Extension case ------------------------------------------------------
 

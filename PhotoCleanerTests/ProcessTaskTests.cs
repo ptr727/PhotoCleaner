@@ -265,16 +265,10 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                     TestContext.Current.CancellationToken
                 ).ExecuteAsync();
 
-            // Only a video container takes a ContentIdentifier here, so the brand then makes it a HEIC.
             string still = Path.Combine(workDir, "IMG.HEIC");
             File.Copy(fixture.SourceFile(TempDirectoryFixture.LongVideoFile), still);
             await SetContentIdentifierAsync(still, "test-uuid-uppercase");
-            byte[] stillBytes = await File.ReadAllBytesAsync(
-                still,
-                TestContext.Current.CancellationToken
-            );
-            "heic"u8.CopyTo(stillBytes.AsSpan(8));
-            await File.WriteAllBytesAsync(still, stillBytes, TestContext.Current.CancellationToken);
+            await TempDirectoryFixture.SetHeicBrandAsync(still);
             if (stillFirst)
             {
                 (await RunAsync()).Should().Be(ExitCode.Success);
@@ -3685,16 +3679,8 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             )
         )!.QuickTimeCreateDate;
 
-    private static async Task SetContentIdentifierAsync(string filePath, string contentId) =>
-        // ExifTool may exit with code 1 for warnings, so suppress validation.
-        await Cli.Wrap("exiftool")
-            .WithArguments([
-                $"-Keys:ContentIdentifier={contentId}",
-                "-overwrite_original",
-                filePath,
-            ])
-            .WithValidation(CommandResultValidation.None)
-            .ExecuteAsync();
+    private static Task SetContentIdentifierAsync(string filePath, string contentId) =>
+        TempDirectoryFixture.TagAsync(filePath, $"-Keys:ContentIdentifier={contentId}");
 
     private static CommandLine.Options CreateOptions(
         bool dryRun = false,
