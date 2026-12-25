@@ -552,6 +552,10 @@ internal static class MediaUtilities
                 CultureInfo.InvariantCulture
             ) ?? createdDate;
         }
+        // ExifTool and FFmpeg read a QuickTime date from before 1970 as one 66 years later.
+        bool isTooOld =
+            isQuickTime && ExifToolJson.ParseDate(createdDate) <= DateTimeOffset.UnixEpoch;
+        string quickTimeDate = isTooOld ? "0000:00:00 00:00:00" : createdDate;
         bool takesNoExif =
             string.Equals(extension, ".gif", StringComparison.OrdinalIgnoreCase)
             || string.Equals(extension, Sidecar.Extension, StringComparison.OrdinalIgnoreCase);
@@ -574,8 +578,14 @@ internal static class MediaUtilities
             if (isQuickTime)
             {
                 _ = options
-                    .SetTag("QuickTime:CreateDate", createdDate)
-                    .SetTag("QuickTime:ModifyDate", createdDate);
+                    .SetTag("QuickTime:CreateDate", quickTimeDate)
+                    .SetTag("QuickTime:ModifyDate", quickTimeDate);
+                if (isTooOld)
+                {
+                    _ = options
+                        .SetTag("XMP:CreateDate", localDate ?? createdDate)
+                        .SetTag("XMP:DateTimeOriginal", localDate ?? createdDate);
+                }
                 // The two dates above are UTC, so this one keeps the local time a reader shows.
                 if (localDate is not null)
                 {
@@ -584,8 +594,8 @@ internal static class MediaUtilities
                 if (replace)
                 {
                     _ = options
-                        .SetTag("QuickTime:TrackCreateDate", createdDate)
-                        .SetTag("QuickTime:MediaCreateDate", createdDate);
+                        .SetTag("QuickTime:TrackCreateDate", quickTimeDate)
+                        .SetTag("QuickTime:MediaCreateDate", quickTimeDate);
                 }
                 return;
             }

@@ -2327,6 +2327,9 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
     [InlineData("a.jpg", "2021:05:02 20:01:52Z", "-EXIF:OffsetTimeDigitized=+00:00")]
     [InlineData("a.jpg", "2021:05:02 20:01:52-03:30", "-EXIF:OffsetTimeOriginal=-03:30")]
     [InlineData("a.gif", "2021:05:02 20:01:52+00:00", "-XMP:CreateDate=2021:05:02 20:01:52+00:00")]
+    [InlineData("a.mp4", "1965:07:14 00:00:00", "-QuickTime:CreateDate=0000:00:00 00:00:00")]
+    [InlineData("a.mp4", "1965:07:14 00:00:00", "-XMP:DateTimeOriginal=1965:07:14 00:00:00")]
+    [InlineData("a.mov", "1890:07:14 10:00:00+02:00", "-XMP:CreateDate=1890:07:14 10:00:00+02:00")]
     public void CreateDateOptions_KeepsTheInstant(string file, string date, string expected) =>
         CreateDateCommandLine(file, date)
             .Should()

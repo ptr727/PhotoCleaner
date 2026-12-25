@@ -1358,6 +1358,7 @@ BufferedCommandResult result = await ToolRunner
 - **UTC times**: The time in an `_iOS` name is UTC, so `InferCreatedDate()` returns it with a `+00:00` offset. No other name says which zone its time is in, so those dates carry no offset. No zone is ever assumed
 - **DateFromPath.ExtractDateFromPath()**: Extracts from directory structures. The nearest directory that holds a full date wins. A year directory gives January 1 of that year, and only when no directory holds a full date
 - **DateFromPath.IsDateValid()**: Accepts dates from 1900 to one day ahead of now
+- **Old video dates**: ExifTool and FFmpeg read a QuickTime date from before 1970 as one 66 years later, and it cannot hold one before 1904. For a video date up to 1970-01-01, `MediaUtilities.CreateDateOptions()` therefore clears the QuickTime dates it sets. It writes the date to `XMP:CreateDate` and `XMP:DateTimeOriginal` instead, which Immich reads.
 - **Offsets on write**: `MediaUtilities.CreateDateOptions()` writes a date's offset to `EXIF:OffsetTimeOriginal` and `EXIF:OffsetTimeDigitized`. QuickTime dates are UTC with no offset, so a date with an offset is converted to UTC for a video. `Keys:CreationDate` then keeps the local time with its offset, which Immich prefers. It is left alone for an offset of zero, since that date is known in UTC only
 
 ### Command Line Interface (CommandLine.cs)

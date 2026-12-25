@@ -335,7 +335,8 @@ Options:
   - For a type that is neither MKV nor in that write list, the date goes into an
     [XMP sidecar](#xmp-sidecars), as with `--datepath`.
   - With `--db`, a file imported before is skipped, so its date does not change.
-  - An MP4, MOV, or 3GP file cannot hold 1904-01-01 or an earlier date, and is left undated by one.
+  - An MP4, MOV, or 3GP file gets a date up to 1970-01-01 as XMP only. ExifTool and FFmpeg read an
+    older date in its own date fields 66 years late.
 - `--failunwritable`: optional (`import` only). A file fails when its
   [XMP sidecar](#xmp-sidecars) cannot take a `--tagpath`, `--tags`, `--datepath`, or `--date` write
   that belongs there. It is not copied or moved, where by default it imports with a warning.
