@@ -1585,16 +1585,21 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    private static async Task<string> ReadTagAsync(string filePath, string tag)
+    {
+        BufferedCommandResult result = await Cli.Wrap("exiftool")
+            .WithArguments(["-use", "MWG", "-s3", "-sep", ",", $"-{tag}", filePath])
+            .WithValidation(CommandResultValidation.None)
+            .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+        return result.StandardOutput.Trim();
+    }
+
     // Reads the fields in the order Immich does, with the keyword rules it turns on.
     private static async Task<string[]> GetShownTagsAsync(string filePath)
     {
         foreach (string field in (string[])["TagsList", "HierarchicalSubject", "Keywords"])
         {
-            BufferedCommandResult result = await Cli.Wrap("exiftool")
-                .WithArguments(["-use", "MWG", "-s3", "-sep", ",", $"-{field}", filePath])
-                .WithValidation(CommandResultValidation.None)
-                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
-            string[] values = result.StandardOutput.Split(
+            string[] values = (await ReadTagAsync(filePath, field)).Split(
                 ',',
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
             );
@@ -1630,6 +1635,12 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         "-XMP:Subject=Old",
         "-IPTCDigest=00000000000000000000000000000000"
     )]
+    [InlineData(
+        "Old,New,A/B",
+        "-IPTC:City=Somewhere",
+        "-XMP-pdf:Keywords=Old",
+        "-IPTCDigest=00000000000000000000000000000000"
+    )]
     [InlineData("Old,New,A/B", "-XMP-pdf:Keywords=Old")]
     [InlineData("New,A/B", "-Artist=Someone")]
     public async Task ExecuteAsync_Tags_ShowBesideTheExistingOnes(
@@ -1660,26 +1671,30 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
     }
 
     [Theory]
-    [InlineData("-IPTC:Keywords=Old")]
-    [InlineData("-IPTC:City=Somewhere")]
-    public async Task ExecuteAsync_TagsWithADate_ShowBesideTheExistingOnes(string iptc)
+    [InlineData(TempDirectoryFixture.SmallJpegFile, "-IPTC:Keywords=Stale")]
+    [InlineData(TempDirectoryFixture.SmallJpegFile, "-IPTC:City=Somewhere")]
+    [InlineData(TempDirectoryFixture.DngV14File, "-IPTC:Keywords=Stale")]
+    public async Task ExecuteAsync_TagsWithADate_ShowBesideTheExistingOnes(string name, string iptc)
     {
         string srcDir = TempDir();
         string outDir = TempDir();
         try
         {
-            string jpg = Path.Combine(srcDir, "photo.jpg");
-            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), jpg);
+            string photo = Path.Combine(srcDir, name);
+            File.Copy(fixture.SourceFile(name), photo);
             await TempDirectoryFixture.TagAsync(
-                jpg,
+                photo,
                 iptc,
                 "-IPTC:DateCreated=2001:02:03",
-                "-XMP:Subject=Old",
-                "-IPTCDigest=new"
+                "-XMP:Subject=Old"
             );
+            // ExifTool's own "new" value does not match in a TIFF, where it pads the block afterwards.
+            string digest = await ReadTagAsync(photo, "CurrentIPTCDigest");
+            await TempDirectoryFixture.TagAsync(photo, $"-IPTCDigest={digest}");
+            (await GetShownTagsAsync(photo)).Should().Equal("Old");
 
             string dest = await ImportWithTagsAsync(
-                jpg,
+                photo,
                 srcDir,
                 outDir,
                 "New",

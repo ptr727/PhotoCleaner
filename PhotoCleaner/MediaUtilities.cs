@@ -404,36 +404,33 @@ internal static class MediaUtilities
     // The order it uses is TagsList, HierarchicalSubject, then the keywords by the MWG rules.
     internal static void AddTags(ExifTool.Options options, string[] tags, ExifToolJson? metadata)
     {
-        // A first XMP:Subject hides the keywords stored elsewhere, so it takes them along.
-        string[] hiddenKeywords = metadata?.XMPSubject is null
-            ? metadata?.IPTCKeywords ?? metadata?.QuickTimeKeywords ?? metadata?.XMPKeywords ?? []
-            : [];
-        AddSubjects(options, [.. hiddenKeywords, .. tags]);
+        bool hasDigest = metadata?.IPTCDigest is not null;
+        bool readsIptcFirst = hasDigest && metadata!.IPTCDigest != metadata.CurrentIPTCDigest;
+        string[] keywords = metadata?.IPTCKeywords
+            ?? metadata?.QuickTimeKeywords
+            ?? metadata?.XMPKeywords
+            ?? [];
+        string[] olderTags =
+            readsIptcFirst && metadata!.IPTCKeywords is not null
+                ? keywords
+                : metadata?.XMPSubject ?? keywords;
 
-        if (metadata?.XMPTagsList is not null)
-        {
-            AddListValues(options, "XMP:TagsList", tags);
-        }
+        // A first XMP:Subject hides the keywords stored elsewhere, so it takes them along.
+        AddSubjects(options, metadata?.XMPSubject is null ? [.. olderTags, .. tags] : tags);
+
         if (metadata?.XMPHierarchicalSubject is not null)
         {
             AddListValues(options, "XMP:HierarchicalSubject", tags.Select(SwapLevelSeparator));
         }
-
-        // A digest that does not match makes Immich read IPTC:Keywords before XMP:Subject.
-        // IPTC cannot hold every character, so TagsList goes in front of it instead.
-        if (
-            metadata
-                is {
-                    XMPTagsList: null,
-                    XMPHierarchicalSubject: null,
-                    IPTCDigest: { } stored,
-                    CurrentIPTCDigest: { } current,
-                }
-            && stored != current
-        )
+        if (metadata?.XMPTagsList is not null)
         {
-            string[] shown = metadata.IPTCKeywords ?? metadata.XMPSubject ?? [];
-            AddListValues(options, "XMP:TagsList", [.. shown, .. tags]);
+            AddListValues(options, "XMP:TagsList", tags);
+        }
+        else if (hasDigest && metadata?.XMPHierarchicalSubject is null)
+        {
+            // Any IPTC change makes a stored digest stale, and IPTC:Keywords is read first from then on.
+            // IPTC cannot hold every character, so TagsList goes in front of it instead.
+            AddListValues(options, "XMP:TagsList", [.. olderTags, .. tags]);
         }
     }
 
@@ -571,12 +568,6 @@ internal static class MediaUtilities
                 return;
             }
 
-            if (replace)
-            {
-                // Clearing an IPTC date changes the digest, and one that matched has to match again.
-                // Immich reads IPTC:Keywords before XMP:Subject otherwise.
-                _ = options.RemoveTagValue("IPTCDigest", "old").SetTag("IPTCDigest", "new");
-            }
             _ = options
                 .SetTag($"{group}:CreateDate", createdDate)
                 .SetTag($"{group}:DateTimeOriginal", createdDate);

@@ -36,7 +36,6 @@ Utility to prepare photos and videos for import into photo managers.
 - `import --tags` and `import --tagpath` write tags where Immich shows them:
   - A file with `TagsList` or `HierarchicalSubject` gets the new tags there too. Before, Immich showed only the old ones.
   - A file with its tags only in `IPTC:Keywords`, or in the `Keywords` of a video, keeps them in Immich. Before, it showed only the new ones.
-  - `--date` no longer makes Immich show the older IPTC keywords in place of the current tags.
   - A tag given twice is written once.
 - `import` writes dates and tags into MKV files, where it imported them without either before:
   - It now needs MKVToolNix for such a write, and `--failunwritable` accepts an MKV.
