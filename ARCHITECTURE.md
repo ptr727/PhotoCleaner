@@ -29,6 +29,8 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `VerifyCommand.cs`: Verify command orchestration, which enumerates, runs `VerifyTask`, and reports counts
   - `ProcessDispatcher.cs`: Runs the files of `process` in parallel by stem, reruns each changed file up to a pass limit, and returns the `ProcessTotals`
   - `ProcessRunState.cs`: State shared by every file of one `process` run, being the skipped extensions, the converted outputs, and the reserved output names
+  - `RunReport.cs`: The `--report` document, its codes, and `FileTrace`, which holds what the flow of one file has learned
+  - `report.schema.json`: The published schema of that document, shipped beside the executable
   - `ProcessTask.cs`: Core file processing pipeline (validation, conversion, metadata)
   - `UndoTask.cs`: Undo logic, reverses recorded conversions and restores `.bak` files
   - `ImportTask.cs`: Import logic, copies (default) or moves supported media files from source into date-based subdirectories under `--outpath`. Inserts a row keyed by SOURCE path into Import.db. Optional SQLite deduplication via `Database`. The opt-in `--imagehash` adds image data hash matching against Import.db and Trash.db. (Formerly `OrganizeTask`.)
@@ -49,6 +51,7 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `CommandLineTests.cs`: Command line parsing and validation tests
   - `ProcessTaskTests.cs`: Process task tests
   - `ProcessDispatcherTests.cs`: Grouping, order, rerun, and pass limit tests
+  - `RunReportTests.cs`: The report of real `import` and `process` runs, each checked against the schema
   - `UndoTaskTests.cs`: Undo task tests
   - `ExifToolJsonTests.cs`: ExifToolJson unit tests (includes GetDate, IsDngVersionNewer)
   - `ImportTaskTests.cs`: Import task tests
@@ -99,7 +102,7 @@ A new file costs two exiftool runs, one in the catalog and one in the pipeline, 
 
 `IndexTask.IndexFileAsync` fills `content_identifier` and `image_hash` when it inserts a row or sees new content.
 It uses one exiftool run that returns the JSON metadata and the image data hash (`-ImageDataHash -api ImageHashType=SHA256`). `index` and `process` populate
-the columns through this path, and `import` fills them from its own metadata read. `verify` indexes without reading metadata, so it needs no exiftool and leaves its rows unread. Other metadata reads leave the hash flag out, since hashing the
+the columns through this path, and `import` fills them from its own metadata read. `verify` indexes without reading metadata, so it needs no exiftool and leaves its rows unread. With `--report`, `import` and `process` read the hash without a database too. Other metadata reads leave the hash flag out, since hashing the
 image data costs extra I/O.
 
 - `metadata_read` separates "not read yet" from "read, tag absent". Rows from an older database
@@ -216,6 +219,7 @@ The trash database opens read-only and the process database opens read-write, or
 ```mermaid
 flowchart TD
   run["ProcessCommand.ExecuteAsync(): wrapped by CommandRunner.RunAsync"]
+  prepare["RunReport.PrepareAsync(): with --report, need exiftool 12.63 or newer and a path that can be written"]
   tscope["TrashDatabaseScope.RunAsync(): open --trashdb read-only when given"]
   dscope["DatabaseScope.RunAsync(): open --db read-write, or under --dryrun an in-memory copy"]
   hashver["MediaUtilities.EnsureImageHashSupportAsync(): with --db, need exiftool 12.63 or newer"]
@@ -231,12 +235,14 @@ flowchart TD
   totals["Log the totals and SkippedExtensionTracker.LogWarnings"]
   delempty{"--deleteempty?"}
   clean["DirectoryCleaner.DeleteEmptyDirectories(): deepest first, count only under --dryrun"]
+  report["RunReport.WriteAsync(): with --report, write the report and rename it into place"]
   exit{"Failed or Invalid count above zero?"}
   e2(["ExitCode.Failed 2"])
   e0(["ExitCode.Success 0"])
   err(["Exception to CommandRunner.RunAsync, ExitCode.Error 1"])
 
-  run --> tscope --> dscope
+  run --> prepare --> tscope --> dscope
+  prepare -->|"exception"| err
   dscope -->|"--db given"| hashver
   dscope -->|"no --db"| warn
   hashver -->|"too old or unreadable"| err
@@ -253,8 +259,10 @@ flowchart TD
   hasdb -->|"yes"| catalog --> dispatch
   hasdb -->|"no"| dispatch
   dispatch --> totals --> delempty
-  delempty -->|"yes"| clean --> exit
-  delempty -->|"no"| exit
+  delempty -->|"yes"| clean --> report
+  delempty -->|"no"| report
+  report -->|"exception"| err
+  report --> exit
   exit -->|"yes"| e2
   exit -->|"no"| e0
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
@@ -344,6 +352,9 @@ flowchart TD
   trashFail(["Failure, counted Failed, the next run retries the delete"])
   skip{"Row unchanged and processed, and no --reprocess?"}
   skipped(["Skipped, counted Skipped"])
+  hasreport{"--report given?"}
+  rephash["Database.ComputeHashesAsync(): hash the file for the report"]
+  repexif["MediaUtilities.GetCatalogExifToolJsonAsync(): read the metadata, validation, and image data hash"]
   exif["MediaUtilities.GetExifToolJsonAsync(): read the metadata and validation"]
   valid{"ProcessTask.CheckExifToolValidation(): no validation errors?"}
   invalid(["Invalid, counted Invalid"])
@@ -367,7 +378,9 @@ flowchart TD
   exists -->|"yes"| ext
   ext -->|"no"| track --> unknown
   ext -->|"yes"| hasdb
-  hasdb -->|"no"| exif
+  hasdb -->|"no"| hasreport
+  hasreport -->|"no"| exif
+  hasreport -->|"yes"| rephash --> repexif --> valid
   hasdb -->|"yes"| index --> hastrash
   hastrash -->|"yes"| trashed
   hastrash -->|"no"| skip
@@ -557,6 +570,8 @@ The short clip rule needs no still and runs before any pairing. A deleted video 
 
 #### Process Video Conversion
 
+With `--report` a dry run also infers a missing date from the path, so the report names the date a live run would write.
+
 The temporary output is the source path with its extension changed to .temp. A finally block deletes that file whenever it still exists at the end. A single-frame or short GIF becomes a PNG rather than an MP4. As an MP4 it would meet the short clip rule in Process Live Photos in its next pass. A GIF that ffprobe gives no duration, such as a GIF87a still, counts as a still too.
 
 A .mts, .m2ts, .m2t, or .mkv source is remuxed, and its codecs choose the container. MP4 is used when the table in MediaStreams takes every stream. Otherwise mkvmerge writes MKV, and a source that is already MKV stays. A data stream fits neither container, so it takes no part in the choice. Both remux tools can leave a stream out and still report success, so the output is probed again.
@@ -700,7 +715,9 @@ The command lists every file under `--path` before it opens any database. It the
 ```mermaid
 flowchart TD
   start["ImportCommand.ExecuteAsync(): start the import"] --> runner["CommandRunner.RunAsync(): wrap the whole run"]
-  runner --> enum["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies"]
+  runner --> prepare["RunReport.PrepareAsync(): with --report, need exiftool 12.63 or newer and a path that can be written"]
+  prepare -->|"exception"| exitError
+  prepare --> enum["FileEnumerator.Enumerate(): list every file under --path but unfinished import copies"]
   enum -->|"exception, e.g. unreadable subdirectory"| exitError(["Exit 1 Error"])
   enum --> trashQ{"--trashdb given?"}
   trashQ -->|"yes"| trashOpen["TrashDatabase.InitializeAsync(): open read-only, validate the schema"]
@@ -731,7 +748,9 @@ flowchart TD
   outMissing --> summary
   outQ -->|"yes"| clean["DirectoryCleaner.DeleteEmptyDirectories(): prune --outpath only, never --path, keep an unreadable directory"]
   clean --> summary
-  summary --> exitQ{"Failed or Invalid above 0?"}
+  summary --> report["RunReport.WriteAsync(): with --report, write the report and rename it into place"]
+  report -->|"exception"| exitError
+  report --> exitQ{"Failed or Invalid above 0?"}
   exitQ -->|"yes"| exitFailed(["Exit 2 Failed"])
   exitQ -->|"no"| exitSuccess(["Exit 0 Success"])
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
@@ -748,15 +767,15 @@ flowchart TD
   start["ImportTask.ImportFileAsync(): start one file"] --> extQ{"Extension in the supported media list?"}
   extQ -->|"no"| track["SkippedExtensionTracker.Track(): note the extension"]
   track --> ignored(["Counted Ignored"])
-  extQ -->|"yes"| anyDbQ{"Any of --db, --skipdb, --trashdb given?"}
+  extQ -->|"yes"| anyDbQ{"Any of --db, --skipdb, --trashdb, --report given?"}
   anyDbQ -->|"no"| metaQ{"Metadata already read for --imagehash?"}
   anyDbQ -->|"yes"| cache["Database.GetByPathAsync(): read the --db row for the source path"]
   cache --> hash["Database.ResolveHashesAsync(): reuse cached hashes if size and mtime match without --rehash"]
   hash --> trashQ{"TrashDatabase.Sha1ExistsAsync(): --trashdb holds the SHA-1?"}
   trashQ -->|"yes"| trashed(["Counted TrashedInImmich"])
-  trashQ -->|"no, or no --trashdb"| skipQ{"Database.Sha256ExistsAsync(): --skipdb holds the SHA-256?"}
+  trashQ -->|"no, or no --trashdb"| skipQ{"Database.FindPathBySha256Async(): --skipdb holds the SHA-256?"}
   skipQ -->|"yes"| skipDb(["Counted SkippedBySkipDb"])
-  skipQ -->|"no, or no --skipdb"| dbQ{"Database.Sha256ExistsAsync(): --db holds the SHA-256?"}
+  skipQ -->|"no, or no --skipdb"| dbQ{"Database.FindPathBySha256Async(): --db holds the SHA-256?"}
   dbQ -->|"yes"| skipped(["Counted Skipped"])
   dbQ -->|"no, or no --db"| ihQ{"--imagehash with --db or --trashdb?"}
   ihQ -->|"no"| claimDbQ{"--db given?"}
@@ -886,7 +905,7 @@ flowchart TD
   delQ -->|"no"| copyLeft["Log an error naming the copy, copy kept with no row, claims kept, S12"]:::suspect
   copyLeft --> failed
   mtime --> placeQ{"--move?"}
-  placeQ -->|"no"| place["ImportTask.FlushAndRenameAsync(): flush, then rename to the library name"]
+  placeQ -->|"no"| place["MediaUtilities.FlushAndRenameAsync(): flush, then rename to the library name"]
   placeQ -->|"yes"| rowQ
   place -->|"exception"| rollback
   place --> rowQ{"ImportTask.WriteRowAsync(): --db given?"}
@@ -1341,8 +1360,9 @@ BufferedCommandResult result = await ToolRunner
 - **Optional `--skipbackup` Flag** (process only): Leaves no `.bak` file behind, so a converted original or a deleted video is removed rather than backed up. No file is deleted to free its name for a rename, which takes a free name instead (see "Rename Collisions" below). Logs a warning at startup. Disables undo.
 - **Optional `--datepath` Flag** (import, process): Takes a missing created date from the file's name or its folders below `--path` through `DateFromPath`. `import` writes it to the copy where the type can hold it. `process` writes it only to a converted output whose source holds no date.
 - **Optional `--date` Option** (import only): One creation date for every file, stored in `CommandLine.Options.Date`. Its parser takes `yyyy`, `yyyy-MM`, or `yyyy-MM-dd`, and refuses a date more than one day ahead of UTC. A date up to one day ahead passes, which a time zone ahead of UTC needs. A command validator refuses it beside `--datepath`. It is not a `required` member, so an `Options` built without it keeps each file's own date.
+- **Optional `--report` Option** (process, import): Writes the run report, see [Run Report](#run-report).
 - **Optional `--deleteempty` Flag** (process, import): After the command completes, deletes empty child subdirectories from the target directory, deepest first, and never the target root. For `process` the target is `--path` (operated on in-place), and for `import` it is `--outpath`. A missing target has nothing to clean, and an unreadable directory is kept. Implemented by `DirectoryCleaner.DeleteEmptyDirectories(root, dryRun)`.
-- **`import` subcommand** (formerly `organize`): Copies (default) or moves supported media files from `--path` sources into `--outpath/date/filename` directory structure. Date comes from `--date`, else from the embedded metadata, else from the path with `--datepath`. It falls back to `DateTime.MinValue` -> `"0001/01/01"` bucket when each is absent. `--format` (default `"yyyy/MM/dd"`) controls subdirectory naming and is validated as a date-only format (no time components). Uses `GetUniqueFileName` for collision handling (`foo_1.jpg` etc.). `ReserveDestination` holds each chosen name as a claim, so no two parallel files pick one name. Parallel via `--threads` (same as `process`). `--deleteempty` (default `false`) deletes empty child subdirectories from `--outpath` after all files are imported. `--move` (default `false`) moves files instead of copying. `--tagpath` (default `false`) splits the source sub-directory path into tokens and writes each token as an `XMP:Subject` tag on the destination file using exiftool. ExifTool takes only `s_exiftoolWriteExtensions` (`.3gp`, `.arw`, `.cr2`, `.dng`, `.gif`, `.heic`, `.heif`, `.jpeg`, `.jpg`, `.mov`, `.mp4`, `.nef`, `.orf`, `.png`, `.psd`, `.rw2`, `.tif`, `.tiff`) by `meta.FileTypeExtension`. An MKV takes the tags and date through `MkvMetadata`. A file of any other type imports with a warning naming the tags or date it skips. Under `--failunwritable` (default `false`) it is counted Failed before the copy or move instead. It uses `-XMP:Subject-= / -XMP:Subject+=` to prevent duplicates while preserving existing tags. `--tags <string>` (optional) applies explicit comma-separated `XMP:Subject` tags to every imported file. `--datepath` (default `false`) infers the creation date from the source file path below `--path` when no date is already embedded. It applies that date to the destination file before restoring mtime. A destination write that exits non-zero, prints an `Error` line, or that exiftool reports unchanged fails the file. A moved file stays at its destination, and under `--db` it still gets its row unless the row write itself fails. **`--db <sqlite-file>` (Import.db) is the source-side dedup DB**: rows are keyed by `path = source_path` (NOT dest path) and hold the source file's hash/size/mtime. On each source file, import calls `GetByPathAsync(source_path)` for source-side hash caching, then `Sha256ExistsAsync(source_hash)` to skip already-imported sources. New imports insert a row at the source path. **No command outside `import` writes to source-keyed rows**, so dedup cannot be clobbered by later runs of `process`/`index`. `--trashdb <sqlite-file>` skips files whose **source-file** SHA-1 is in Trash.db. When import rewrites the destination via `--tags`/`--tagpath`/`--datepath`/`--date`, its SHA-1 differs from the source SHA-1. Immich stored the destination SHA-1 from a prior upload, so the trash match is missed here and caught later by `process --trashdb`. `--skipdb <sqlite-file>` skips files whose SHA-256 matches a reference DB (read-only). Cross-collection dedup is typically implemented by pointing `--skipdb` at another collection's Import.db. `--rehash` forces recomputation of all hashes ignoring the size/mtime cache.
+- **`import` subcommand** (formerly `organize`): Copies (default) or moves supported media files from `--path` sources into `--outpath/date/filename` directory structure. Date comes from `--date`, else from the embedded metadata, else from the path with `--datepath`. It falls back to `DateTime.MinValue` -> `"0001/01/01"` bucket when each is absent. `--format` (default `"yyyy/MM/dd"`) controls subdirectory naming and is validated as a date-only format (no time components). Uses `GetUniqueFileName` for collision handling (`foo_1.jpg` etc.). `ReserveDestination` holds each chosen name as a claim, so no two parallel files pick one name. Parallel via `--threads` (same as `process`). `--deleteempty` (default `false`) deletes empty child subdirectories from `--outpath` after all files are imported. `--move` (default `false`) moves files instead of copying. `--tagpath` (default `false`) splits the source sub-directory path into tokens and writes each token as an `XMP:Subject` tag on the destination file using exiftool. ExifTool takes only `s_exiftoolWriteExtensions` (`.3gp`, `.arw`, `.cr2`, `.dng`, `.gif`, `.heic`, `.heif`, `.jpeg`, `.jpg`, `.mov`, `.mp4`, `.nef`, `.orf`, `.png`, `.psd`, `.rw2`, `.tif`, `.tiff`) by `meta.FileTypeExtension`. An MKV takes the tags and date through `MkvMetadata`. A file of any other type imports with a warning naming the tags or date it skips. Under `--failunwritable` (default `false`) it is counted Failed before the copy or move instead. It uses `-XMP:Subject-= / -XMP:Subject+=` to prevent duplicates while preserving existing tags. `--tags <string>` (optional) applies explicit comma-separated `XMP:Subject` tags to every imported file. `--datepath` (default `false`) infers the creation date from the source file path below `--path` when no date is already embedded. It applies that date to the destination file before restoring mtime. A destination write that exits non-zero, prints an `Error` line, or that exiftool reports unchanged fails the file. A moved file stays at its destination, and under `--db` it still gets its row unless the row write itself fails. **`--db <sqlite-file>` (Import.db) is the source-side dedup DB**: rows are keyed by `path = source_path` (NOT dest path) and hold the source file's hash/size/mtime. On each source file, import calls `GetByPathAsync(source_path)` for source-side hash caching, then `FindPathBySha256Async(source_hash, source_path)` to skip already-imported sources. New imports insert a row at the source path. **No command outside `import` writes to source-keyed rows**, so dedup cannot be clobbered by later runs of `process`/`index`. `--trashdb <sqlite-file>` skips files whose **source-file** SHA-1 is in Trash.db. When import rewrites the destination via `--tags`/`--tagpath`/`--datepath`/`--date`, its SHA-1 differs from the source SHA-1. Immich stored the destination SHA-1 from a prior upload, so the trash match is missed here and caught later by `process --trashdb`. `--skipdb <sqlite-file>` skips files whose SHA-256 matches a reference DB (read-only). Cross-collection dedup is typically implemented by pointing `--skipdb` at another collection's Import.db. `--rehash` forces recomputation of all hashes ignoring the size/mtime cache.
 - **`index` subcommand**: Iterates all files in `--path`, upserts each into the `files` DB table via `IndexTask.ExecuteAsync` (insert new, update if hash changed, skip unchanged). `--db <sqlite-file>` is **required**. No `--dryrun` (always writes to DB). Supports `--threads` and `--rehash`. `--processed` (optional) marks newly-INSERTED rows with `is_processed = 1`, which is useful when seeding a Process.db from existing files so `process` treats them as already-done. The flag does not flip the flag on existing rows. Reports `inserted`/`updated`/`unchanged`/`ignored`/`failed` counts.
 - **`trash` subcommand**: Syncs trashed asset checksums from an Immich server into a local SQLite trash database. It takes `--url` (Immich server URL, required) and `--trashdb <sqlite-file>` (trash database, required). The API key comes from exactly one of `--apikey` (inline) or `--apikey-file`, a file whose trimmed contents are the key. The two API-key options are mutually exclusive, and exactly one must be provided. `--apikey-file` must reference an existing, non-empty, readable file. An option validator enforces existence, and a command-level validator enforces non-empty and readable. Read failures are translated to validation errors, never thrown. The key is resolved at parse time by `CommandLine.ResolveApiKey`/`ReadApiKeyFile` (file contents preferred and `.Trim()`-med) and flows into `Options.ImmichApiKey`. It fetches all trashed assets through `POST /api/search/metadata` with a `trashedAt` filter, paged by `nextCursor`, which needs Immich v3.2.0 or later. It converts Base64 SHA-1 checksums to hex and inserts them, keeping an existing row. Full sync (idempotent, append-only). No `--dryrun`.
 - **`--trashdb` Flag** (import, process): SQLite database file with Immich trash hashes (synced by `trash`). In `import`, files matching the trash DB are skipped, preventing re-import of photos the user trashed in Immich. The check is against the **source-file** SHA-1. Files whose destination SHA-1 `import` mutated (`--tags`/`--tagpath`/`--datepath`/`--date`) do not match here, although Immich stored the mutated SHA-1. The `process --trashdb` command catches those on the next pass. In `process`, matching files are **deleted from disk** before the per-file pipeline runs. This cleans up files trashed in Immich after upload and catches the import source-vs-dest SHA-1 drift. Their Process.db rows stay, so a Live Photo video still pairs with a trashed still. The Trash.db check is the durable safety net beyond Immich's ~30-day trash retention.
@@ -1398,6 +1418,14 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 - **ContentIdentifier confirmation** (without `--db`): a candidate pair is only deleted when both files expose a `ContentIdentifier` tag that matches exactly. If either file lacks the tag, or the tags differ, the video is kept. There is no fallback to name-only deletion.
 - **Long videos** (>= `LiveVideoDuration` = 4.0s): always kept even with a matching companion, and a warning is logged
 
+### Run Report
+
+- **One `FileTrace` per source file**: The flow of a file is its only owner. It lives across the passes of `process`, so the report holds one entry for a file that was renamed and converted. A `ProcessCommand` rename of a case conflict moves the trace to the new path.
+- **One result per file**: `ProcessDispatcher` and `ImportTask` each call `RunReport.CompleteAsync()` once, when a file has its final result. That call also writes the debug log line, with or without `--report`.
+- **Hashes**: A step that computes a hash records it in the trace, and a step that changes the file clears it. `CompleteAsync()` computes only what is still missing, and only with `--report`. The debug line shows `null` for a hash that was not computed.
+- **The file**: `PrepareAsync()` proves the path can be written before any media file changes. `WriteAsync()` writes a temporary file beside the target, flushes it, and renames it. It runs last, so a stopped run writes nothing.
+- **Schema**: `report.schema.json` is written by hand and lists every code of the enums in `RunReport.cs`. A test compares the two. A change to either follows the version rules in the README and updates `RunReport.SchemaVersion`.
+
 ### Undo Architecture (UndoTask.cs)
 
 - **Backup naming**: `X.bak` (first), `X.bak1`, `X.bak2`, ... (subsequent runs of `process`). A name is taken when a file holds it in any case.
@@ -1426,9 +1454,12 @@ Supported: `.3gp`, `.arw`, `.asf`, `.avi`, `.cr2`, `.dng`, `.gif`, `.heic`, `.he
 
 ## JSON Source Generation
 
-Uses `ExifToolJsonContext` for AOT-compatible JSON serialization of `ExifToolJson` metadata,
-`ImmichJsonContext` for the Immich API models, and `ImmichVerifyJsonContext` for the
-`ImmichVerifyLine` protocol the `verify` command reads from the containerized decoder.
+Each JSON model has a source-generated context, which keeps it AOT-compatible:
+
+- `ExifToolJsonContext`: the `ExifToolJson` metadata
+- `ReportJsonContext`: the run report
+- `ImmichJsonContext`: the Immich API models
+- `ImmichVerifyJsonContext`: the `ImmichVerifyLine` protocol the `verify` command reads from the containerized decoder
 
 ## Testing Strategy
 

@@ -77,11 +77,12 @@ public sealed class IndexTaskTests
             sha1.Should().NotBeNullOrEmpty();
             wasProcessed.Should().BeFalse();
 
-            bool exists = await db.Sha256ExistsAsync(
+            string? recorded = await db.FindPathBySha256Async(
                 sha256,
-                cancellationToken: TestContext.Current.CancellationToken
+                "",
+                TestContext.Current.CancellationToken
             );
-            exists.Should().BeTrue();
+            recorded.Should().Be(filePath);
         }
         finally
         {

@@ -8,6 +8,7 @@ internal sealed class ImportTask(
     Database? skipDatabase,
     TrashDatabase? trashDatabase,
     SkippedExtensionTracker skippedExtensions,
+    RunReport? report = null,
     CancellationToken killToken = default
 )
 {
@@ -58,6 +59,13 @@ internal sealed class ImportTask(
         Failed,
     }
 
+    // The match is the file that a copy equals.
+    private sealed record ImportOutcome(
+        ImportResult Result,
+        ReportReason Reason,
+        string? Match = null
+    );
+
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
         "Design",
         "CA1031:Do not catch general exception types",
@@ -96,21 +104,12 @@ internal sealed class ImportTask(
                 },
                 async (file, ct) =>
                 {
+                    FileTrace trace = new(file);
+                    ImportOutcome outcome;
                     try
                     {
-                        _ = await ImportFileAsync(file, sourceDir, ct).ConfigureAwait(false) switch
-                        {
-                            ImportResult.Imported => Interlocked.Increment(ref imported),
-                            ImportResult.Ignored => Interlocked.Increment(ref ignored),
-                            ImportResult.Skipped => Interlocked.Increment(ref skipped),
-                            ImportResult.SkippedBySkipDb => Interlocked.Increment(
-                                ref skipDbSkipped
-                            ),
-                            ImportResult.TrashedInImmich => Interlocked.Increment(ref trashSkipped),
-                            ImportResult.Invalid => Interlocked.Increment(ref invalid),
-                            ImportResult.Failed => Interlocked.Increment(ref failed),
-                            _ => throw new NotImplementedException(),
-                        };
+                        outcome = await ImportFileAsync(file, sourceDir, trace, ct)
+                            .ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)
                     {
@@ -121,7 +120,31 @@ internal sealed class ImportTask(
                         // Every failure counts, including a file missing since it was indexed.
                         // Import never renames its source, so a vanished file means the tree changed.
                         Log.Error(ex, "Failed to import '{FilePath}'", file);
-                        _ = Interlocked.Increment(ref failed);
+                        outcome = new(ImportResult.Failed, ReportReason.UnexpectedError);
+                    }
+
+                    _ = outcome.Result switch
+                    {
+                        ImportResult.Imported => Interlocked.Increment(ref imported),
+                        ImportResult.Ignored => Interlocked.Increment(ref ignored),
+                        ImportResult.Skipped => Interlocked.Increment(ref skipped),
+                        ImportResult.SkippedBySkipDb => Interlocked.Increment(ref skipDbSkipped),
+                        ImportResult.TrashedInImmich => Interlocked.Increment(ref trashSkipped),
+                        ImportResult.Invalid => Interlocked.Increment(ref invalid),
+                        ImportResult.Failed => Interlocked.Increment(ref failed),
+                        _ => throw new NotImplementedException(),
+                    };
+                    if (report is not null)
+                    {
+                        await report
+                            .CompleteAsync(
+                                trace,
+                                ToReportOutcome(outcome.Result),
+                                outcome.Reason,
+                                outcome.Match,
+                                ct
+                            )
+                            .ConfigureAwait(false);
                     }
                 }
             )
@@ -142,25 +165,38 @@ internal sealed class ImportTask(
         );
     }
 
+    private static ReportOutcome ToReportOutcome(ImportResult result) =>
+        result switch
+        {
+            ImportResult.Imported => ReportOutcome.Imported,
+            ImportResult.Ignored => ReportOutcome.Ignored,
+            ImportResult.Skipped or ImportResult.SkippedBySkipDb => ReportOutcome.Skipped,
+            ImportResult.TrashedInImmich => ReportOutcome.TrashedInImmich,
+            ImportResult.Invalid => ReportOutcome.Invalid,
+            ImportResult.Failed => ReportOutcome.Failed,
+            _ => throw new NotImplementedException(),
+        };
+
     // A file that does not import releases its claims, and a file waiting on one of them tries again.
     // A file found in the library, or kept there after a failure, holds its claims instead, unless a cancel kept a moved file.
-    private async Task<ImportResult> ImportFileAsync(
+    private async Task<ImportOutcome> ImportFileAsync(
         string file,
         DirectoryInfo sourceDir,
-        CancellationToken cancellationToken = default
+        FileTrace trace,
+        CancellationToken cancellationToken
     )
     {
         List<(string Key, Claim Claim)> claimed = [];
-        ImportResult result = ImportResult.Failed;
+        ImportOutcome? outcome = null;
         try
         {
-            result = await ImportFileAsync(file, sourceDir, claimed, cancellationToken)
+            outcome = await ImportFileAsync(file, sourceDir, claimed, trace, cancellationToken)
                 .ConfigureAwait(false);
-            return result;
+            return outcome;
         }
         finally
         {
-            ReleaseClaims(claimed, result == ImportResult.Imported);
+            ReleaseClaims(claimed, outcome?.Result == ImportResult.Imported);
         }
     }
 
@@ -181,10 +217,11 @@ internal sealed class ImportTask(
         }
     }
 
-    private async Task<ImportResult> ImportFileAsync(
+    private async Task<ImportOutcome> ImportFileAsync(
         string file,
         DirectoryInfo sourceDir,
         List<(string Key, Claim Claim)> claimed,
+        FileTrace trace,
         CancellationToken cancellationToken
     )
     {
@@ -195,7 +232,7 @@ internal sealed class ImportTask(
         {
             Log.Warning("Skipping non-media file: '{FilePath}'", file);
             skippedExtensions.Track(Path.GetExtension(file));
-            return ImportResult.Ignored;
+            return new(ImportResult.Ignored, ReportReason.UnsupportedExtension);
         }
 
         string? sha256 = null;
@@ -204,7 +241,12 @@ internal sealed class ImportTask(
         ExifToolJson? meta = null;
         bool metaRead = false;
         string? imageHash = null;
-        if (database is not null || skipDatabase is not null || trashDatabase is not null)
+        if (
+            database is not null
+            || skipDatabase is not null
+            || trashDatabase is not null
+            || options.Report is not null
+        )
         {
             // ResolveHashesAsync returns cached hashes when size and mtime still match disk.
             // The cache is keyed by source path because import inserts source paths.
@@ -217,6 +259,7 @@ internal sealed class ImportTask(
                 .ConfigureAwait(false);
             sha256 = resolvedSha256;
             sha1 = resolvedSha1;
+            trace.SetHashes(sha256, sha1);
             Log.Debug("File '{FilePath}' has SHA-256 '{Sha256}'", file, sha256);
 
             // Trash.db outlives Immich's 30-day trash retention.
@@ -233,41 +276,47 @@ internal sealed class ImportTask(
                         file,
                         sha1
                     );
-                    return ImportResult.TrashedInImmich;
+                    return new(ImportResult.TrashedInImmich, ReportReason.TrashedByFileHash);
                 }
             }
 
             // Check skip DB (read-only)
             if (skipDatabase is not null)
             {
-                bool inSkipDb = await skipDatabase
-                    .Sha256ExistsAsync(sha256, cancellationToken)
+                string? skipPath = await skipDatabase
+                    .FindPathBySha256Async(sha256, file, cancellationToken)
                     .ConfigureAwait(false);
-                if (inSkipDb)
+                if (skipPath is not null)
                 {
                     Log.Information(
-                        "Skipping file found in skip database '{FilePath}' with SHA-256 '{Sha256}'",
+                        "Skipping file found in skip database '{FilePath}' with SHA-256 '{Sha256}' matching '{KnownPath}'",
                         file,
-                        sha256
+                        sha256,
+                        skipPath
                     );
-                    return ImportResult.SkippedBySkipDb;
+                    return new(
+                        ImportResult.SkippedBySkipDb,
+                        ReportReason.CopyInSkipDatabase,
+                        skipPath
+                    );
                 }
             }
 
             // Dedup: skip files already imported (matched by source content hash).
             if (database is not null)
             {
-                bool exists = await database
-                    .Sha256ExistsAsync(sha256, cancellationToken)
+                string? knownPath = await database
+                    .FindPathBySha256Async(sha256, file, cancellationToken)
                     .ConfigureAwait(false);
-                if (exists)
+                if (knownPath is not null)
                 {
                     Log.Information(
-                        "Skipping already imported '{FilePath}' with SHA-256 '{Sha256}'",
+                        "Skipping already imported '{FilePath}' with SHA-256 '{Sha256}' matching '{KnownPath}'",
                         file,
-                        sha256
+                        sha256,
+                        knownPath
                     );
-                    return ImportResult.Skipped;
+                    return new(ImportResult.Skipped, ReportReason.CopyByFileHash, knownPath);
                 }
             }
 
@@ -277,15 +326,15 @@ internal sealed class ImportTask(
                 meta = await GetFileMetaAsync(file, true, cancellationToken).ConfigureAwait(false);
                 metaRead = true;
                 imageHash = FileMetadata.FromExifTool(meta)?.ImageHash;
-                ImportResult? imageHashResult = await CheckImageHashAsync(
+                ImportOutcome? imageHashOutcome = await CheckImageHashAsync(
                         file,
                         imageHash,
                         cancellationToken
                     )
                     .ConfigureAwait(false);
-                if (imageHashResult is not null)
+                if (imageHashOutcome is not null)
                 {
-                    return imageHashResult.Value;
+                    return imageHashOutcome;
                 }
             }
 
@@ -295,24 +344,25 @@ internal sealed class ImportTask(
             // SHA-256 is always claimed before the image hash, and no file waits while holding an image hash.
             if (database is not null)
             {
+                ReportReason reason = ReportReason.CopyByFileHash;
                 string? claimedBy = await ClaimedByAsync(
                         "sha256:" + sha256,
                         file,
                         claimed,
                         cancellationToken
                     )
-                    .ConfigureAwait(false)
-                    ?? (
-                        options.ImageHash && !string.IsNullOrEmpty(imageHash)
-                            ? await ClaimedByAsync(
-                                    "image:" + imageHash,
-                                    file,
-                                    claimed,
-                                    cancellationToken
-                                )
-                                .ConfigureAwait(false)
-                            : null
-                    );
+                    .ConfigureAwait(false);
+                if (claimedBy is null && options.ImageHash && !string.IsNullOrEmpty(imageHash))
+                {
+                    reason = ReportReason.CopyByImageHash;
+                    claimedBy = await ClaimedByAsync(
+                            "image:" + imageHash,
+                            file,
+                            claimed,
+                            cancellationToken
+                        )
+                        .ConfigureAwait(false);
+                }
                 if (claimedBy is not null)
                 {
                     Log.Information(
@@ -320,15 +370,24 @@ internal sealed class ImportTask(
                         file,
                         claimedBy
                     );
-                    return ImportResult.Skipped;
+                    return new(ImportResult.Skipped, reason, claimedBy);
                 }
             }
         }
 
         if (!metaRead)
         {
-            meta = await GetFileMetaAsync(file, database is not null, cancellationToken)
+            meta = await GetFileMetaAsync(
+                    file,
+                    database is not null || options.Report is not null,
+                    cancellationToken
+                )
                 .ConfigureAwait(false);
+        }
+        trace.SetImageHash(FileMetadata.FromExifTool(meta)?.ImageHash);
+        if (meta is null)
+        {
+            _ = trace.Warnings.Add(ReportWarning.MetadataUnreadable);
         }
 
         // Warnings are ignored on purpose, since most healthy files carry them.
@@ -342,13 +401,15 @@ internal sealed class ImportTask(
                 meta!.Validate,
                 meta.ExifToolError
             );
-            return ImportResult.Invalid;
+            return new(ImportResult.Invalid, ReportReason.ValidationErrors);
         }
 
         string newDateStr = string.Empty;
+        ReportDateSource dateSource = ReportDateSource.Embedded;
         DateTime? newDate = options.Date;
         if (newDate is not null)
         {
+            dateSource = ReportDateSource.Option;
             newDateStr = newDate.Value.ToString(
                 DateFromPath.DateFormat,
                 CultureInfo.InvariantCulture
@@ -359,6 +420,7 @@ internal sealed class ImportTask(
             if (DateFromPath.InferCreatedDateBelow(sourceDir.FullName, file, ref newDateStr))
             {
                 newDate = ExifToolJson.ParseDate(newDateStr)?.DateTime;
+                dateSource = DateFromPath.FindSource(file);
                 Log.Information(
                     "Inferred created date from path '{CreatedDate}': '{FilePath}'",
                     newDateStr,
@@ -371,7 +433,8 @@ internal sealed class ImportTask(
             }
         }
 
-        string requestedDest = BuildDestinationPath(file, meta, newDate);
+        trace.SetDate(newDate ?? meta?.GetDate(), dateSource);
+        string requestedDest = BuildDestinationPath(file, trace.Date);
         string detectedExtension = "." + (meta?.FileTypeExtension ?? string.Empty);
         bool canWriteTags =
             MediaUtilities.IsMkv(detectedExtension)
@@ -414,10 +477,14 @@ internal sealed class ImportTask(
                 newDateStr,
                 options.FailUnwritable
             )
-            && options.FailUnwritable
         )
         {
-            return ImportResult.Failed;
+            if (options.FailUnwritable)
+            {
+                return new(ImportResult.Failed, ReportReason.UnwritableType);
+            }
+
+            _ = trace.Warnings.Add(ReportWarning.MetadataNotWritten);
         }
 
         // A library file equal to a source that still needs a date or tags lacks them, so it does not count.
@@ -453,7 +520,7 @@ internal sealed class ImportTask(
                     .ConfigureAwait(false);
             }
 
-            return ImportResult.Skipped;
+            return new(ImportResult.Skipped, ReportReason.CopyInLibrary, libraryCopy);
         }
 
         string finalDest = ReserveDestination(requestedDest, file, claimed);
@@ -473,6 +540,7 @@ internal sealed class ImportTask(
                 requestedDest,
                 finalDest
             );
+            _ = trace.Warnings.Add(ReportWarning.NameTaken);
         }
 
         Log.Information(
@@ -482,9 +550,14 @@ internal sealed class ImportTask(
             file,
             finalDest
         );
+        if (writesMetadata)
+        {
+            trace.SetRewritten();
+        }
         if (options.DryRun)
         {
-            return ImportResult.Imported;
+            trace.Output = finalDest;
+            return new(ImportResult.Imported, ReportReason.New);
         }
 
         // FileInfo reads lazily, and a move leaves nothing at the source path to read.
@@ -501,6 +574,7 @@ internal sealed class ImportTask(
             {
                 sourceLeft = !await MoveIntoPlaceAsync(file, finalDest, killToken)
                     .ConfigureAwait(false);
+                trace.Output = finalDest;
             }
             else
             {
@@ -518,7 +592,7 @@ internal sealed class ImportTask(
                 file,
                 finalDest
             );
-            return ImportResult.Failed;
+            return new(ImportResult.Failed, ReportReason.TransferFailed);
         }
 
         try
@@ -559,11 +633,14 @@ internal sealed class ImportTask(
                 if (failedWrite is not null)
                 {
                     _ = RemoveCopy(file, current);
-                    return ImportResult.Failed;
+                    return new(ImportResult.Failed, ReportReason.MetadataWriteFailed);
                 }
 
-                await FlushAndRenameAsync(current, finalDest, killToken).ConfigureAwait(false);
+                await MediaUtilities
+                    .FlushAndRenameAsync(current, finalDest, killToken)
+                    .ConfigureAwait(false);
                 current = finalDest;
+                trace.Output = finalDest;
             }
 
             // The file is whole and in the library, so a first stop request still lets its row land.
@@ -571,7 +648,7 @@ internal sealed class ImportTask(
                 .ConfigureAwait(false);
             if (failedWrite is null && !sourceLeft)
             {
-                return ImportResult.Imported;
+                return new(ImportResult.Imported, ReportReason.New);
             }
 
             // The row keeps a later copy of this content out of the library, as for an import.
@@ -585,7 +662,12 @@ internal sealed class ImportTask(
                 );
             }
             KeepClaims(claimed);
-            return ImportResult.Failed;
+            return new(
+                ImportResult.Failed,
+                failedWrite is null
+                    ? ReportReason.SourceNotDeleted
+                    : ReportReason.MetadataWriteFailed
+            );
         }
         catch (OperationCanceledException)
         {
@@ -610,11 +692,16 @@ internal sealed class ImportTask(
                     file
                 );
                 KeepClaims(claimed);
-                return ImportResult.Failed;
+                return new(ImportResult.Failed, ReportReason.UnexpectedError);
             }
 
             // A copy left under its library name is in the library, so its claims keep a second one out.
-            if (!RemoveCopy(file, current) && current == finalDest)
+            bool removed = RemoveCopy(file, current);
+            if (removed)
+            {
+                trace.Output = null;
+            }
+            else if (current == finalDest)
             {
                 Log.Error(
                     "Kept '{DestinationPath}' copied from '{SourcePath}' with no database row",
@@ -669,7 +756,9 @@ internal sealed class ImportTask(
             .ConfigureAwait(false);
         try
         {
-            await FlushAndRenameAsync(tempFile, destFile, killToken).ConfigureAwait(false);
+            await MediaUtilities
+                .FlushAndRenameAsync(tempFile, destFile, killToken)
+                .ConfigureAwait(false);
         }
         catch
         {
@@ -690,19 +779,6 @@ internal sealed class ImportTask(
             sourceFile
         );
         return false;
-    }
-
-    private static async Task FlushAndRenameAsync(
-        string tempFile,
-        string destFile,
-        CancellationToken killToken,
-        bool overwrite = false
-    )
-    {
-        await MediaUtilities
-            .RunBlockingAsync(() => MediaUtilities.FlushToDisk(tempFile), killToken)
-            .ConfigureAwait(false);
-        File.Move(tempFile, destFile, overwrite);
     }
 
     // The outer release then frees nothing.
@@ -848,7 +924,8 @@ internal sealed class ImportTask(
                 {
                     SetReadOnly(destFile, false);
                 }
-                await FlushAndRenameAsync(tempFile, destFile, killToken, true)
+                await MediaUtilities
+                    .FlushAndRenameAsync(tempFile, destFile, killToken, true)
                     .ConfigureAwait(false);
             }
 
@@ -1028,7 +1105,7 @@ internal sealed class ImportTask(
         return true;
     }
 
-    private async Task<ImportResult?> CheckImageHashAsync(
+    private async Task<ImportOutcome?> CheckImageHashAsync(
         string file,
         string? imageHash,
         CancellationToken cancellationToken
@@ -1052,7 +1129,7 @@ internal sealed class ImportTask(
                 file,
                 imageHash
             );
-            return ImportResult.TrashedInImmich;
+            return new(ImportResult.TrashedInImmich, ReportReason.TrashedByImageHash);
         }
 
         string? knownPath = database is null
@@ -1068,20 +1145,17 @@ internal sealed class ImportTask(
                 imageHash,
                 knownPath
             );
-            return ImportResult.Skipped;
+            return new(ImportResult.Skipped, ReportReason.CopyByImageHash, knownPath);
         }
 
         return null;
     }
 
-    private string BuildDestinationPath(
-        string filePath,
-        ExifToolJson? meta,
-        DateTime? overrideDate = null
-    )
+    // A file without a date goes to the folder of year 1.
+    private string BuildDestinationPath(string filePath, DateTime? date)
     {
-        DateTime date = overrideDate ?? meta?.GetDate() ?? DateTime.MinValue;
-        string dateDir = date.ToString(options.Format, CultureInfo.InvariantCulture)
+        string dateDir = (date ?? DateTime.MinValue)
+            .ToString(options.Format, CultureInfo.InvariantCulture)
             .Replace('/', Path.DirectorySeparatorChar);
         string fileName = Path.GetFileName(filePath);
         return Path.Combine(
@@ -1091,7 +1165,7 @@ internal sealed class ImportTask(
         );
     }
 
-    // Only a run holding a database or matching by image hash asks for the image hash.
+    // Only a run that stores, matches, or reports the image hash asks for it.
     private async Task<ExifToolJson?> GetFileMetaAsync(
         string filePath,
         bool imageHash,

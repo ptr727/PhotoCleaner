@@ -281,18 +281,24 @@ internal sealed class Database(string dbPath, bool readOnly = false, bool inMemo
             cancellationToken
         );
 
-    internal Task<bool> Sha256ExistsAsync(
+    /// <summary>
+    /// Finds a row whose content equals the given hash, the file's own row first, or null when there is none.
+    /// </summary>
+    internal Task<string?> FindPathBySha256Async(
         string sha256,
+        string filePath,
         CancellationToken cancellationToken = default
     ) =>
         ExecuteAsync(
             async cmd =>
             {
-                cmd.CommandText = "SELECT COUNT(*) FROM files WHERE sha256 = @sha256";
+                cmd.CommandText =
+                    "SELECT path FROM files WHERE sha256 = @sha256 ORDER BY path <> @path, path LIMIT 1";
                 _ = cmd.Parameters.AddWithValue("@sha256", sha256);
+                _ = cmd.Parameters.AddWithValue("@path", filePath);
                 object? result = await cmd.ExecuteScalarAsync(cancellationToken)
                     .ConfigureAwait(false);
-                return result is long count && count > 0;
+                return result as string;
             },
             cancellationToken
         );

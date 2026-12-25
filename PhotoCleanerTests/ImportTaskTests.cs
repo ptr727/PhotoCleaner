@@ -1057,11 +1057,12 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             skipped.Should().Be(0);
             failed.Should().Be(0);
             File.Exists(Path.Combine(outDir, "2024-06", "photo.jpg")).Should().BeTrue();
-            bool recorded = await db.Sha256ExistsAsync(
+            string? recorded = await db.FindPathBySha256Async(
                 sha256,
-                cancellationToken: TestContext.Current.CancellationToken
+                "",
+                TestContext.Current.CancellationToken
             );
-            recorded.Should().BeTrue();
+            recorded.Should().Be(jpg);
 
             // The row identifies the source file, not the destination.
             // Dedup therefore survives later mutation of the destination.
@@ -4435,6 +4436,78 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
         {
             await killSource.CancelAsync();
             Log.Logger = savedLogger;
+            Directory.Delete(workDir, recursive: true);
+        }
+    }
+
+    // The lock goes on after the file is hashed and off before it is copied, so only its metadata cannot be read.
+    [Fact]
+    public async Task ExecuteAsync_FileLockedForItsMetadataRead_ReportsTheUnreadableMetadata()
+    {
+        string workDir = ImportTaskTests.TempDir();
+        FileStream? held = null;
+        ILogger savedLogger = Log.Logger;
+        try
+        {
+            string srcDir = Path.Combine(workDir, "source");
+            (string jpg, _) = await ImportTaskTests.CreateTaggedSourceAsync(media, srcDir);
+            string reportPath = Path.Combine(workDir, "report.json");
+            CommandLine commandLine = new([
+                "import",
+                "--path",
+                srcDir,
+                "--outpath",
+                Path.Combine(workDir, "library"),
+                "--report",
+                reportPath,
+            ]);
+            CommandLine.Options options = commandLine.CreateOptions(commandLine.Result);
+            RunReport report = new(RunReport.ImportCommand, options);
+            Log.Logger = new LoggerConfiguration()
+                .MinimumLevel.Debug()
+                .WriteTo.Sink(
+                    new CallbackSink(logEvent =>
+                    {
+                        string text = logEvent.MessageTemplate.Text;
+                        if (text.StartsWith("exiftool: Getting metadata", StringComparison.Ordinal))
+                        {
+                            held = new(jpg, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                        }
+                        else if (
+                            text.StartsWith("Failed to read metadata", StringComparison.Ordinal)
+                        )
+                        {
+                            held!.Dispose();
+                        }
+                    })
+                )
+                .CreateLogger();
+
+            _ = await new ImportTask(options, null, null, null, new(), report).ExecuteAsync(
+                [jpg],
+                options.Path,
+                TestContext.Current.CancellationToken
+            );
+            await report.WriteAsync(CancellationToken.None, TestContext.Current.CancellationToken);
+
+            using JsonDocument document = JsonDocument.Parse(
+                await File.ReadAllTextAsync(reportPath, TestContext.Current.CancellationToken)
+            );
+            JsonElement file = document.RootElement.GetProperty("files")[0];
+            file.GetProperty("outcome").GetString().Should().Be("Imported");
+            file.GetProperty("warnings")
+                .EnumerateArray()
+                .Select(warning => warning.GetString())
+                .Should()
+                .Equal("Undated", "MetadataUnreadable");
+        }
+        finally
+        {
+            Log.Logger = savedLogger;
+            if (held is not null)
+            {
+                await held.DisposeAsync();
+            }
             Directory.Delete(workDir, recursive: true);
         }
     }

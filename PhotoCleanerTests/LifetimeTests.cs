@@ -85,6 +85,38 @@ public sealed class LifetimeTests : IDisposable
             .Equal("interrupted");
     }
 
+    [Fact]
+    public async Task Main_SignalDuringImport_LeavesTheEarlierReport()
+    {
+        // The version is read before the first file, so only the read of the file waits.
+        const string script = "[ \"$1\" = -ver ] && { echo 13.25; exit 0; }\n" + StopsOnInterrupt;
+        string reports = Path.Combine(_workDir, "reports");
+        string report = Path.Combine(reports, "report.json");
+        _ = Directory.CreateDirectory(reports);
+        await File.WriteAllTextAsync(report, "earlier", _timeout.Token);
+        using Process shell = StartApp(
+            script,
+            command:
+            [
+                "import",
+                "--path",
+                Path.Combine(_workDir, "media"),
+                "--outpath",
+                Path.Combine(_workDir, "library"),
+                "--report",
+                report,
+            ]
+        );
+        (Task<string> output, int app, _) = await WaitForToolAsync(shell);
+
+        await SendAsync("INT", $"{app}");
+        string log = await output;
+
+        log.Should().Contain("Import cancelled");
+        Directory.GetFiles(reports).Should().Equal(report);
+        (await File.ReadAllTextAsync(report, _timeout.Token)).Should().Be("earlier");
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
@@ -245,7 +277,11 @@ public sealed class LifetimeTests : IDisposable
     }
 
     // The shell prints a status only when it outlives the app, so a missing one means it stopped too.
-    private Process StartApp(string tool, string disposition = "--default-signal=HUP")
+    private Process StartApp(
+        string tool,
+        string disposition = "--default-signal=HUP",
+        string[]? command = null
+    )
     {
         SkipUnlessLinux();
         WriteTool(tool);
@@ -264,13 +300,20 @@ public sealed class LifetimeTests : IDisposable
                 "bash",
                 "dotnet",
                 AppPath,
-                "index",
-                "--path",
-                Path.Combine(_workDir, "media"),
-                "--db",
-                Path.Combine(_workDir, "x.db"),
             },
         };
+        string[] index =
+        [
+            "index",
+            "--path",
+            Path.Combine(_workDir, "media"),
+            "--db",
+            Path.Combine(_workDir, "x.db"),
+        ];
+        foreach (string argument in command ?? index)
+        {
+            start.ArgumentList.Add(argument);
+        }
         start.Environment["PATH"] =
             $"{Path.Combine(_workDir, "bin")}:{Environment.GetEnvironmentVariable("PATH")}";
         start.Environment["LC_ALL"] = "C";

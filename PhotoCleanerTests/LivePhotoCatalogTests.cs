@@ -131,12 +131,13 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             );
             File.Move(heifPath, heicPath);
 
-            (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult result, _, _, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(videoPath),
                 db,
                 null,
                 new ProcessRunState(),
+                new FileTrace(videoPath),
                 CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
@@ -326,12 +327,13 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             File.Move(stalePath, videoPath);
 
             // Act
-            (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult result, _, _, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(videoPath),
                 db,
                 null,
                 new ProcessRunState(),
+                new FileTrace(videoPath),
                 CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
@@ -372,21 +374,23 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             );
 
             // Act
-            (ProcessTask.ProcessResult stillResult, _) = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult stillResult, _, _, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(stillPath),
                 db,
                 trashDb,
                 new ProcessRunState(),
+                new FileTrace(stillPath),
                 CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
-            (ProcessTask.ProcessResult videoResult, _) = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult videoResult, _, _, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(videoPath),
                 db,
                 trashDb,
                 new ProcessRunState(),
+                new FileTrace(videoPath),
                 CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
@@ -421,12 +425,13 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             await cataloged.InitializeAsync(TestContext.Current.CancellationToken);
 
             // Act - judged with no still row, then after the catalog batch phase one runs
-            (ProcessTask.ProcessResult before, _) = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult before, _, _, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(videoPath),
                 uncataloged,
                 null,
                 new ProcessRunState(),
+                new FileTrace(videoPath),
                 CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
@@ -434,12 +439,13 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
                 [videoPath, stillPath],
                 TestContext.Current.CancellationToken
             );
-            (ProcessTask.ProcessResult after, _) = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult after, _, _, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(videoPath),
                 cataloged,
                 null,
                 new ProcessRunState(),
+                new FileTrace(videoPath),
                 CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
@@ -474,12 +480,13 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
             );
 
             // Act
-            (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
+            (ProcessTask.ProcessResult result, _, _, _) = await ProcessTask.ExecuteAsync(
                 options,
                 new FileInfo(videoPath),
                 db,
                 null,
                 new ProcessRunState(),
+                new FileTrace(videoPath),
                 CancellationToken.None,
                 TestContext.Current.CancellationToken
             );
@@ -665,12 +672,13 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
                 }
 
                 // Act
-                (ProcessTask.ProcessResult result, _) = await ProcessTask.ExecuteAsync(
+                (ProcessTask.ProcessResult result, _, _, _) = await ProcessTask.ExecuteAsync(
                     options,
                     new FileInfo(videoPath),
                     useDatabase ? db : null,
                     null,
                     new ProcessRunState(),
+                    new FileTrace(videoPath),
                     CancellationToken.None,
                     TestContext.Current.CancellationToken
                 );
