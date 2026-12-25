@@ -486,8 +486,10 @@ Use it in a script rather than the log, whose text can change in any version.
 The document follows [`report.schema.json`](./PhotoCleaner/report.schema.json), which ships beside
 the executable in each release and in the Docker image.
 
-The report gets its name only once it is whole. A run that is stopped, or that exits `1`, writes no
-report and leaves an earlier one in place. So check the exit code before reading the file.
+A run that finishes writes the report, whether it exits `0` or `2`. An exit of `2` means that at least
+one entry is `Failed` or `Invalid`. The report gets its name only once it is whole. A run that is
+stopped, or that exits `1`, writes no report and leaves an earlier one in place. So check the exit code
+before reading the file.
 
 ```json
 {
