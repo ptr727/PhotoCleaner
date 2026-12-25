@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.Text;
-using System.Xml.Linq;
 using CliWrap;
 using CliWrap.Buffered;
 using Microsoft.Data.Sqlite;
@@ -27,7 +26,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
 
     // -- Extension / MIME handling --------------------------------------------
 
-    // A file exiftool cannot open looks like one it cannot parse: an error plus valid JSON.
+    // A file ExifTool cannot open looks like one it cannot parse: an error plus valid JSON.
     // The shared metadata call separates them by opening the file first.
     // A permission problem is therefore never recorded as damaged media, in any command.
     [Fact]
@@ -736,7 +735,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             string filePath = Path.Combine(workDir, TempDirectoryFixture.MtsFile);
             File.Copy(fixture.SourceFile(TempDirectoryFixture.MtsFile), filePath);
 
-            // For MPEG-TS, exiftool returns "m2t", so the first pass renames and re-queues.
+            // For MPEG-TS, ExifTool returns "m2t", so the first pass renames and re-queues.
             // The remux to .mp4 happens on the second pass.
             (ProcessTask.ProcessResult result, _, _, _) = await CreateContext(filePath);
 
@@ -761,7 +760,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             string filePath = Path.Combine(workDir, TempDirectoryFixture.M2tsFile);
             File.Copy(fixture.SourceFile(TempDirectoryFixture.M2tsFile), filePath);
 
-            // For MPEG-TS, exiftool returns "m2t", so the first pass renames and re-queues.
+            // For MPEG-TS, ExifTool returns "m2t", so the first pass renames and re-queues.
             // The remux to .mp4 happens on the second pass.
             (ProcessTask.ProcessResult result, _, _, _) = await CreateContext(filePath);
 
@@ -1587,7 +1586,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             // Act
             (ProcessTask.ProcessResult result, _, _, _) = await CreateContext(filePath);
 
-            // For QuickTime, exiftool returns "mov", which matches the extension, so no rename occurs.
+            // For QuickTime, ExifTool returns "mov", which matches the extension, so no rename occurs.
             // PCM audio is detected and re-encoded directly in the first pass.
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
             File.Exists(filePath).Should().BeFalse();
@@ -1613,7 +1612,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             // Act
             (ProcessTask.ProcessResult result, _, _, _) = await CreateContext(filePath);
 
-            // For QuickTime, exiftool returns "mov", which matches the extension, so no rename occurs.
+            // For QuickTime, ExifTool returns "mov", which matches the extension, so no rename occurs.
             // AAC audio needs no conversion, so the file is left as-is.
             result.Should().Be(ProcessTask.ProcessResult.Success);
             File.Exists(filePath).Should().BeTrue();
@@ -1741,12 +1740,12 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         }
     }
 
-    // -- exiftool validation ---------------------------------------------------
+    // -- ExifTool validation ---------------------------------------------------
 
     [Fact]
     public async Task ExecuteAsync_FileWithValidationWarnings_IsNotTreatedAsInvalid()
     {
-        // A truncated JPEG makes exiftool report "1 Warning: JPEG format error".
+        // A truncated JPEG makes ExifTool report "1 Warning: JPEG format error".
         // Warnings must stay advisory, since roughly three quarters of healthy files carry one.
         string workDir = TempDirectoryFixture.CreateWorkDir();
         try
@@ -1779,7 +1778,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
     [Fact]
     public async Task ExecuteAsync_FileExifToolErrorsOn_ReturnsInvalid()
     {
-        // On exactly these files, exiftool exits non-zero while still emitting the JSON verdict.
+        // On exactly these files, ExifTool exits non-zero while still emitting the JSON verdict.
         // Without validation disabled on that call this path throws and is counted as a failure.
         string workDir = TempDirectoryFixture.CreateWorkDir();
         try
@@ -1845,7 +1844,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             // Act
             (ProcessTask.ProcessResult result, _, _, _) = await CreateContext(filePath);
 
-            // Assert - ffmpeg and exiftool both reset mtime; original must be restored on output
+            // Assert - FFmpeg and ExifTool both reset mtime; original must be restored on output
             result.Should().Be(ProcessTask.ProcessResult.Reprocess);
             string outputFile = Path.ChangeExtension(filePath, ".mp4");
             File.Exists(outputFile).Should().BeTrue();
@@ -2796,7 +2795,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             string source = Path.Combine(workDir, "clip.mkv");
             if (subtitles)
             {
-                await MakeClipWithSubtitlesAsync(source);
+                await MakeClipWithSubtitlesAsync(source, "aac", "srt");
             }
             else
             {
@@ -3087,25 +3086,11 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         {
             string source = Path.Combine(workDir, "clip.mkv");
             await MakeClipAsync(source, "-c:a", "aac");
-            string tags = Path.Combine(workDir, "tags.xml");
-            new XDocument(
-                new XElement(
-                    "Tags",
-                    new XElement(
-                        "Tag",
-                        keywords
-                            .Split('|')
-                            .Select(value => new XElement(
-                                "Simple",
-                                new XElement("Name", "KEYWORDS"),
-                                new XElement("String", value)
-                            ))
-                    )
-                )
-            ).Save(tags);
-            _ = await Cli.Wrap("mkvpropedit")
-                .WithArguments([source, "--tags", $"global:{tags}"])
-                .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+            await TempDirectoryFixture.SetMkvTagsAsync(
+                source,
+                "global",
+                [.. keywords.Split('|').Select(value => ("KEYWORDS", value))]
+            );
 
             (ProcessTask.ProcessResult result, _, _, _) = await CreateContext(source);
 
@@ -3344,27 +3329,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         try
         {
             string source = Path.Combine(workDir, name);
-            string clip = Path.Combine(workDir, "plain.mov");
-            string subtitles = Path.Combine(workDir, "plain.srt");
-            await MakeClipAsync(clip, "-c:a", sound);
-            await File.WriteAllTextAsync(
-                subtitles,
-                "1\n00:00:00,000 --> 00:00:01,000\nHello\n",
-                TestContext.Current.CancellationToken
-            );
-            await TempDirectoryFixture.RunFfmpegAsync([
-                "-i",
-                clip,
-                "-i",
-                subtitles,
-                "-c",
-                "copy",
-                "-c:s",
-                "mov_text",
-                source,
-            ]);
-            File.Delete(clip);
-            File.Delete(subtitles);
+            await MakeClipWithSubtitlesAsync(source, sound, "mov_text");
 
             (ProcessTask.ProcessResult result, _, _, _) = await CreateContext(source);
 
@@ -3433,7 +3398,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
     private static readonly string[] s_ac3Sound = ["-c:a", "ac3"];
     private static readonly string[] s_lpcmSound = ["-c:a", "pcm_bluray", "-ac", "2"];
 
-    // The 192 byte packets of a camera, which exiftool names mts.
+    // The 192 byte packets of a camera, which ExifTool names mts.
     private static readonly string[] s_cameraStream = ["-mpegts_m2ts_mode", "1", "-f", "mpegts"];
 
     private static Task MakeClipAsync(string path, params string[] arguments) =>
@@ -3481,11 +3446,11 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         await File.WriteAllBytesAsync(path, bytes, TestContext.Current.CancellationToken);
     }
 
-    private static async Task MakeClipWithSubtitlesAsync(string path)
+    private static async Task MakeClipWithSubtitlesAsync(string path, string sound, string subtitle)
     {
-        string clip = Path.ChangeExtension(path, ".clip.mp4");
+        string clip = Path.ChangeExtension(path, ".clip.mov");
         string subtitles = Path.ChangeExtension(path, ".srt");
-        await MakeClipAsync(clip, "-c:a", "aac");
+        await MakeClipAsync(clip, "-c:a", sound);
         await File.WriteAllTextAsync(
             subtitles,
             "1\n00:00:00,000 --> 00:00:01,000\nHello\n",
@@ -3499,7 +3464,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             "-c",
             "copy",
             "-c:s",
-            "srt",
+            subtitle,
             path,
         ]);
         File.Delete(clip);
@@ -3526,7 +3491,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         return result.StandardOutput.Trim();
     }
 
-    // The ffmpeg muxer writes no ASF picture, so the value of a text tag is patched into one.
+    // The FFmpeg muxer writes no ASF picture, so the value of a text tag is patched into one.
     private static async Task MakeClipWithCoverAsync(string path)
     {
         string cover = Path.ChangeExtension(path, ".jpg");
@@ -3640,7 +3605,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         ];
     }
 
-    // An older exiftool finds the tag only with -ee.
+    // An older ExifTool finds the tag only with -ee.
     private static async Task<string> ReadMkvDateAsync(string path)
     {
         BufferedCommandResult result = await Cli.Wrap("exiftool")

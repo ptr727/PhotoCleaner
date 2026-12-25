@@ -181,7 +181,7 @@ internal sealed class ProcessTask(
             trace.SetHashes(sha256, sha1);
         }
 
-        // Get exiftool info
+        // Get ExifTool info
         // A database already holds the image data hash, so only a report without one reads it here.
         bool readImageHash = database is null && options.Report is not null;
         ExifToolJson metadata = await (
@@ -334,7 +334,7 @@ internal sealed class ProcessTask(
 
     private ProcessOutcome? RenameMismatchedMimeExtensions(ExifToolJson metadata)
     {
-        // Use the canonical extension reported by exiftool for this file's actual content
+        // Use the canonical extension reported by ExifTool for this file's actual content
         if (string.IsNullOrEmpty(metadata.FileTypeExtension))
         {
             Log.Warning(
@@ -381,7 +381,7 @@ internal sealed class ProcessTask(
             return new(ProcessResult.Modified, ReportReason.Renamed);
         }
 
-        // Rename extension to match exiftool's canonical extension
+        // Rename extension to match ExifTool's canonical extension
         // Note; no backup is taken, undo cannot restore
         string outputFile = RenameToFreeName(fileInfo.FullName, baseName + expectedExtension);
 
@@ -708,7 +708,7 @@ internal sealed class ProcessTask(
             if (MediaStreams.FitsMp4(sourceStreams))
             {
                 Log.Information("ffmpeg: Remuxing to MP4: '{FilePath}'", fileInfo.FullName);
-                // Without a map ffmpeg keeps only one stream of each type.
+                // Without a map FFmpeg keeps only one stream of each type.
                 ffmpegOutputOptions = output =>
                     output.Map("0:v?").Map("0:a?").Map("0:s?").CodecCopy().FastStart().FormatMp4();
             }

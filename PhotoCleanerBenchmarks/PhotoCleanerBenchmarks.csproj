@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <!-- An application, not a library, so its public members need no XML documentation -->
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
     <OutputType>Exe</OutputType>
     <RootNamespace>PhotoCleanerBenchmarks</RootNamespace>
   </PropertyGroup>

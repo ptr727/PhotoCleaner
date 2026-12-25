@@ -22,7 +22,7 @@ internal sealed record FileRecord(
 internal sealed record FileMetadata(string? ContentIdentifier, string? ImageHash)
 {
     /// <summary>
-    /// Maps a catalog read to a row's metadata, or null when exiftool reported an error so the row stays unread.
+    /// Maps a catalog read to a row's metadata, or null when ExifTool reported an error so the row stays unread.
     /// </summary>
     internal static FileMetadata? FromExifTool(ExifToolJson? json) =>
         json is null || !string.IsNullOrEmpty(json.ExifToolError)

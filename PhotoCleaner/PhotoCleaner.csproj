@@ -3,8 +3,11 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsAotCompatible>true</IsAotCompatible>
     <InformationalVersion>1.0.0-pre</InformationalVersion>
+    <!-- An application, not a library, so its public members need no XML documentation -->
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
     <OutputType>Exe</OutputType>
     <PublishAot>false</PublishAot>
+    <PublishDocumentationFile>false</PublishDocumentationFile>
     <RootNamespace>PhotoCleaner</RootNamespace>
     <Version>1.0.0</Version>
   </PropertyGroup>

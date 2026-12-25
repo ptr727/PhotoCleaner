@@ -37,7 +37,7 @@ public sealed class ImportMkvTests(TempDirectoryFixture fixture)
     public async Task ExecuteAsync_DateAndTags_MergesThemWithTheTagsOfTheFile()
     {
         string source = await MakeMkvAsync("clip.mkv", segmentDate: true);
-        await SetTagsAsync(
+        await TempDirectoryFixture.SetMkvTagsAsync(
             source,
             "global",
             ("ARTIST", "Someone"),
@@ -45,7 +45,7 @@ public sealed class ImportMkvTests(TempDirectoryFixture fixture)
             ("DATE_DIGITIZED", "2001-02-03 04:05:06"),
             ("DATE_CREATED", "2002-02-03 04:05:06")
         );
-        await SetTagsAsync(
+        await TempDirectoryFixture.SetMkvTagsAsync(
             source,
             "track:v1",
             ("COMMENT", "On the track"),
@@ -148,7 +148,7 @@ public sealed class ImportMkvTests(TempDirectoryFixture fixture)
     )
     {
         string source = await MakeMkvAsync("clip.mkv");
-        await SetTagsAsync(source, "global", ("DATE_RECORDED", recorded));
+        await TempDirectoryFixture.SetMkvTagsAsync(source, "global", ("DATE_RECORDED", recorded));
 
         await MkvMetadata.WriteAsync(
             source,
@@ -307,7 +307,11 @@ public sealed class ImportMkvTests(TempDirectoryFixture fixture)
     {
         Directory.CreateDirectory(Path.Combine(_srcDir, "2024-08-07"));
         string source = await MakeMkvAsync(Path.Combine("2024-08-07", "clip.mkv"));
-        await SetTagsAsync(source, "global", ("DATE_DIGITIZED", "2001-02-03 04:05:06"));
+        await TempDirectoryFixture.SetMkvTagsAsync(
+            source,
+            "global",
+            ("DATE_DIGITIZED", "2001-02-03 04:05:06")
+        );
 
         (int imported, int failed) = await ImportAsync(
             source,
@@ -325,7 +329,7 @@ public sealed class ImportMkvTests(TempDirectoryFixture fixture)
     public async Task ExecuteAsync_DateThatIsAYearAlone_ImportsAsUndated(string tag)
     {
         string source = await MakeMkvAsync("clip.mkv");
-        await SetTagsAsync(source, "global", (tag, "2020"));
+        await TempDirectoryFixture.SetMkvTagsAsync(source, "global", (tag, "2020"));
 
         (int imported, int failed) = await ImportAsync(
             source,
@@ -414,29 +418,6 @@ public sealed class ImportMkvTests(TempDirectoryFixture fixture)
             TestContext.Current.CancellationToken
         );
         return path;
-    }
-
-    private async Task SetTagsAsync(
-        string path,
-        string selector,
-        params (string Name, string Value)[] values
-    )
-    {
-        string xml = Path.Combine(_toolDir, "set.xml");
-        new XDocument(
-            new XElement(
-                "Tags",
-                new XElement(
-                    "Tag",
-                    values.Select(value => new XElement(
-                        "Simple",
-                        new XElement("Name", value.Name),
-                        new XElement("String", value.Value)
-                    ))
-                )
-            )
-        ).Save(xml);
-        await RunAsync("mkvpropedit", path, "--tags", $"{selector}:{xml}");
     }
 
     private async Task<List<(bool Track, string Name, string Value)>> ReadTagsAsync(string path)

@@ -3,7 +3,7 @@ using PhotoCleaner;
 
 namespace PhotoCleanerTests;
 
-// Signals the built app while a stub exiftool runs, since only a real process can die by a signal.
+// Signals the built app while a stub ExifTool runs, since only a real process can die by a signal.
 public sealed class LifetimeTests : IDisposable
 {
     private const string ReleaseImage = "photocleaner:local";

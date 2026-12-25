@@ -853,7 +853,7 @@ internal sealed class ImportTask(
             return "created date";
         }
 
-        // Apply XMP Subject tags before restoring mtime so exiftool does not clobber it
+        // Apply XMP Subject tags before restoring mtime so ExifTool does not clobber it
         return
             tags.Length > 0
             && !ReportWrite(
@@ -866,7 +866,7 @@ internal sealed class ImportTask(
             : null;
     }
 
-    // The date and the tags go in one write, and the failure returns as for an exiftool write.
+    // The date and the tags go in one write, and the failure returns as for an ExifTool write.
     private async Task<string?> WriteMkvMetadataAsync(
         string sourceFile,
         string destFile,
@@ -1203,7 +1203,7 @@ internal sealed class ImportTask(
             );
     }
 
-    // -overwrite_original skips exiftool's _original backup.
+    // -overwrite_original skips ExifTool's _original backup.
     private Task<string?> ApplyTagsAsync(
         string[] tags,
         string destFile,
@@ -1253,7 +1253,7 @@ internal sealed class ImportTask(
         return false;
     }
 
-    // Restore source mtime last - after any exiftool writes
+    // Restore source mtime last - after any ExifTool writes
     private static string? RestoreSourceTime(
         string sourceFile,
         string destFile,
