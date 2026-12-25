@@ -36,6 +36,7 @@ internal sealed class CommandLine
     private readonly Option<bool> _imageHashOption = CreateImageHashOption();
     private readonly Option<FileInfo?> _processDbFileOption = CreateProcessDbFileOption();
     private readonly Option<string> _immichTagOption = CreateImmichTagOption();
+    private readonly Option<FileInfo?> _reportOption = CreateReportOption();
 
     private static readonly FrozenSet<string> s_cliBypassList = FrozenSet.Create(
         StringComparer.OrdinalIgnoreCase,
@@ -116,6 +117,7 @@ internal sealed class CommandLine
             _trashDbFileOption,
             _imageHashOption,
             _processDatePathOption,
+            _reportOption,
         };
         command.Validators.Add(result =>
         {
@@ -166,6 +168,7 @@ internal sealed class CommandLine
             _trashDbFileOption,
             _skipDbFileOption,
             _imageHashOption,
+            _reportOption,
         };
         command.Validators.Add(result =>
         {
@@ -370,6 +373,7 @@ internal sealed class CommandLine
             ImageHash = parseResult.GetValue(_imageHashOption),
             FailUnwritable = parseResult.GetValue(_failUnwritableOption),
             ImmichTag = parseResult.GetValue(_immichTagOption) ?? VerifyTask.DefaultImmichTag,
+            Report = parseResult.GetValue(_reportOption),
             LogOptions = new LoggerFactory.Options
             {
                 Level = parseResult.GetValue(_logLevelOption),
@@ -484,6 +488,12 @@ internal sealed class CommandLine
 
     private static Option<FileInfo?> CreateDbFileOption() =>
         new("--db") { Description = "SQLite database file for file state tracking" };
+
+    private static Option<FileInfo?> CreateReportOption() =>
+        new("--report")
+        {
+            Description = "Write a JSON report with one entry for each source file to this file",
+        };
 
     private static Option<bool> CreateRehashOption() =>
         new("--rehash") { Description = "Force rehashing of all files, ignoring size/mtime cache" };
@@ -657,6 +667,9 @@ internal sealed class CommandLine
         // Not required, so an Options built without it keeps an unwritable type a warning.
         public bool FailUnwritable { get; init; }
         public string ImmichTag { get; init; } = VerifyTask.DefaultImmichTag;
+
+        // Not required, so an Options built without it writes no report.
+        public FileInfo? Report { get; init; }
         internal required LoggerFactory.Options LogOptions { get; init; }
     }
 }

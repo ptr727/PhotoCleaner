@@ -423,6 +423,17 @@ internal static class MediaUtilities
         RandomAccess.FlushToDisk(handle);
     }
 
+    internal static async Task FlushAndRenameAsync(
+        string tempFile,
+        string destFile,
+        bool overwrite,
+        CancellationToken killToken
+    )
+    {
+        await RunBlockingAsync(() => FlushToDisk(tempFile), killToken).ConfigureAwait(false);
+        File.Move(tempFile, destFile, overwrite);
+    }
+
     // An exiftool write failure prints an "Error:" line, normally with a non-zero exit.
     internal static bool IsWriteFailure(
         int exitCode,

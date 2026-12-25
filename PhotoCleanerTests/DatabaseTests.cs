@@ -62,7 +62,7 @@ public sealed class DatabaseTests
     }
 
     [Fact]
-    public async Task Sha256ExistsAsync_HashNotInDb_ReturnsFalse()
+    public async Task FindPathBySha256Async_HashNotInDb_ReturnsNull()
     {
         string dbPath = TempDb();
         try
@@ -70,11 +70,12 @@ public sealed class DatabaseTests
             await using Database db = new(dbPath);
             await db.InitializeAsync(TestContext.Current.CancellationToken);
 
-            bool exists = await db.Sha256ExistsAsync(
+            string? path = await db.FindPathBySha256Async(
                 "nonexistenthash",
-                cancellationToken: TestContext.Current.CancellationToken
+                "/source/photo.jpg",
+                TestContext.Current.CancellationToken
             );
-            exists.Should().BeFalse();
+            path.Should().BeNull();
         }
         finally
         {
@@ -83,7 +84,7 @@ public sealed class DatabaseTests
     }
 
     [Fact]
-    public async Task InsertAsync_NewRecord_Sha256ExistsReturnsTrue()
+    public async Task FindPathBySha256Async_SeveralRows_ReturnsTheOwnRowThenTheFirst()
     {
         string dbPath = TempDb();
         try
@@ -91,16 +92,26 @@ public sealed class DatabaseTests
             await using Database db = new(dbPath);
             await db.InitializeAsync(TestContext.Current.CancellationToken);
             string sha256 = "abc123";
-            await db.InsertAsync(
-                MakeRecord("/source/photo.jpg", sha256),
-                cancellationToken: TestContext.Current.CancellationToken
-            );
+            foreach (string source in new[] { "/source/b.jpg", "/source/a.jpg", "/source/c.jpg" })
+            {
+                await db.InsertAsync(
+                    MakeRecord(source, sha256),
+                    TestContext.Current.CancellationToken
+                );
+            }
 
-            bool exists = await db.Sha256ExistsAsync(
+            string? own = await db.FindPathBySha256Async(
                 sha256,
-                cancellationToken: TestContext.Current.CancellationToken
+                "/source/c.jpg",
+                TestContext.Current.CancellationToken
             );
-            exists.Should().BeTrue();
+            string? other = await db.FindPathBySha256Async(
+                sha256,
+                "/source/new.jpg",
+                TestContext.Current.CancellationToken
+            );
+            own.Should().Be("/source/c.jpg");
+            other.Should().Be("/source/a.jpg");
         }
         finally
         {
@@ -467,7 +478,7 @@ public sealed class DatabaseTests
     }
 
     [Fact]
-    public async Task Sha256ExistsAsync_ConcurrentCalls_NoDeadlock()
+    public async Task FindPathBySha256Async_ConcurrentCalls_NoDeadlock()
     {
         string dbPath = TempDb();
         try
@@ -479,20 +490,21 @@ public sealed class DatabaseTests
                 cancellationToken: TestContext.Current.CancellationToken
             );
 
-            Task<bool>[] tasks =
+            Task<string?>[] tasks =
             [
                 .. Enumerable
                     .Range(0, 10)
                     .Select(i =>
-                        db.Sha256ExistsAsync(
+                        db.FindPathBySha256Async(
                             i % 2 == 0 ? "hash-a" : "hash-missing",
-                            cancellationToken: TestContext.Current.CancellationToken
+                            "/source/photo.jpg",
+                            TestContext.Current.CancellationToken
                         )
                     ),
             ];
-            bool[] results = await Task.WhenAll(tasks);
-            results.Count(r => r).Should().Be(5);
-            results.Count(r => !r).Should().Be(5);
+            string?[] results = await Task.WhenAll(tasks);
+            results.Count(r => r is not null).Should().Be(5);
+            results.Count(r => r is null).Should().Be(5);
         }
         finally
         {
@@ -823,9 +835,15 @@ public sealed class DatabaseTests
             await using (Database copy = new(dbPath, inMemory: true))
             {
                 await copy.InitializeAsync(TestContext.Current.CancellationToken);
-                (await copy.Sha256ExistsAsync("sha256-a", TestContext.Current.CancellationToken))
+                (
+                    await copy.FindPathBySha256Async(
+                        "sha256-a",
+                        "",
+                        TestContext.Current.CancellationToken
+                    )
+                )
                     .Should()
-                    .BeTrue();
+                    .NotBeNull();
                 await copy.InsertAsync(
                     MakeRecord("/source/b.jpg", "sha256-b"),
                     TestContext.Current.CancellationToken
@@ -835,9 +853,15 @@ public sealed class DatabaseTests
                     true,
                     TestContext.Current.CancellationToken
                 );
-                (await copy.Sha256ExistsAsync("sha256-b", TestContext.Current.CancellationToken))
+                (
+                    await copy.FindPathBySha256Async(
+                        "sha256-b",
+                        "",
+                        TestContext.Current.CancellationToken
+                    )
+                )
                     .Should()
-                    .BeTrue();
+                    .Be("/source/b.jpg");
             }
 
             (await File.ReadAllBytesAsync(dbPath, TestContext.Current.CancellationToken))

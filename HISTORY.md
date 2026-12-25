@@ -28,6 +28,10 @@ Utility to prepare photos and videos for import into photo managers.
   - An unchanged file that `--db` records as processed keeps its name until `--reprocess`.
   - `import` lowercases the extension of the library name. It never renames the source, and it does not rename existing library files.
   - Both treat a name as taken when a file holds it in any case. So a converted `clip.mts` becomes `clip_1.mp4` beside a `clip.MP4`.
+- `import --report` and `process --report` write a JSON report with one entry for each file, for use in scripts:
+  - The report follows a published schema, `report.schema.json`, which ships with each release.
+  - It names the outcome of each file, the reason, the matched file, the output with its hashes, and the date.
+  - The debug log now holds the same result for each file, and a skip message names the file it matched.
 - `import --date` sets one creation date on every file, for photos of old prints. It replaces any date a file has.
 - `import` writes dates and tags into MKV files, where it imported them without either before:
   - It now needs MKVToolNix for such a write, and `--failunwritable` accepts an MKV.

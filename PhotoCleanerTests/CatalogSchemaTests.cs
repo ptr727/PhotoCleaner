@@ -83,13 +83,14 @@ public sealed class CatalogSchemaTests
             // Act
             await using Database db = new(dbPath, readOnly: true);
             await db.InitializeAsync(TestContext.Current.CancellationToken);
-            bool found = await db.Sha256ExistsAsync(
+            string? found = await db.FindPathBySha256Async(
                 "sha256-a",
+                "/photos/IMG_5678.heic",
                 TestContext.Current.CancellationToken
             );
 
             // Assert
-            found.Should().BeTrue();
+            found.Should().Be("/photos/IMG_1234.heic");
         }
         finally
         {

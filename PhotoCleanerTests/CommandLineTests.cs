@@ -889,6 +889,40 @@ public sealed class CommandLineTests
         cli.Result.Errors.Should().NotBeEmpty();
     }
 
+    // -- --report --------------------------------------------------------------
+
+    [Theory]
+    [InlineData("process")]
+    [InlineData("import", "--outpath", "library")]
+    public void ReportOption_IsParsedAndDefaultsToNull(string command, params string[] required)
+    {
+        string[] arguments = [command, "--path", Directory.GetCurrentDirectory(), .. required];
+
+        CommandLine without = new(arguments);
+        CommandLine with = new([.. arguments, "--report", "report.json"]);
+
+        without.Result.Errors.Should().BeEmpty();
+        without.CreateOptions(without.Result).Report.Should().BeNull();
+        with.Result.Errors.Should().BeEmpty();
+        with.CreateOptions(with.Result)
+            .Report!.FullName.Should()
+            .Be(Path.GetFullPath("report.json"));
+    }
+
+    [Fact]
+    public void ReportOption_Index_IsRefused() =>
+        new CommandLine([
+            "index",
+            "--path",
+            Directory.GetCurrentDirectory(),
+            "--db",
+            "x.db",
+            "--report",
+            "report.json",
+        ])
+            .Result.Errors.Should()
+            .NotBeEmpty();
+
     // -- --imagehash and trash --processdb -------------------------------------
 
     [Fact]

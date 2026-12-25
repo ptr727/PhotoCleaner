@@ -11,10 +11,16 @@ internal sealed class ProcessCommand(
     private ProcessTotals _totals = new(0, 0, 0, 0, 0);
     private int _totalCount;
 
+    // Each file by the path it has now, so a file renamed before the passes keeps its source.
+    private readonly Dictionary<string, FileTrace> _traces = [with(StringComparer.Ordinal)];
+
     internal async Task<int> ExecuteAsync() =>
         await CommandRunner
             .RunAsync("Processing", async () =>
             {
+                RunReport report = new(RunReport.ProcessCommand, options);
+                await report.PrepareAsync(killToken, cancellationToken).ConfigureAwait(false);
+
                 await TrashDatabaseScope
                     .RunAsync(
                         options.TrashDbFile,
@@ -38,6 +44,13 @@ internal sealed class ProcessCommand(
                                                 options.Threads,
                                                 cancellationToken
                                             );
+                                            foreach (string fileName in _fileNames)
+                                            {
+                                                _ = _traces.TryAdd(
+                                                    fileName,
+                                                    new(fileName) { Output = fileName }
+                                                );
+                                            }
                                             foundConflicts = FixCaseConflicts() && !options.DryRun;
                                         }
 
@@ -51,18 +64,20 @@ internal sealed class ProcessCommand(
                                         // Phase two processes the files
                                         _totals = await new ProcessDispatcher(
                                             options.Threads,
-                                            (fileName, ct) =>
+                                            (fileName, trace, ct) =>
                                                 ProcessTask.ExecuteAsync(
                                                     options,
                                                     new FileInfo(fileName),
                                                     database,
                                                     trashDatabase,
                                                     _runState,
+                                                    trace,
                                                     killToken,
                                                     ct
-                                                )
+                                                ),
+                                            report
                                         )
-                                            .ExecuteAsync(_fileNames, cancellationToken)
+                                            .ExecuteAsync(_traces, cancellationToken)
                                             .ConfigureAwait(false);
                                     },
                                     dryRun: options.DryRun,
@@ -93,6 +108,7 @@ internal sealed class ProcessCommand(
                 Log.Information("Deleted {DeletedCount} files", _totals.Deleted);
                 Log.Information("Invalid {InvalidCount} files", _totals.Invalid);
                 Log.Information("Failed {FailedCount} files", _totals.Failed);
+                await report.WriteAsync(killToken, cancellationToken).ConfigureAwait(false);
 
                 return _totals.Failed > 0 || _totals.Invalid > 0
                     ? ExitCode.Failed
@@ -163,10 +179,15 @@ internal sealed class ProcessCommand(
         {
             string uniqueFileName = GetUniqueFileName(file, ref counter);
             Log.Warning("Renaming '{SourcePath}' to '{DestinationPath}'", file, uniqueFileName);
+            FileTrace trace = _traces[file];
             if (!options.DryRun)
             {
                 File.Move(file, uniqueFileName, false);
+                _ = _traces.Remove(file);
+                _traces[uniqueFileName] = trace;
             }
+            trace.SetRenamed(uniqueFileName);
+            _ = trace.Warnings.Add(ReportWarning.NameTaken);
         }
     }
 

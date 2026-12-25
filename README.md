@@ -30,6 +30,7 @@ Utility to prepare photos and videos for import into photo managers.
 
 - Added `verify` command to detect possibly corrupt images, e.g. Immich fails to generate a preview image.
 - Added `-validate` to exiftool to report metadata warnings and errors.
+- Added `--report` to `import` and `process`, which writes a JSON report of what happened to each file.
 - `process` now converts camera MTS and M2TS videos, to MP4 or MKV by their codecs. A native run needs MKVToolNix 82 or newer.
 
 > **Breaking**: commands now exit `2` when they complete with per-file failures.
@@ -42,6 +43,7 @@ See [Release History][history] for complete release notes and older versions.
 - [Usage](#usage)
   - [Command Line Syntax](#command-line-syntax)
   - [Exit Codes](#exit-codes)
+  - [Run Report](#run-report)
   - [Examples](#examples)
 - [Processing Flow](#processing-flow)
 - [Undo Flow](#undo-flow)
@@ -177,6 +179,7 @@ Options:
   --trashdb <trashdb>           SQLite database with Immich trash hashes (read-only)
   --imagehash                   Also match files by image data hash, so a copy differing only in metadata counts as already imported or trashed
   --datepath                    Set missing creation date of a converted file from its file path
+  --report <report>             Write a JSON report with one entry for each source file to this file
 ```
 
 ```text
@@ -212,6 +215,7 @@ Options:
   --trashdb <trashdb>            SQLite database with Immich trash hashes (read-only)
   --skipdb <skipdb>              SQLite database with indexed files to be skipped (read-only)
   --imagehash                    Also match files by image data hash, so a copy differing only in metadata counts as already imported or trashed
+  --report <report>              Write a JSON report with one entry for each source file to this file
 ```
 
 ```text
@@ -387,6 +391,10 @@ Options:
   - A trashed copy's image data hash also matches a kept copy that differs only in metadata.
     After a duplicate cull in Immich, `process --imagehash` deletes the kept copy's processed file,
     and `import --imagehash` skips its source.
+- `--report <path>`: optional (`import`, `process`). Writes one JSON document that says what happened to
+  each file, see [Run Report](#run-report). A missing directory is created. A path that cannot be
+  written stops the run before any file changes. It needs ExifTool 12.63 or newer, and takes extra
+  time to hash the files the run had no need to hash.
 - `--processdb <path>`: optional (`trash` only). Path to the Process.db of the files that were
   uploaded, opened read-only. For each trashed asset, `trash` looks up the row with the asset's
   SHA-1 and records that row's `image_hash` in the trash DB. An asset with no such row, or a row
@@ -470,6 +478,98 @@ read the `Invalid` and `Failed` counts to tell a bad file from a gap in coverage
 hashes than the server. That database is used by `import --trashdb` and `process --trashdb` to skip
 files, so a short one silently re-imports assets that were trashed, and a pipeline gating on the
 exit code should not go on to upload against it.
+
+### Run Report
+
+`import --report <path>` and `process --report <path>` write one JSON document at the end of the run.
+Use it in a script rather than the log, whose text can change in any version.
+The document follows [`report.schema.json`](./PhotoCleaner/report.schema.json), which ships beside
+the executable in each release and in the Docker image.
+
+The report gets its name only once it is whole. A run that is stopped, or that exits `1`, writes no
+report and leaves an earlier one in place. So check the exit code before reading the file.
+
+```json
+{
+  "schema_version": "1.0",
+  "tool_version": "1.1.0",
+  "command": "import",
+  "options": { "path": "/photos/camera", "dryrun": false, "outpath": "/photos/library" },
+  "files": [
+    {
+      "source": "trip/IMG_0001.JPG",
+      "outcome": "Imported",
+      "reason": "New",
+      "match": null,
+      "output": "/photos/library/2021/05/02/IMG_0001.jpg",
+      "sha256": "9f2c...",
+      "sha1": "41ab...",
+      "image_hash": "c07d...",
+      "date": "2021-05-02T10:11:12",
+      "date_source": "Embedded",
+      "warnings": []
+    }
+  ]
+}
+```
+
+The example shortens the hashes and leaves out most options. In a report, `options` holds every option
+of the command but `--report` and the log options. Each goes by its command line name. One that was not
+given holds its default, or `null` where it has none.
+
+`files` holds one entry for each file found below `--path` at the start, sorted by `source`. A name
+that starts with `.photocleaner-` is not listed, since an unfinished import left it. `process` can run
+a file more than once, and its one entry holds the final result.
+
+| Field | Meaning |
+| ----- | ------- |
+| `source` | The file as the run found it, relative to `--path`, with `/` between folders. |
+| `outcome` | What happened to the file, see below. |
+| `reason` | Why, as one of the codes below. |
+| `match` | The full path of the file this one matched. A match in `--db` or `--skipdb` is the path recorded there. For Import.db that is a source, and on a second run it can be the file itself. For a Live Photo video it is the still, which can be gone when only `--db` still lists it. A trash match has none. |
+| `output` | The full path of the file the run leaves, or `null` when it leaves none. A failed file can have one, such as a moved file whose date was not written. |
+| `sha256` | The SHA-256 of the source as the run found it. It is `null` only for a file that could not be read. |
+| `sha1` | The SHA-1 of `output`, which Immich uses as its checksum. |
+| `image_hash` | The hash of the image data of `output`. It is `null` when ExifTool gives none, as for a type it cannot hash or an invalid file. |
+| `date` | The creation date the run found or was given, with no time zone. `import` files the output under it. The output itself can lack it, as with `MetadataNotWritten`, a failed file, or a year too early for its type. It is `null` when there is none, or when the result was known before the date was read. |
+| `date_source` | Where `date` came from: `Embedded`, `FileName`, `Folder`, or `Option` for `--date`. |
+| `warnings` | Codes for what the run warned about, see below. |
+
+| `outcome` | `reason` |
+| --------- | -------- |
+| `Imported` | `New` |
+| `Unchanged` | `NothingToDo` |
+| `Modified` | `Renamed`, or `Converted` for a file that was also renamed |
+| `Deleted` | `ShortClip`, `LivePhotoVideo`, `TrashedByFileHash`, `TrashedByImageHash` |
+| `Skipped` | `CopyByFileHash`, `CopyByImageHash`, `CopyInLibrary`, `CopyInSkipDatabase`, `AlreadyProcessed`, `MissingFile` |
+| `TrashedInImmich` | `TrashedByFileHash`, `TrashedByImageHash` |
+| `Ignored` | `UnsupportedExtension` |
+| `Invalid` | `ValidationErrors` |
+| `Failed` | `TransferFailed`, `UnwritableType`, `MetadataWriteFailed`, `SourceNotDeleted`, `StreamLost`, `DeleteFailed`, `TooManyPasses`, `UnexpectedError` |
+
+| Warning | Meaning |
+| ------- | ------- |
+| `Undated` | No creation date was found or given. |
+| `NameTaken` | Another file held the name, so the output has a `_N` name. |
+| `MetadataUnreadable` | The metadata could not be read. |
+| `MetadataNotWritten` | The type cannot take the requested date or tags. |
+| `StreamLeftOut` | A conversion left out a stream, such as camera data. |
+| `UnconfirmedLivePhoto` | A still has the video's name, and no shared `ContentIdentifier` confirms the pair. |
+| `LongLiveVideo` | The video is paired with a still, and is too long to be a Live Photo. |
+| `NewDngVersion` | The DNG version is newer than 1.4. |
+
+A `--dryrun` writes the same report for what a run would do. A hash is `null` where the run would change
+the content. `process --dryrun` looks past a rename for letter case and stops at the next change to
+each file, so a real run can end differently.
+
+`schema_version` has two numbers:
+
+- The first rises on a breaking change: a field or code is removed or renamed, or its meaning, type, or
+  format changes.
+- The second rises on an addition: a new field, option, command, or code. So a script
+  should ignore a field it does not know, and treat an unknown code as one to look at.
+
+Check a report against the schema of the same release, since each schema accepts only its own version.
 
 ### Examples
 
@@ -1193,6 +1293,7 @@ The third-party tools, libraries, and actions this project depends on.
 - [markdownlint-cli2][markdownlint-link]: Markdown linter.
 - [MKVToolNix][mkvtoolnix-link]: MKV remuxer and tag editor.
 - [Nerdbank.GitVersioning][nbgv-link]: Version computation from git height.
+- [NJsonSchema][njsonschema-link]: JSON Schema validator for .NET tests.
 - [Paths Filter][paths-filter-link]: GitHub action that filters jobs by changed paths.
 - [Qodo][qodo-link]: AI code review service.
 - [Serilog][serilog-link]: Structured logging library for .NET.
@@ -1260,6 +1361,7 @@ Licensed under the [MIT License][license]\
 [mkvtoolnix-link]: https://mkvtoolnix.download/
 [markdownlint-link]: https://github.com/DavidAnson/markdownlint-cli2
 [nbgv-link]: https://github.com/dotnet/Nerdbank.GitVersioning
+[njsonschema-link]: https://github.com/RicoSuter/NJsonSchema
 [paths-filter-link]: https://github.com/dorny/paths-filter
 [qodo-link]: https://www.qodo.ai/
 [rclone-link]: https://rclone.org

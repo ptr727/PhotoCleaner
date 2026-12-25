@@ -12,6 +12,9 @@ internal sealed class ImportCommand(
         await CommandRunner
             .RunAsync("Import", async () =>
             {
+                RunReport report = new(RunReport.ImportCommand, options);
+                await report.PrepareAsync(killToken, cancellationToken).ConfigureAwait(false);
+
                 (IReadOnlyList<string> files, int totalCount) = FileEnumerator.Enumerate(
                     options.Path,
                     options.Threads,
@@ -57,6 +60,7 @@ internal sealed class ImportCommand(
                                                         skipDatabase,
                                                         trashDatabase,
                                                         _skippedExtensions,
+                                                        report,
                                                         killToken
                                                     );
                                                     return await task.ExecuteAsync(
@@ -97,6 +101,7 @@ internal sealed class ImportCommand(
                 Log.Information("Deleted {DeletedCount} empty directories", deletedDirs);
                 Log.Information("Invalid {InvalidCount} files", invalid);
                 Log.Information("Failed {FailedCount} files", failed);
+                await report.WriteAsync(killToken, cancellationToken).ConfigureAwait(false);
 
                 return failed > 0 || invalid > 0 ? ExitCode.Failed : ExitCode.Success;
             })

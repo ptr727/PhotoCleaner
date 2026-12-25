@@ -18,6 +18,12 @@ internal static partial class DateFromPath
             ref createdDate
         );
 
+    // Follows the order above, where a plausible date in the file name wins over any folder.
+    internal static ReportDateSource FindSource(string filePath) =>
+        IsDateValid(ExtractDateFromFilename(Path.GetFileName(filePath)))
+            ? ReportDateSource.FileName
+            : ReportDateSource.Folder;
+
     // A date known to be UTC carries a +00:00 offset.
     // Any other date carries none, since its zone is unknown.
     internal static bool InferCreatedDate(string fullPath, ref string createdDate)

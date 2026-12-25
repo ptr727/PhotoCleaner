@@ -397,6 +397,18 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
         ]);
     }
 
+    internal static Task TagAsync(string path, params string[] arguments) =>
+        RunExiftoolAsync(["-overwrite_original", .. arguments, path]);
+
+    // Only a video container takes a ContentIdentifier here, so a tagged video becomes the still.
+    // The major brand at offset 8 is what makes ExifTool report HEIC.
+    internal static async Task SetHeicBrandAsync(string path)
+    {
+        byte[] still = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
+        "heic"u8.CopyTo(still.AsSpan(8));
+        await File.WriteAllBytesAsync(path, still, TestContext.Current.CancellationToken);
+    }
+
     internal static async Task RunFfmpegAsync(string[] arguments) =>
         await Cli.Wrap("ffmpeg").WithArguments(["-nostdin", "-y", .. arguments]).ExecuteAsync();
 
