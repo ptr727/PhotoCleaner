@@ -93,7 +93,7 @@ jobs:
       # The logical branch reads base_ref first and only falls back to ref_name on a non-PR trigger.
       branch: ${{ github.base_ref || github.ref_name }}
 
-  # The other release platforms run only into main, so a pull request into develop stays fast and a promotion is tested in full.
+  # The platform tests run only into main, so a pull request into develop stays fast.
   # A dispatch runs them on any branch.
   test-platforms:
     name: Test platforms job

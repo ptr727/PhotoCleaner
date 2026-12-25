@@ -1,6 +1,6 @@
 name: Test platforms task
 
-# Runs the test suite on the release platforms that validate-task.yml does not cover, since it tests on Linux x64 alone.
+# Runs the test suite on Windows x64, macOS arm64, and Linux arm64, since validate-task.yml tests on Linux x64 alone.
 # These legs cost several times the rest of a pull request's checks, so the callers run them only on the way to main.
 on:
   workflow_call:
