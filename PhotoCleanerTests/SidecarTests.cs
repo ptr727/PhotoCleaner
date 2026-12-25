@@ -224,6 +224,23 @@ public sealed class SidecarTests(TempDirectoryFixture fixture)
         LibraryFiles().Should().HaveCount(keep ? 2 : 3);
     }
 
+    // In a scan the first date is the photo's own, and the second is the day of the scan.
+    [Fact]
+    public async Task Import_SidecarWithTwoDates_FilesByTheOriginalOne()
+    {
+        string source = Add(TempDirectoryFixture.SmallJpegFile, "photo.jpg");
+        string[] dates = ["DateTimeOriginal=1995:07:14 00:00:00", "CreateDate=2020:01:02 00:00:00"];
+        await TempDirectoryFixture.TagAsync(source, [.. dates.Select(date => "-EXIF:" + date)]);
+        await TempDirectoryFixture.TagAsync(
+            source + ".xmp",
+            [.. dates.Select(date => "-XMP:" + date)]
+        );
+
+        (await ImportAsync()).Should().Be((1, 0));
+
+        LibraryFiles()[0].Should().Be(Path.Combine(_outDir, "1995-07", "photo.jpg"));
+    }
+
     [Theory]
     [InlineData("<x:xmpmeta xmlns:x='adobe:ns:meta/'>")]
     [InlineData("not XMP")]

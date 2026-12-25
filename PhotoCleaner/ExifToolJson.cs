@@ -444,6 +444,11 @@ public sealed class ExifToolJson
 
     private IEnumerable<string> GetDateStrings()
     {
+        // A sidecar has no EXIF, and in a scanned photo its CreateDate is the day of the scan.
+        if (Sidecar.IsReadable(this) && !string.IsNullOrEmpty(XMPDateTimeOriginal))
+        {
+            yield return XMPDateTimeOriginal;
+        }
         if (!string.IsNullOrEmpty(EXIFDateTimeOriginal))
         {
             yield return EXIFDateTimeOriginal;

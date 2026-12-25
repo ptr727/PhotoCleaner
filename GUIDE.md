@@ -120,8 +120,8 @@ A cloud export may deliver the motion parts as short videos with no sidecar of t
 
 ## What to Check in a Cloud Export Before Importing
 
-- **JSON sidecars are not read.** The tool uses embedded metadata only.
-- **A file with no embedded date lands in the no-date folder** unless `--datepath` infers a date from its path or `--date` gives one. With the format `yyyy/MM/yyyy-MM-dd` that folder is `0001/01/0001-01-01`. File times are not used as a fallback. Review that folder by hand.
+- **JSON sidecars are not read.** The tool uses the embedded metadata, and an XMP sidecar such as `photo.jpg.xmp`. The date in that sidecar comes ahead of the embedded one.
+- **A file with no date in itself or its XMP sidecar lands in the no-date folder.** Use `--datepath` to infer a date from its path, or `--date` to give one. With the format `yyyy/MM/yyyy-MM-dd` that folder is `0001/01/0001-01-01`. File times are not used as a fallback. Review that folder by hand.
 - **`-edited` renditions are separate files.** So are copies with a `(1)`-style counter. The tool keeps each one. Import with a database skips a file identical to one already recorded, including an identical file earlier in the same run.
 - **Extensions become lowercase.** `import` gives the library name a lowercase extension and keeps the rest of the source name. `process` renames an extension holding a capital. Existing library files are not renamed by `import`.
 - **`process` renames a file whose extension disagrees with its content.** When another file already holds the corrected name, the renamed file takes the next free name, such as `photo_1.jpg`, and the run logs a warning. It also converts a GIF to an MP4 video. A GIF with one frame, no duration, or one no longer than `--duration` becomes a PNG of its first frame instead. The short-video rule then never deletes it. Raising `--duration` therefore also turns longer animated GIFs into stills.
