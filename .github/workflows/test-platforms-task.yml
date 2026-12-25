@@ -1,7 +1,7 @@
 name: Test platforms task
 
 # Runs the test suite on Windows x64, macOS arm64, and Linux arm64, since validate-task.yml tests on Linux x64 alone.
-# The callers run these slow legs only for a pull request into main and before a publish.
+# These legs are slow, so a pull request into develop skips them.
 on:
   workflow_call:
 
