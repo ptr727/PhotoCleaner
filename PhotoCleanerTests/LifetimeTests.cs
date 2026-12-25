@@ -24,6 +24,13 @@ public sealed class LifetimeTests : IDisposable
         while :; do sleep 0.05; done
         """;
 
+    // Its own child outlives it when only the tool is killed, as the kernel does when the app dies.
+    private const string StartsAChild = """
+        sleep 300 &
+        echo "$PPID $$ $!" >> "$0.log"
+        wait
+        """;
+
     private readonly string _workDir = TempDirectoryFixture.CreateWorkDir();
     private readonly CancellationTokenSource _timeout = new(TimeSpan.FromSeconds(60));
 
@@ -166,6 +173,33 @@ public sealed class LifetimeTests : IDisposable
     }
 
     [Fact]
+    public async Task Main_ExceptionOnAnotherThread_IsPrintedAndEndsTheToolTree()
+    {
+        using Process shell = StartApp(
+            StartsAChild,
+            environment: new()
+            {
+                ["DOTNET_STARTUP_HOOKS"] = typeof(StartupHook).Assembly.Location,
+                [StartupHook.ThrowAfterVariable] = ToolLog,
+            }
+        );
+        (Task<string> output, _, int tool) = await WaitForToolAsync(shell);
+        int child = int.Parse(
+            (await WaitForToolLogAsync()).Split(' ')[2],
+            CultureInfo.InvariantCulture
+        );
+
+        string log = await output;
+
+        log.Should()
+            .Contain($"Unhandled exception: {typeof(InvalidOperationException)}")
+            .And.Contain(StartupHook.Message);
+        log.Should().Contain("status 134");
+        (await EndsAsync(tool)).Should().BeTrue();
+        (await EndsAsync(child)).Should().BeTrue("the handler kills the whole tool tree");
+    }
+
+    [Fact]
     public async Task Main_FailureBeforeTheLogger_IsPrinted()
     {
         if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess)
@@ -280,7 +314,8 @@ public sealed class LifetimeTests : IDisposable
     private Process StartApp(
         string tool,
         string disposition = "--default-signal=HUP",
-        string[]? command = null
+        string[]? command = null,
+        Dictionary<string, string>? environment = null
     )
     {
         SkipUnlessLinux();
@@ -317,6 +352,10 @@ public sealed class LifetimeTests : IDisposable
         start.Environment["PATH"] =
             $"{Path.Combine(_workDir, "bin")}:{Environment.GetEnvironmentVariable("PATH")}";
         start.Environment["LC_ALL"] = "C";
+        foreach ((string name, string value) in environment ?? [])
+        {
+            start.Environment[name] = value;
+        }
         return Process.Start(start)!;
     }
 
@@ -384,6 +423,21 @@ public sealed class LifetimeTests : IDisposable
         {
             return (127, ex.Message);
         }
+    }
+
+    // A killed orphan stays visible until init reaps it.
+    private async Task<bool> EndsAsync(int processId)
+    {
+        Stopwatch elapsed = Stopwatch.StartNew();
+        while (IsRunning(processId))
+        {
+            if (elapsed.Elapsed > TimeSpan.FromSeconds(10))
+            {
+                return false;
+            }
+            await Task.Delay(50, _timeout.Token);
+        }
+        return true;
     }
 
     private static bool IsRunning(int processId)

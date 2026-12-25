@@ -65,6 +65,7 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `LivePhotoCatalogTests.cs`: Live Photo pairing through the catalog and the catalog columns, needs ExifTool and FFmpeg
   - `CatalogSchemaTests.cs`: In-place schema upgrade and metadata mapping tests, need no external tools
   - `LifetimeTests.cs`: Signals the built app while a stub tool runs, and as PID 1 in the locally built image
+  - `StartupHook.cs`: Throws on a thread of the built app, for the unhandled exception test in `LifetimeTests.cs`
   - `ToolRunnerTests.cs`: How a child tool's exit reads with and without a stop
   - `ToolBuilderTests.cs`: The exact argument string each tool builder yields
   - `ArchitectureDiagramTests.cs`: Checks that each `Type.Method()` a Command Logic diagram names exists, and that the suspect marks match the Suspect Branches list
