@@ -33,7 +33,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # The Docker build never reads global.json, since its SDK comes from the base image.
+      # Only dotnet-publish lists global.json, since the Dockerfile never copies it into the build.
       - name: Filter changed paths step
         id: filter
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
