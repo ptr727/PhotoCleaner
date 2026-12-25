@@ -476,7 +476,7 @@ internal sealed class CommandLine
         new("--failunwritable")
         {
             Description =
-                "Count a file as failed when its type cannot take a requested --tags, --tagpath, --datepath or --date write (default: warn)",
+                "Count a file as failed when neither it nor its XMP sidecar can take a requested --tags, --tagpath, --datepath or --date write (default: warn)",
         };
 
     private static Option<string?> CreateTagsOption() =>

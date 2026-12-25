@@ -37,6 +37,11 @@ Utility to prepare photos and videos for import into photo managers.
   - A file with `TagsList` or `HierarchicalSubject` gets the new tags there too. Before, Immich showed only the old ones.
   - A file with its tags only in `IPTC:Keywords`, or in the `Keywords` of a video, keeps them in Immich. Before, it showed only the new ones.
   - A tag given twice is written once.
+- `import` writes a date or tags that a type cannot hold into an XMP sidecar, such as `clip.avi.xmp`:
+  - Before, an AVI, WMV, or MTS file was imported without them, with a warning.
+  - A sidecar beside a source file is carried along, and its date and tags count as those of the file.
+  - `--failunwritable` now fails a file only when its sidecar cannot be written either.
+  - The report names the sidecar in a new `sidecar` field, and its schema version is now 1.1.
 - `import` writes dates and tags into MKV files, where it imported them without either before:
   - It now needs MKVToolNix for such a write, and `--failunwritable` accepts an MKV.
   - A `DATE_DIGITIZED` tag now dates an MKV that has no other date.

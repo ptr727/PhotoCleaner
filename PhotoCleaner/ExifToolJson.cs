@@ -219,6 +219,15 @@ public sealed class ExifToolJson
         Justification = "Required for JSON deserialization"
     )]
     [JsonConverter(typeof(StringOrStringArrayConverter))]
+    [JsonPropertyName("RIFF:Keywords")]
+    public string[]? RIFFKeywords { get; set; }
+
+    [SuppressMessage(
+        "Performance",
+        "CA1819:Properties should not return arrays",
+        Justification = "Required for JSON deserialization"
+    )]
+    [JsonConverter(typeof(StringOrStringArrayConverter))]
     [JsonPropertyName("QuickTime:Keywords")]
     public string[]? QuickTimeKeywords { get; set; }
 
@@ -314,6 +323,9 @@ public sealed class ExifToolJson
 
     [JsonPropertyName("ExifTool:Error")]
     public string? ExifToolError { get; set; }
+
+    [JsonPropertyName("ExifTool:Warning")]
+    public string? ExifToolWarning { get; set; }
 
     [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("QuickTime:ContentIdentifier")]
@@ -432,6 +444,11 @@ public sealed class ExifToolJson
 
     private IEnumerable<string> GetDateStrings()
     {
+        // A sidecar has no EXIF, and in a scanned photo its CreateDate is the day of the scan.
+        if (Sidecar.IsReadable(this) && !string.IsNullOrEmpty(XMPDateTimeOriginal))
+        {
+            yield return XMPDateTimeOriginal;
+        }
         if (!string.IsNullOrEmpty(EXIFDateTimeOriginal))
         {
             yield return EXIFDateTimeOriginal;

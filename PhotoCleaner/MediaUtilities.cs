@@ -402,37 +402,57 @@ internal static class MediaUtilities
 
     // Immich shows one tag field alone, so each field that can hide XMP:Subject gets the tags too.
     // The order it uses is TagsList, HierarchicalSubject, then the keywords by the MWG rules.
-    internal static void AddTags(ExifTool.Options options, string[] tags, ExifToolJson? metadata)
+    // A new sidecar holds none of the older tags yet, so it takes a copy of them.
+    internal static void AddTags(
+        ExifTool.Options options,
+        string[] tags,
+        ExifToolJson? metadata,
+        bool isNewSidecar = false
+    )
     {
+        string[]? subject = HeldValues(metadata?.XMPSubject);
+        string[]? hierarchy = HeldValues(metadata?.XMPHierarchicalSubject);
+        string[]? tagsList = HeldValues(metadata?.XMPTagsList);
         bool hasDigest = metadata?.IPTCDigest is not null;
-        bool readsIptcFirst = hasDigest && metadata!.IPTCDigest != metadata.CurrentIPTCDigest;
+        bool readsIptcFirst =
+            hasDigest
+            && metadata!.CurrentIPTCDigest is not null
+            && metadata.IPTCDigest != metadata.CurrentIPTCDigest;
         string[] keywords = metadata?.IPTCKeywords
             ?? metadata?.QuickTimeKeywords
+            ?? metadata?.RIFFKeywords
             ?? metadata?.XMPKeywords
             ?? [];
         string[] olderTags =
-            readsIptcFirst && metadata!.IPTCKeywords is not null
-                ? keywords
-                : metadata?.XMPSubject ?? keywords;
+            readsIptcFirst && metadata!.IPTCKeywords is not null ? keywords : subject ?? keywords;
 
         // A first XMP:Subject hides the keywords stored elsewhere, so it takes them along.
-        AddSubjects(options, metadata?.XMPSubject is null ? [.. olderTags, .. tags] : tags);
+        AddSubjects(options, subject is null || isNewSidecar ? [.. olderTags, .. tags] : tags);
 
-        if (metadata?.XMPHierarchicalSubject is not null)
+        if (hierarchy is not null)
         {
-            AddListValues(options, "XMP:HierarchicalSubject", tags.Select(SwapLevelSeparator));
+            IEnumerable<string> added = tags.Select(SwapLevelSeparator);
+            AddListValues(
+                options,
+                "XMP:HierarchicalSubject",
+                isNewSidecar ? hierarchy.Concat(added) : added
+            );
         }
-        if (metadata?.XMPTagsList is not null)
+        if (tagsList is not null)
         {
-            AddListValues(options, "XMP:TagsList", tags);
+            AddListValues(options, "XMP:TagsList", isNewSidecar ? [.. tagsList, .. tags] : tags);
         }
-        else if (hasDigest && metadata?.XMPHierarchicalSubject is null)
+        else if (hasDigest && hierarchy is null)
         {
             // Any IPTC change makes a stored digest stale, and IPTC:Keywords is read first from then on.
             // IPTC cannot hold every character, so TagsList goes in front of it instead.
             AddListValues(options, "XMP:TagsList", [.. olderTags, .. tags]);
         }
     }
+
+    // ExifTool reports an empty list as one empty value, and a reader passes over it.
+    internal static string[]? HeldValues(string[]? values) =>
+        values?.Any(value => value.Length > 0) == true ? values : null;
 
     // HierarchicalSubject separates levels with a bar, and the other fields use a slash.
     private static string SwapLevelSeparator(string tag) =>
@@ -532,9 +552,11 @@ internal static class MediaUtilities
                 CultureInfo.InvariantCulture
             ) ?? createdDate;
         }
-        bool isGif = string.Equals(extension, ".gif", StringComparison.OrdinalIgnoreCase);
-        string group = isGif ? "XMP" : "EXIF";
-        string? offset = isGif ? null : zoned?.ToString("zzz", CultureInfo.InvariantCulture);
+        bool takesNoExif =
+            string.Equals(extension, ".gif", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(extension, Sidecar.Extension, StringComparison.OrdinalIgnoreCase);
+        string group = takesNoExif ? "XMP" : "EXIF";
+        string? offset = takesNoExif ? null : zoned?.ToString("zzz", CultureInfo.InvariantCulture);
         // An offset of zero says no more than the UTC dates, and could replace a real local time.
         string? localDate =
             zoned is { } local && local.Offset != TimeSpan.Zero

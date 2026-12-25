@@ -79,6 +79,9 @@ internal sealed class FileTrace(string sourcePath)
 
     // Where the file is now, and null while it has no output or once it is deleted.
     internal string? Output { get; set; }
+
+    // The XMP file beside the output, under its temporary name until it is in place.
+    internal string? Sidecar { get; set; }
     internal string? Sha1 { get; private set; }
     internal string? ImageHash { get; private set; }
 
@@ -132,6 +135,7 @@ internal sealed record FileReport(
     ReportReason Reason,
     string? Match,
     string? Output,
+    string? Sidecar,
     string? Sha256,
     string? Sha1,
     string? ImageHash,
@@ -164,7 +168,7 @@ internal sealed class RunReport(string command, CommandLine.Options options)
     internal const string ProcessCommand = "process";
 
     // The README says which changes raise the first number and which raise the second.
-    internal const string SchemaVersion = "1.0";
+    internal const string SchemaVersion = "1.1";
 
     // Keeps a name in any script readable, and the report is never placed in a web page.
     private static readonly ReportJsonContext s_jsonContext = new(
@@ -232,6 +236,7 @@ internal sealed class RunReport(string command, CommandLine.Options options)
             reason,
             match,
             trace.Output,
+            hasOutput ? trace.Sidecar : null,
             trace.Sha256,
             hasOutput ? trace.Sha1 : null,
             hasOutput ? trace.ImageHash : null,
@@ -240,12 +245,13 @@ internal sealed class RunReport(string command, CommandLine.Options options)
             [.. trace.Warnings]
         );
         Log.Debug(
-            "Result for '{FilePath}' is {Outcome} ({Reason}), matching '{MatchPath}', with output '{OutputPath}', SHA-1 '{Sha1}', and image data hash '{ImageHash}'",
+            "Result for '{FilePath}' is {Outcome} ({Reason}), matching '{MatchPath}', with output '{OutputPath}', sidecar '{SidecarPath}', SHA-1 '{Sha1}', and image data hash '{ImageHash}'",
             trace.SourcePath,
             file.Outcome,
             file.Reason,
             file.Match,
             file.Output,
+            file.Sidecar,
             file.Sha1,
             file.ImageHash
         );

@@ -48,6 +48,7 @@ See [Release History][history] for complete release notes and older versions.
 - [Processing Flow](#processing-flow)
   - [Video Containers](#video-containers)
   - [Tag Fields](#tag-fields)
+  - [XMP Sidecars](#xmp-sidecars)
   - [MKV Dates and Tags](#mkv-dates-and-tags)
 - [Undo Flow](#undo-flow)
 - [Import Flow](#import-flow)
@@ -212,7 +213,7 @@ Options:
   --tags <tags>                  Comma-separated tags to apply to every organized file (e.g. "vacation,family")
   --datepath                     Set missing creation date from file path
   --date <date>                  Set this creation date on every file, replacing any date it has (yyyy, yyyy-MM or yyyy-MM-dd)
-  --failunwritable               Count a file as failed when its type cannot take a requested --tags, --tagpath, --datepath or --date write (default: warn)
+  --failunwritable               Count a file as failed when neither it nor its XMP sidecar can take a requested --tags, --tagpath, --datepath or --date write (default: warn)
   --db <db>                      SQLite database file for file state tracking
   --rehash                       Force rehashing of all files, ignoring size/mtime cache
   --trashdb <trashdb>            SQLite database with Immich trash hashes (read-only)
@@ -290,7 +291,7 @@ Options:
   and duplicates are not created. Other tag fields of the file can get them too, see
   [Tag Fields](#tag-fields). An MKV takes the tags as keywords instead, see
   [MKV Dates and Tags](#mkv-dates-and-tags). Only MKV and the detected types in `import`'s ExifTool
-  write list are tagged. Any other type imports with a warning naming the tags it skipped.
+  write list are tagged. For any other type the tags go into an [XMP sidecar](#xmp-sidecars).
 - `--tags`: optional (`import` only). A comma-separated list of tags applied to
   every organized file (e.g. `--tags "vacation,family trip,2018"`). Tags are applied using the
   same remove-then-add pattern as `--tagpath`. Can be combined with `--tagpath`, and both sets of
@@ -303,8 +304,8 @@ Options:
   written with no offset, since its zone is unknown. A year directory gives
   January 1, and only when no directory in the path holds a full date. Opt-in because writing to
   files is destructive. Use it on `import`, since the source path can hold a date that the
-  organized path does not. A type that is neither MKV nor in that write list imports without the date,
-  with a warning naming the skipped date.
+  organized path does not. For a type that is neither MKV nor in that write list, the date goes into
+  an [XMP sidecar](#xmp-sidecars).
   - For `process`, only a converted file is dated, and only when its source has no date. The date
     comes from the source's file name, or else from its folders below `--path`:
     - A folder named `2009-01-02`, `2009_01_02`, or `20090102` gives that day, and so do nested
@@ -330,13 +331,13 @@ Options:
   - In an MKV it also removes the older dates, see [MKV Dates and Tags](#mkv-dates-and-tags).
   - The output directory uses the given date.
   - It cannot be combined with `--datepath`.
-  - A type that is neither MKV nor in that write list imports without the date, as with
-    `--datepath`. Its output directory still uses the given date.
+  - For a type that is neither MKV nor in that write list, the date goes into an
+    [XMP sidecar](#xmp-sidecars), as with `--datepath`.
   - With `--db`, a file imported before is skipped, so its date does not change.
   - An MP4, MOV, or 3GP file cannot hold 1904-01-01 or an earlier date, and is left undated by one.
-- `--failunwritable`: optional (`import` only). A type that is neither MKV nor in that write list
-  fails when given a `--tagpath`, `--tags`, `--datepath`, or `--date` write it cannot take. It is
-  not copied or moved, where by default it imports with a warning.
+- `--failunwritable`: optional (`import` only). A file fails when its
+  [XMP sidecar](#xmp-sidecars) cannot take a `--tagpath`, `--tags`, `--datepath`, or `--date` write
+  that belongs there. It is not copied or moved, where by default it imports with a warning.
 - `--db <path>`: optional for `import` and `process`, **required** for `index`. Path to a
   SQLite database file. Uses a single `files` table (`path` PRIMARY KEY, `sha256`, `sha1`,
   `file_size`, `mtime_ticks`, `is_processed`, `content_identifier`, `image_hash`,
@@ -497,7 +498,7 @@ before reading the file.
 
 ```json
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "tool_version": "1.1.0",
   "command": "import",
   "options": { "path": "/photos/camera", "dryrun": false, "outpath": "/photos/library" },
@@ -508,6 +509,7 @@ before reading the file.
       "reason": "New",
       "match": null,
       "output": "/photos/library/2021/05/02/IMG_0001.jpg",
+      "sidecar": null,
       "sha256": "9f2c...",
       "sha1": "41ab...",
       "image_hash": "c07d...",
@@ -524,7 +526,8 @@ of the command but `--report` and the log options. Each goes by its command line
 given holds its default, or `null` where it has none.
 
 `files` holds one entry for each file found below `--path` at the start, sorted by `source`. A name
-that starts with `.photocleaner-` is not listed, since an unfinished import left it. `process` can run
+that starts with `.photocleaner-` is not listed, since an unfinished import left it. Nor is the
+[sidecar](#xmp-sidecars) of a file. `process` can run
 a file more than once, and its one entry holds the final result.
 
 | Field | Meaning |
@@ -534,11 +537,12 @@ a file more than once, and its one entry holds the final result.
 | `reason` | Why, as one of the codes below. |
 | `match` | The full path of the file this one matched. A match in `--db` or `--skipdb` is the path recorded there. For Import.db that is a source, and on a second run it can be the file itself. For a Live Photo video it is the still, which can be gone when only `--db` still lists it. A trash match has none. |
 | `output` | The full path of the file the run leaves, or `null` when it leaves none. A failed file can have one, such as a moved file whose date was not written. |
+| `sidecar` | The full path of the [XMP sidecar](#xmp-sidecars) that `import` leaves beside `output`, or `null` without one. |
 | `sha256` | The SHA-256 of the source as the run found it. It is `null` only for a file that could not be read. |
 | `sha1` | The SHA-1 of `output`, which Immich uses as its checksum. |
 | `image_hash` | The hash of the image data of `output`. It is `null` when ExifTool gives none, as for a type it cannot hash or an invalid file. It is also `null` when ExifTool never read the file, as for an ignored one. |
 | `date` | The creation date the run found or was given, with no time zone. `import` files the output under it. The output itself can lack it, as with `MetadataNotWritten`, a failed file, or a year too early for its type. It is `null` when there is none, or when the result was known before the date was read. |
-| `date_source` | Where `date` came from: `Embedded`, `FileName`, `Folder`, or `Option` for `--date`. |
+| `date_source` | Where `date` came from: `Embedded` for the file or its sidecar, `FileName`, `Folder`, or `Option` for `--date`. |
 | `warnings` | Codes for what the run warned about, see below. |
 
 | `outcome` | `reason` |
@@ -558,7 +562,7 @@ a file more than once, and its one entry holds the final result.
 | `Undated` | No creation date was found or given. |
 | `NameTaken` | Another file held the name, so the output has a `_N` name. |
 | `MetadataUnreadable` | The metadata could not be read. |
-| `MetadataNotWritten` | The type cannot take the requested date or tags. |
+| `MetadataNotWritten` | The sidecar could not take the requested date or tags, so they are missing. |
 | `StreamLeftOut` | A conversion left out a stream, such as camera data. |
 | `UnconfirmedLivePhoto` | A still has the video's name, and no shared `ContentIdentifier` confirms the pair. |
 | `LongLiveVideo` | The video is paired with a still, and is too long to be a Live Photo. |
@@ -739,9 +743,22 @@ A photo or video can hold its tags in several fields, and Immich shows only one 
 - `XMP:Subject` always gets them.
 - `XMP:TagsList` and `XMP:HierarchicalSubject` get them when the file has that field.
 - A new `XMP:TagsList` gets them, with the older tags, when the file stores an IPTC digest and has neither of those two fields. Any later IPTC change makes that digest stale, and Immich then prefers `IPTC:Keywords` to `XMP:Subject`.
-- A file without `XMP:Subject` also gets its older keywords copied there, from `IPTC:Keywords`, the QuickTime `Keywords` of a video, or `XMP-pdf:Keywords`. A new `XMP:Subject` would hide them otherwise.
+- A file without `XMP:Subject` also gets its older keywords copied there, from `IPTC:Keywords`, the QuickTime `Keywords` of a video, `RIFF:Keywords`, or `XMP-pdf:Keywords`. A new `XMP:Subject` would hide them otherwise.
 
 A slash in a tag, as in `--tags "Trips/Beach"`, makes a tag below another one in Immich. `HierarchicalSubject` uses a bar for that, so the tag is written there as `Trips|Beach`.
+
+### XMP Sidecars
+
+Some types cannot hold a date or tags that `import` can write, such as AVI, WMV, and MTS. `import` then writes them into an XMP file beside the output and leaves the media file as it is. Lightroom does the same for the types it cannot write.
+
+- The sidecar has the whole name of its file, so `clip.avi` gets `clip.avi.xmp`. A file named `clip.xmp` is not taken as a sidecar.
+- A sidecar beside a source file is carried along, under the new name of its file. `--move` deletes it from the source once both are in the library.
+- Its date files the output, ahead of the date in the media file. So a second `import` keeps what the first one was given.
+- New values join the ones a sidecar holds, and its other fields stay. Immich prefers the sidecar, so one that already holds a date or tags gets the new value even when the media file takes it.
+- A damaged sidecar is carried along as it is, with a warning, and its date and tags are not used.
+- A skipped file leaves its sidecar where it is.
+- A name in the library is also taken when only a sidecar has it, so a new file never takes over the sidecar of another.
+- No command lists or counts a sidecar as a file of its own. One without its media file is listed as an unsupported type.
 
 ### MKV Dates and Tags
 
@@ -795,7 +812,7 @@ directories to `outpath/date/filename`:
 1. **Date inference** (opt-in via `--datepath`): when no embedded creation date is found,
    infers one from the source file path below `--path` using `DateFromPath`. It reads filename
    patterns like `20210502_200152.jpg` and directory structures like `2021/05/02/`. The inferred date is
-   written to the destination file (for supported types) and used for subdirectory placement.
+   written to the destination file, or to its [sidecar](#xmp-sidecars), and used for subdirectory placement.
    Applied before the file is moved so the original path is still available. `--date` skips the
    inference and gives every file the same date, whether or not it holds one.
 2. **Skip checks** (opt-in): before any file operation, the source file is hashed (SHA-256;
@@ -829,7 +846,7 @@ directories to `outpath/date/filename`:
    last extension changes. Existing library files are not renamed.
 6. **Tagging**: `--tagpath` splits the source sub-directory path relative to `--path` into
    tokens and writes each as an `XMP:Subject` tag. Other [tag fields](#tag-fields) can get it too. An MKV takes keywords instead. `--tags` applies explicit comma-separated
-   tags to every file. Both can be combined, and tags are merged and deduplicated. Applied after
+   tags to every file. A type that holds no tags gets them in an [XMP sidecar](#xmp-sidecars). Both can be combined, and tags are merged and deduplicated. Applied after
    copy/move, before mtime restore. Files at the root of `--path` receive no path tags.
 7. **Collision handling**: a taken name gets a `_1`, `_2`, ... suffix (e.g. `photo_1.jpg`),
    and a warning is logged. A name is taken when a file in the destination already has it,
