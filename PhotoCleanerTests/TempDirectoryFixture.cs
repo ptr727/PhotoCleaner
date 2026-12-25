@@ -16,8 +16,8 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
     internal const string DngVersion15 = "1.5.0.0";
 
     // Generated source file names
-    internal const string SmallJpegFile = "small.jpg";
-    internal const string SmallPngFile = "small.png";
+    internal const string SmallJpegFile = "1x1.jpg";
+    internal const string SmallPngFile = "1x1.png";
     internal const string DngV14File = "dng_v1_4.dng";
     internal const string DngV15File = "dng_v1_5.dng";
     internal const string ShortVideoFile = "short.mp4";
@@ -147,7 +147,7 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
             "-f",
             "lavfi",
             "-i",
-            "color=c=red:s=16x16",
+            "color=c=red:s=1x1",
             "-frames:v",
             "1",
             SourceFile(SmallJpegFile),
@@ -156,7 +156,7 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
             "-f",
             "lavfi",
             "-i",
-            "color=c=blue:s=16x16",
+            "color=c=blue:s=1x1",
             "-frames:v",
             "1",
             SourceFile(SmallPngFile),
@@ -167,15 +167,7 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
     {
         // Create a TIFF, then set DNGVersion so ExifTool identifies it as image/x-adobe-dng
         string tifPath = Path.Combine(SourceDir, "tmp.tif");
-        await RunFfmpegAsync([
-            "-f",
-            "lavfi",
-            "-i",
-            "color=c=red:s=16x16",
-            "-frames:v",
-            "1",
-            tifPath,
-        ]);
+        await RunFfmpegAsync(["-f", "lavfi", "-i", "color=c=red:s=1x1", "-frames:v", "1", tifPath]);
 
         string dng14Path = SourceFile(DngV14File);
         File.Copy(tifPath, dng14Path);
