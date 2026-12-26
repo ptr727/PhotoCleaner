@@ -123,7 +123,7 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
                 string file in Directory.EnumerateFiles(workDir, "*", SearchOption.AllDirectories)
             )
             {
-                File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+                MediaUtilities.SetReadOnly(file, false);
             }
         }
         Directory.Delete(workDir, recursive: true);
