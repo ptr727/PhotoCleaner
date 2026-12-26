@@ -40,6 +40,7 @@ Utility to prepare photos and videos for import into photo managers.
   - A file with its tags only in `IPTC:Keywords`, or in the `Keywords` of a video, keeps them in Immich. Before, it showed only the new ones.
   - A file with `IPTC:Keywords` gets the new tags there too, for apps that read IPTC alone.
   - A tag given twice is written once.
+  - A JPEG with two XMP packets takes them too, and its packets are merged. Before, it was imported without them, with no warning.
 - `import` writes a date or tags that a type cannot hold into an XMP sidecar, such as `clip.avi.xmp`:
   - Before, an AVI, WMV, or MTS file was imported without them, with a warning.
   - A sidecar beside a source file is carried along, and its date and tags count as those of the file.

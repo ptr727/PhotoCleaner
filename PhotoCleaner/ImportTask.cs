@@ -1140,16 +1140,20 @@ internal sealed class ImportTask(
         if (
             !string.IsNullOrEmpty(createdDate)
             && !ReportWrite(
-                await MediaUtilities
-                    .TrySetCreateDateAsync(
-                        createdDate,
+                await WriteMergingXmpAsync(
+                        () =>
+                            MediaUtilities.TrySetCreateDateAsync(
+                                createdDate,
+                                destFile,
+                                ExifToolCommand,
+                                true,
+                                killToken,
+                                cancellationToken,
+                                detectedExtension,
+                                replace: options.Date is not null
+                            ),
                         destFile,
-                        ExifToolCommand,
-                        true,
-                        killToken,
-                        cancellationToken,
-                        detectedExtension,
-                        replace: options.Date is not null
+                        cancellationToken
                     )
                     .ConfigureAwait(false),
                 "created date",
@@ -1165,7 +1169,11 @@ internal sealed class ImportTask(
         if (
             tags.Length > 0
             && !ReportWrite(
-                await ApplyTagsAsync(tags, metadata, destFile, cancellationToken)
+                await WriteMergingXmpAsync(
+                        () => ApplyTagsAsync(tags, metadata, destFile, cancellationToken),
+                        destFile,
+                        cancellationToken
+                    )
                     .ConfigureAwait(false),
                 "tags",
                 sourceFile,
@@ -1190,6 +1198,22 @@ internal sealed class ImportTask(
             )
             ? "IPTC digest"
             : null;
+    }
+
+    // ExifTool writes no XMP to a file that sets a property twice, as one with two XMP packets can.
+    private async Task<string?> WriteMergingXmpAsync(
+        Func<Task<string?>> write,
+        string destFile,
+        CancellationToken cancellationToken
+    )
+    {
+        string? failure = await write().ConfigureAwait(false);
+        return failure is null || !MediaUtilities.IsDuplicateXmp(failure)
+            ? failure
+            : await MediaUtilities
+                .MergeXmpAsync(ExifToolCommand, destFile, killToken, cancellationToken)
+                .ConfigureAwait(false)
+                ?? await write().ConfigureAwait(false);
     }
 
     // The date and the tags go in one write, and the failure returns as for an ExifTool write.

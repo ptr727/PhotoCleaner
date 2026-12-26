@@ -766,6 +766,8 @@ A file can store an IPTC digest, a checksum of its IPTC fields. It decides which
 
 A slash in a tag, as in `--tags "Trips/Beach"`, makes a tag below another one in Immich. `HierarchicalSubject` uses a bar for that, so the tag is written there as `Trips|Beach`.
 
+A JPEG can hold two XMP packets that set the same properties, as some phones and photo libraries write. ExifTool changes no XMP in such a file, so `import` merges the packets before it writes a date or tags. The tags of every packet stay. Where another property has different values, only one stays, and a warning names the property.
+
 ### XMP Sidecars
 
 Some types cannot hold a date or tags that `import` can write, such as AVI, WMV, and MTS. `import` then writes them into an XMP file beside the output and leaves the media file as it is. Lightroom does the same for the types it cannot write.
