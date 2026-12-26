@@ -1,5 +1,5 @@
+using System.Text;
 using CliWrap;
-using CliWrap.Builders;
 
 namespace PhotoCleaner;
 
@@ -7,7 +7,7 @@ namespace PhotoCleaner;
 
 internal static class ExifTool
 {
-    internal sealed class Options(ArgumentsBuilder argumentsBuilder)
+    internal sealed class Options(List<string> arguments)
     {
         public Options GroupNames() => Add("-groupNames");
 
@@ -43,10 +43,9 @@ internal static class ExifTool
 
         public Options RemoveTagValue(string tag, string value) => Add($"-{tag}-={value}");
 
-        // Always escaped and never skipped, since a split or dropped value shifts the arguments after it.
         private Options Add(string option)
         {
-            _ = argumentsBuilder.Add(option, true);
+            arguments.Add(option);
             return this;
         }
     }
@@ -64,6 +63,8 @@ internal static class ExifTool
     internal interface IBuilder
     {
         Command Build();
+
+        Command Build(bool useArgumentFile);
     }
 
     internal sealed class Builder(string targetFilePath)
@@ -72,25 +73,53 @@ internal static class ExifTool
             ITargetFile,
             IBuilder
     {
-        private readonly ArgumentsBuilder _argumentsBuilder = new();
+        private readonly List<string> _arguments = [];
 
-        public Command Build() => WithArguments(_argumentsBuilder.Build());
+        // On Windows a command line reaches ExifTool in the system code page.
+        // A character outside that page changes on the way, so the arguments go through standard input there.
+        public Command Build() => Build(OperatingSystem.IsWindows());
+
+        // An argument file has no safe way to write a line break.
+        // The escape ExifTool offers for one also changes a dollar or at sign.
+        public Command Build(bool useArgumentFile) =>
+            useArgumentFile
+            && !_arguments.Any(argument => argument.AsSpan().ContainsAny('\r', '\n'))
+                ? WithArguments(["-charset", "filename=UTF8", "-@", "-"])
+                    .WithStandardInputPipe(
+                        PipeSource.FromString(
+                            string.Concat(_arguments.Select(ToArgumentFileLine)),
+                            Encoding.UTF8
+                        )
+                    )
+                : WithArguments(_arguments);
 
         public ITargetFile Options(Action<Options> options)
         {
-            options(new(_argumentsBuilder));
+            options(new(_arguments));
             return this;
         }
 
         public IBuilder TargetFile(string path)
         {
-            _ = _argumentsBuilder.Add(path, true);
+            _arguments.Add(path);
             return this;
         }
 
         public static IOptions Create(string targetFilePath) => new Builder(targetFilePath);
 
         public static Command Version(string targetFilePath) =>
-            new Builder(targetFilePath).WithArguments(args => args.Add("-ver").Build());
+            new Builder(targetFilePath).WithArguments(["-ver"]);
+
+        // ExifTool drops one space after the equals sign of a line, so a value that starts with one gets another.
+        private static string ToArgumentFileLine(string argument)
+        {
+            int value = argument.IndexOf('=', StringComparison.Ordinal) + 1;
+            bool startsWithSpace =
+                argument.StartsWith('-', StringComparison.Ordinal)
+                && value > 0
+                && value < argument.Length
+                && argument[value] == ' ';
+            return (startsWithSpace ? argument.Insert(value, " ") : argument) + "\n";
+        }
     }
 }

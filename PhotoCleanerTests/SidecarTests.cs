@@ -383,7 +383,7 @@ public sealed class SidecarTests(TempDirectoryFixture fixture)
             .Builder.Create("exiftool")
             .Options(options => MediaUtilities.AddTags(options, ["New"], metadata, isNewSidecar))
             .TargetFile("photo.jpg")
-            .Build()
+            .Build(useArgumentFile: false)
             .Arguments;
 
     private string Add(string sourceFile, string name)

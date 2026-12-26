@@ -1,3 +1,4 @@
+using System.Text;
 using CliWrap;
 using PhotoCleaner;
 
@@ -34,7 +35,7 @@ public sealed class ToolBuilderTests
             .Builder.Create("exiftool")
             .Options(options)
             .TargetFile(targetFile)
-            .Build()
+            .Build(useArgumentFile: false)
             .Arguments;
 
     [Theory]
@@ -430,6 +431,52 @@ public sealed class ToolBuilderTests
 
         // Assert
         actual.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task ExifTool_ArgumentFile_HoldsOneArgumentPerLine()
+    {
+        // Arrange
+        string path = "/media/\u5199\u771F one.jpg";
+        using MemoryStream input = new();
+
+        // Act
+        Command command = ExifTool
+            .Builder.Create("exiftool")
+            .Options(options =>
+                options
+                    .OverwriteOriginal()
+                    .SetTag("CreateDate", string.Empty)
+                    .AddTagValue("XMP:Subject", " \u5199")
+            )
+            .TargetFile(path)
+            .Build(useArgumentFile: true);
+        await command.StandardInputPipe.CopyToAsync(input, TestContext.Current.CancellationToken);
+
+        // Assert
+        command.Arguments.Should().Be(Raw("-charset", "filename=UTF8", "-@", "-"));
+        input
+            .ToArray()
+            .Should()
+            .Equal(
+                Encoding.UTF8.GetBytes(
+                    $"-overwrite_original\n-CreateDate=\n-XMP:Subject+=  \u5199\n{path}\n"
+                )
+            );
+    }
+
+    [Theory]
+    [InlineData("one\ntwo")]
+    [InlineData("one\rtwo")]
+    public void ExifTool_ArgumentFile_LineBreakKeepsTheCommandLine(string value)
+    {
+        Command command = ExifTool
+            .Builder.Create("exiftool")
+            .Options(options => options.SetTag("XMP:Title", value))
+            .TargetFile(SpacedPath)
+            .Build(useArgumentFile: true);
+
+        command.Arguments.Should().Be(Raw($"-XMP:Title={value}", SpacedPath));
     }
 
     [Fact]

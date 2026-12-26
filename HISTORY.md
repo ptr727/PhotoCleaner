@@ -59,6 +59,9 @@ Utility to prepare photos and videos for import into photo managers.
   - A converted MP4 from a transport stream now gets the camera make and model too.
   - The keywords of an MKV become `XMP:Subject` tags in its MP4.
   - An MTS or M2TS clip at or under `--duration` is now deleted too, once it is converted. A `.bak` file keeps it unless `--skipbackup` is set.
+- On Windows, `import`, `process`, and `index` handle a file name with characters outside the system code page, such as Japanese letters or an emoji:
+  - Before, ExifTool did not find the file, so it was not processed.
+  - Tags with such characters are now written right too, accented letters included.
 - `process` copies the metadata to a converted file whose name holds a percent sign, such as `Trip%20day.avi`. Before, it silently copied none.
 - A conversion that re-encodes keeps every video, audio, and subtitle stream. Before, it kept one of each type:
   - PCM audio in any stream of a MOV or MP4 starts its conversion. The PCM streams become AAC, and so does audio that MP4 cannot hold.

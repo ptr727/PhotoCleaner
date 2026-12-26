@@ -45,11 +45,6 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
     [Fact]
     public async Task ExecuteAsync_AssetIdWithPlusAndFullwidthSlash_DeletesVideo()
     {
-        Assert.SkipWhen(
-            OperatingSystem.IsWindows(),
-            "ExifTool gets the name changed on Windows, see issue 502"
-        );
-
         // U+FF0F is the fullwidth solidus, which an asset id can carry in place of a slash.
         string videoName = $"IMG_1234_Ab+Cd{(char)0xFF0F}Ef.mp4";
         await RunPairAsync(

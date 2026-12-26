@@ -2377,7 +2377,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             .Builder.Create("exiftool")
             .Options(MediaUtilities.CreateDateOptions(date, file, replace: replace))
             .TargetFile(file)
-            .Build();
+            .Build(useArgumentFile: false);
         return $" {command.Arguments} ";
     }
 
