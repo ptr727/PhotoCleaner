@@ -413,7 +413,11 @@ internal static partial class MediaUtilities
 
             BufferedCommandResult result = await ToolRunner
                 .RunAsync(
-                    ExifTool.Builder.Create(exifTool).Options(options).TargetFile(filePath).Build(),
+                    ExifTool
+                        .Builder.Create(exifTool)
+                        .Options(exifToolOptions => options(exifToolOptions.OverwriteOriginal()))
+                        .TargetFile(filePath)
+                        .Build(),
                     killToken,
                     cancellationToken
                 )
@@ -440,6 +444,7 @@ internal static partial class MediaUtilities
     }
 
     // Returns why ExifTool cannot write to the file, or null when it can, and changes nothing on disk.
+    // The options never hold -overwrite_original, since ExifTool then deletes a file that no option changes.
     internal static async Task<string?> TestExifToolWriteAsync(
         string exifTool,
         string filePath,
@@ -626,7 +631,7 @@ internal static partial class MediaUtilities
         return WriteExifToolAsync(
             exifTool,
             filePath,
-            options => options.OverwriteOriginal().CopyTag("CurrentIPTCDigest", "IPTCDigest"),
+            options => options.CopyTag("CurrentIPTCDigest", "IPTCDigest"),
             false,
             killToken,
             cancellationToken
@@ -752,7 +757,6 @@ internal static partial class MediaUtilities
 
         return options =>
         {
-            _ = options.OverwriteOriginal();
             foreach (string tag in clearTags)
             {
                 _ = options.SetTag(tag, string.Empty);

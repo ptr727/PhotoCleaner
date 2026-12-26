@@ -4723,7 +4723,7 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
             Task<string?> write = MediaUtilities.WriteExifToolAsync(
                 stub,
                 file,
-                options => options.OverwriteOriginal(),
+                _ => { },
                 false,
                 killSource.Token,
                 TestContext.Current.CancellationToken

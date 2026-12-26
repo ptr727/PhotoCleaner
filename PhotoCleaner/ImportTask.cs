@@ -990,29 +990,25 @@ internal sealed class ImportTask(
             await CopySidecarAsync(sourceSidecar, stagedSidecar).ConfigureAwait(false);
         }
 
-        if (createdDate.Length == 0 && tags.Length == 0)
-        {
-            return null;
-        }
-
-        Action<ExifTool.Options> writeValues = SidecarOptions(
-            stagedSidecar,
-            sourceSidecar is not null,
-            createdDate,
-            tags,
-            sidecarMetadata,
-            mediaMetadata
-        );
-        return await MediaUtilities
-            .WriteExifToolAsync(
-                ExifToolCommand,
-                stagedSidecar,
-                exifTool => writeValues(exifTool.OverwriteOriginal()),
-                true,
-                killToken,
-                cancellationToken
-            )
-            .ConfigureAwait(false);
+        return createdDate.Length == 0 && tags.Length == 0
+            ? null
+            : await MediaUtilities
+                .WriteExifToolAsync(
+                    ExifToolCommand,
+                    stagedSidecar,
+                    SidecarOptions(
+                        stagedSidecar,
+                        sourceSidecar is not null,
+                        createdDate,
+                        tags,
+                        sidecarMetadata,
+                        mediaMetadata
+                    ),
+                    true,
+                    killToken,
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
     }
 
     private static Action<ExifTool.Options> SidecarOptions(
@@ -1560,11 +1556,7 @@ internal sealed class ImportTask(
         return MediaUtilities.WriteExifToolAsync(
             ExifToolCommand,
             destFile,
-            options =>
-            {
-                MediaUtilities.AddTags(options, tags, metadata);
-                _ = options.OverwriteOriginal();
-            },
+            options => MediaUtilities.AddTags(options, tags, metadata),
             true,
             killToken,
             cancellationToken

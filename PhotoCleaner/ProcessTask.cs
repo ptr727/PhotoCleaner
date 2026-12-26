@@ -1135,8 +1135,7 @@ internal sealed class ProcessTask(
             .WriteExifToolAsync(
                 ExifToolCommand,
                 outputFile,
-                exifTool =>
-                    exifTool.TagsFromSibling(fileInfo.Extension).CopyAllTags().OverwriteOriginal(),
+                exifTool => exifTool.TagsFromSibling(fileInfo.Extension).CopyAllTags(),
                 false,
                 killToken,
                 cancellationToken
@@ -1190,14 +1189,7 @@ internal sealed class ProcessTask(
                 outputFile,
                 exifTool =>
                 {
-                    if (setDate is null)
-                    {
-                        _ = exifTool.OverwriteOriginal();
-                    }
-                    else
-                    {
-                        setDate(exifTool);
-                    }
+                    setDate?.Invoke(exifTool);
                     if (setCamera && !string.IsNullOrEmpty(make))
                     {
                         _ = exifTool.SetTag("Keys:Make", make);
@@ -1234,7 +1226,6 @@ internal sealed class ProcessTask(
                 outputFile,
                 exifTool =>
                 {
-                    _ = exifTool.OverwriteOriginal();
                     if (Sidecar.HoldsTags(_sidecarMetadata))
                     {
                         // Any of these left from the media file could hide the tags of the sidecar.
