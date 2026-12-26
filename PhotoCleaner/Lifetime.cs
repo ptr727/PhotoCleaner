@@ -185,5 +185,5 @@ internal sealed partial class Lifetime
 
     [LibraryImport("libc", EntryPoint = "kill")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-    private static partial int Kill(int processId, int signalNumber);
+    internal static partial int Kill(int processId, int signalNumber);
 }

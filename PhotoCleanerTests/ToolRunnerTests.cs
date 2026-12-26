@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using CliWrap;
 using CliWrap.Buffered;
 using PhotoCleaner;
@@ -83,5 +84,52 @@ public sealed class ToolRunnerTests : IDisposable
         await run.Invoking(task => task.WaitAsync(TimeSpan.FromSeconds(60)))
             .Should()
             .ThrowAsync<OperationCanceledException>();
+    }
+
+    // The subshell ends at once, so its child has another parent and no search from the tool finds it.
+    [Fact]
+    public async Task RunAsync_Kill_EndsAnOrphanInTheGroupOfTheTool()
+    {
+        using CancellationTokenSource kill = new();
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(60));
+        string stub = TempDirectoryFixture.WriteExifToolStub(
+            _workDir,
+            "(sleep 300 > /dev/null 2>&1 & echo $! > \"$0.pid\")\n: > \"$0.ready\"\nsleep 300\n"
+        );
+
+        Task run = ToolRunner.RunAsync(
+            Cli.Wrap(stub),
+            kill.Token,
+            TestContext.Current.CancellationToken
+        );
+        while (!File.Exists(stub + ".ready"))
+        {
+            await Task.Delay(20, timeout.Token);
+        }
+        using Process orphan = Process.GetProcessById(
+            int.Parse(
+                await File.ReadAllTextAsync(stub + ".pid", timeout.Token),
+                CultureInfo.InvariantCulture
+            )
+        );
+        await kill.CancelAsync();
+
+        try
+        {
+            await run.Invoking(task => task.WaitAsync(TimeSpan.FromSeconds(60)))
+                .Should()
+                .ThrowAsync<OperationCanceledException>();
+            await orphan
+                .Invoking(process => process.WaitForExitAsync(timeout.Token))
+                .Should()
+                .NotThrowAsync("one signal ends the whole group");
+        }
+        finally
+        {
+            if (!orphan.HasExited)
+            {
+                orphan.Kill();
+            }
+        }
     }
 }
