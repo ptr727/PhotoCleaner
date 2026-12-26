@@ -295,12 +295,13 @@ internal sealed class RunReport(string command, CommandLine.Options options)
             }
 
             await MediaUtilities
-                .FlushAndRenameAsync(tempFile, options.Report.FullName, true, killToken)
+                .FlushAndRenameAsync(tempFile, options.Report.FullName, killToken)
                 .ConfigureAwait(false);
         }
-        finally
+        catch
         {
             MediaUtilities.RemoveTemporaryFile(tempFile);
+            throw;
         }
         Log.Information(
             "Wrote the report of {FileCount} files to '{FilePath}'",
@@ -312,8 +313,8 @@ internal sealed class RunReport(string command, CommandLine.Options options)
     private static (FileStream Stream, string Path) CreateTemporary(FileInfo report)
     {
         _ = Directory.CreateDirectory(report.DirectoryName!);
-        string tempFile = MediaUtilities.GetUniqueFileName(report.FullName + ".temp");
-        return (new FileStream(tempFile, FileMode.CreateNew, FileAccess.Write), tempFile);
+        string tempFile = NameClaim.CreateTemporary(report.FullName + ".temp");
+        return (new FileStream(tempFile, FileMode.Open, FileAccess.Write), tempFile);
     }
 
     // Fills in what the run itself had no need to compute.

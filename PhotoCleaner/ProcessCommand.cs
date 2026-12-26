@@ -177,20 +177,19 @@ internal sealed class ProcessCommand(
         int counter = 1;
         foreach (string file in files)
         {
-            string uniqueFileName = GetUniqueFileName(file, ref counter);
-            Log.Warning("Renaming '{SourcePath}' to '{DestinationPath}'", file, uniqueFileName);
+            // An XMP file beside an unsupported type is in the list as a file of its own, so it stays.
+            string? sidecar =
+                Sidecar.Find(file) is { } found && !_traces.ContainsKey(found) ? found : null;
+            string uniqueFileName;
+            do
+            {
+                uniqueFileName = GetUniqueFileName(file, ref counter);
+                Log.Warning("Renaming '{SourcePath}' to '{DestinationPath}'", file, uniqueFileName);
+            } while (!options.DryRun && !Sidecar.TryMoveToFreeName(file, uniqueFileName, sidecar));
+
             FileTrace trace = _traces[file];
             if (!options.DryRun)
             {
-                // An XMP file beside an unsupported type is in the list as a file of its own, so it stays.
-                if (Sidecar.Find(file) is { } sidecar && _traces.ContainsKey(sidecar))
-                {
-                    File.Move(file, uniqueFileName, false);
-                }
-                else
-                {
-                    Sidecar.MoveWithFile(file, uniqueFileName);
-                }
                 _ = _traces.Remove(file);
                 _traces[uniqueFileName] = trace;
             }

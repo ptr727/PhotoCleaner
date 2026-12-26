@@ -5277,6 +5277,55 @@ public sealed class ImportCopyAndMoveTests : IDisposable
             .Be("media");
     }
 
+    // Two processes can want one temporary name, and the cleanup of one must leave the copy of the other.
+    [Fact]
+    public async Task CopyToTemporaryAsync_ManyAtOnce_EachGetsItsOwnCopy()
+    {
+        const int count = 32;
+        string[] sources =
+        [
+            .. Enumerable.Range(0, count).Select(i => Path.Combine(_workDir, $"source{i}.mp4")),
+        ];
+        foreach (string source in sources)
+        {
+            await WriteAsync(source, source);
+        }
+
+        string[] copies = await Task.WhenAll(
+            sources.Select(source =>
+                Task.Run(
+                    () => ImportTask.CopyToTemporaryAsync(source, Dest, CancellationToken.None),
+                    TestContext.Current.CancellationToken
+                )
+            )
+        );
+
+        copies.Should().OnlyHaveUniqueItems();
+        string[] contents = await Task.WhenAll(copies.Select(ReadAsync));
+        contents.Should().Equal(sources);
+    }
+
+    [Fact]
+    public async Task CopyToTemporaryAsync_ReadOnlySource_KeepsItsMode()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Windows has no Unix file modes");
+            return;
+        }
+
+        await WriteAsync(Source, "media");
+        File.SetUnixFileMode(Source, UnixFileMode.UserRead | UnixFileMode.GroupRead);
+
+        string tempFile = await ImportTask.CopyToTemporaryAsync(
+            Source,
+            Dest,
+            CancellationToken.None
+        );
+
+        File.GetUnixFileMode(tempFile).Should().Be(UnixFileMode.UserRead | UnixFileMode.GroupRead);
+    }
+
     [Fact]
     public async Task CopyToTemporaryAsync_KilledMidCopy_StopsAndRemovesTheTemporaryFile()
     {
@@ -5321,9 +5370,7 @@ public sealed class ImportCopyAndMoveTests : IDisposable
     {
         await WriteAsync(Source, "media");
 
-        (await ImportTask.MoveIntoPlaceAsync(Source, Dest, new CancellationToken(canceled: true)))
-            .Should()
-            .BeTrue();
+        (await MoveAsync(Source, new CancellationToken(canceled: true))).Should().BeTrue();
 
         // A cancelled kill token ends any copy at once, so only a rename gets here.
         Directory.GetFiles(_workDir).Should().Equal([Dest]);
@@ -5339,7 +5386,7 @@ public sealed class ImportCopyAndMoveTests : IDisposable
         await WriteAsync(source, "new");
         await WriteAsync(Dest, "old");
 
-        Func<Task> move = () => ImportTask.MoveIntoPlaceAsync(source, Dest, CancellationToken.None);
+        Func<Task> move = () => MoveAsync(source, CancellationToken.None);
 
         _ = await move.Should().ThrowAsync<IOException>();
         (await ReadAsync(Dest)).Should().Be("old");
@@ -5356,9 +5403,7 @@ public sealed class ImportCopyAndMoveTests : IDisposable
         string source = OtherVolumeSource();
         await WriteAsync(source, "media");
 
-        (await ImportTask.MoveIntoPlaceAsync(source, Dest, CancellationToken.None))
-            .Should()
-            .BeTrue();
+        (await MoveAsync(source, CancellationToken.None)).Should().BeTrue();
 
         File.Exists(source).Should().BeFalse();
         Directory.GetFiles(_workDir).Should().Equal([Dest]);
@@ -5371,8 +5416,7 @@ public sealed class ImportCopyAndMoveTests : IDisposable
         string source = OtherVolumeSource();
         await WriteAsync(source, "media");
 
-        Func<Task> move = () =>
-            ImportTask.MoveIntoPlaceAsync(source, Dest, new CancellationToken(canceled: true));
+        Func<Task> move = () => MoveAsync(source, new CancellationToken(canceled: true));
 
         _ = await move.Should().ThrowAsync<OperationCanceledException>();
         (await ReadAsync(source)).Should().Be("media");
@@ -5393,9 +5437,7 @@ public sealed class ImportCopyAndMoveTests : IDisposable
         await WriteAsync(source, "media");
         File.SetUnixFileMode(_otherDir!, UnixFileMode.UserRead | UnixFileMode.UserExecute);
 
-        (await ImportTask.MoveIntoPlaceAsync(source, Dest, CancellationToken.None))
-            .Should()
-            .BeFalse();
+        (await MoveAsync(source, CancellationToken.None)).Should().BeFalse();
 
         (await ReadAsync(source)).Should().Be("media");
         Directory.GetFiles(_workDir).Should().Equal([Dest]);
@@ -5409,7 +5451,7 @@ public sealed class ImportCopyAndMoveTests : IDisposable
         await MakePipeAsync(source);
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(60));
 
-        Task<bool> move = ImportTask.MoveIntoPlaceAsync(source, Dest, CancellationToken.None);
+        Task<bool> move = MoveAsync(source, CancellationToken.None);
         await using (await WriteToPipeAsync(source))
         {
             while (!File.Exists(Dest + ".temp"))
@@ -5425,6 +5467,45 @@ public sealed class ImportCopyAndMoveTests : IDisposable
         (await move.WaitAsync(timeout.Token)).Should().BeFalse();
         Directory.GetFiles(_workDir).Should().Equal([Dest]);
         (await ReadAsync(Dest)).Should().Be("media");
+    }
+
+    // Takes the wanted name alone, so a taken one fails the move.
+    private async Task<bool> MoveAsync(string source, CancellationToken killToken)
+    {
+        (string destFile, bool sourceDeleted) = await ImportTask.MoveIntoPlaceAsync(
+            source,
+            Dest,
+            new FileTrace(source),
+            name => NameClaim.TryTake(name, false) ?? throw new IOException("The name is taken"),
+            killToken
+        );
+        destFile.Should().Be(Dest);
+        return sourceDeleted;
+    }
+
+    [Fact]
+    public async Task MoveIntoPlaceAsync_NameTakenDuringTheCopy_ReturnsTheNameTheFileGot()
+    {
+        string source = OtherVolumeSource();
+        await File.WriteAllTextAsync(source, "media", TestContext.Current.CancellationToken);
+        string next = Path.Combine(_workDir, "next.mp4");
+        int claims = 0;
+
+        (string destFile, bool sourceDeleted) = await ImportTask.MoveIntoPlaceAsync(
+            source,
+            Dest,
+            new FileTrace(source),
+            name => NameClaim.TryTake(++claims == 1 ? name : next, false)!,
+            CancellationToken.None
+        );
+
+        claims.Should().Be(2);
+        destFile.Should().Be(next);
+        sourceDeleted.Should().BeTrue();
+        (await File.ReadAllTextAsync(next, TestContext.Current.CancellationToken))
+            .Should()
+            .Be("media");
+        File.Exists(Dest).Should().BeFalse();
     }
 
     private string OtherVolumeSource()

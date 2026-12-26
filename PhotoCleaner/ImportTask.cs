@@ -593,11 +593,19 @@ internal sealed class ImportTask(
             _ = Directory.CreateDirectory(Path.GetDirectoryName(finalDest)!);
             if (hasSidecar)
             {
-                trace.Sidecar = ReserveDestination(
-                    MediaUtilities.StagedFileName(sidecarDest),
-                    file,
-                    claimed
-                );
+                using (
+                    NameClaim staged = ClaimFreeName(
+                        MediaUtilities.StagedFileName(sidecarDest),
+                        null,
+                        false,
+                        file,
+                        claimed
+                    )
+                )
+                {
+                    trace.Sidecar = staged.MediaFile;
+                    staged.Keep();
+                }
                 string? sidecarFailure = await StageSidecarAsync(
                         sourceSidecar,
                         trace.Sidecar,
@@ -617,23 +625,30 @@ internal sealed class ImportTask(
                     }
 
                     _ = trace.Warnings.Add(ReportWarning.MetadataNotWritten);
-                    MediaUtilities.RemoveTemporaryFile(trace.Sidecar);
                     if (sourceSidecar is null)
                     {
+                        MediaUtilities.RemoveTemporaryFile(trace.Sidecar);
                         trace.Sidecar = null;
                     }
                     else
                     {
-                        File.Copy(sourceSidecar, trace.Sidecar);
+                        await CopySidecarAsync(sourceSidecar, trace.Sidecar).ConfigureAwait(false);
                     }
                 }
             }
 
             if (options.Move)
             {
-                await PlaceSidecarAsync(trace, sidecarDest).ConfigureAwait(false);
-                sourceLeft = !await MoveIntoPlaceAsync(file, finalDest, killToken)
+                (finalDest, bool sourceDeleted) = await MoveIntoPlaceAsync(
+                        file,
+                        finalDest,
+                        trace,
+                        reserved => ClaimDestination(requestedDest, reserved, file, trace, claimed),
+                        killToken
+                    )
                     .ConfigureAwait(false);
+                sourceLeft = !sourceDeleted;
+                current = finalDest;
                 trace.Output = finalDest;
                 if (
                     !sourceLeft
@@ -644,7 +659,7 @@ internal sealed class ImportTask(
                     Log.Error(
                         sidecarLeft,
                         "Kept '{DestinationPath}', and failed to delete its source '{SourcePath}'",
-                        sidecarDest,
+                        trace.Sidecar,
                         sourceSidecar
                     );
                     sourceLeft = true;
@@ -674,14 +689,16 @@ internal sealed class ImportTask(
             if (!options.Move && writesMedia)
             {
                 // ExifTool tells RAW types apart by extension, so the whole copy takes its own back for the writes.
-                // The name is reserved, since a leftover copy can push two files onto the same next free one.
-                string staged = ReserveDestination(
+                // The name is claimed, since a leftover copy can push two files onto the same next free one.
+                using NameClaim staged = ClaimFreeName(
                     MediaUtilities.StagedFileName(finalDest),
+                    null,
+                    false,
                     file,
                     claimed
                 );
-                File.Move(current, staged);
-                current = staged;
+                staged.Place(current, staged.MediaFile);
+                current = staged.MediaFile;
             }
 
             string? failedWrite = await WriteMetadataAsync(
@@ -710,11 +727,18 @@ internal sealed class ImportTask(
                     return new(ImportResult.Failed, ReportReason.MetadataWriteFailed);
                 }
 
-                // The sidecar goes first, since a kill in between must not leave a library file without its values.
-                await PlaceSidecarAsync(trace, sidecarDest).ConfigureAwait(false);
-                await MediaUtilities
-                    .FlushAndRenameAsync(current, finalDest, false, killToken)
-                    .ConfigureAwait(false);
+                await FlushAsync(trace.Sidecar, killToken).ConfigureAwait(false);
+                await FlushAsync(current, killToken).ConfigureAwait(false);
+                using NameClaim claim = ClaimDestination(
+                    requestedDest,
+                    finalDest,
+                    file,
+                    trace,
+                    claimed
+                );
+                PlaceSidecar(claim, trace);
+                claim.Place(current, claim.MediaFile);
+                finalDest = claim.MediaFile;
                 current = finalDest;
                 trace.Output = finalDest;
             }
@@ -798,43 +822,90 @@ internal sealed class ImportTask(
         CancellationToken killToken
     )
     {
-        string tempFile = MediaUtilities.GetUniqueFileName(destFile + ".temp");
+        while (true)
+        {
+            string tempFile = NameClaim.FindTemporaryName(destFile + ".temp");
+            try
+            {
+                // File.Copy clones the file where the volume can, which a copy through streams never does.
+                // It claims the name itself, since on macOS a copy onto a file deletes that file first.
+                await MediaUtilities
+                    .RunBlockingAsync(() => File.Copy(sourceFile, tempFile, false), killToken)
+                    .ConfigureAwait(false);
+                return tempFile;
+            }
+            catch (IOException ex) when (NameClaim.IsNameTaken(ex, tempFile))
+            {
+                // The file belongs to another writer, so the next name is tried.
+            }
+            catch
+            {
+                MediaUtilities.RemoveTemporaryFile(tempFile);
+                throw;
+            }
+        }
+    }
+
+    // The copy replaces the claimed file in one step, so the name is never free in between.
+    private async Task CopySidecarAsync(string sourceSidecar, string stagedSidecar)
+    {
+        string copy = await CopyToTemporaryAsync(sourceSidecar, stagedSidecar, killToken)
+            .ConfigureAwait(false);
         try
         {
-            // File.Copy clones the file where the volume can, which a copy through streams never does.
-            await MediaUtilities
-                .RunBlockingAsync(() => File.Copy(sourceFile, tempFile), killToken)
-                .ConfigureAwait(false);
-            return tempFile;
+            // Windows replaces no read-only file, and an earlier copy keeps that mark of its source.
+            if (OperatingSystem.IsWindows())
+            {
+                SetReadOnly(stagedSidecar, false);
+            }
+            File.Move(copy, stagedSidecar, true);
         }
         catch
         {
-            MediaUtilities.RemoveTemporaryFile(tempFile);
+            MediaUtilities.RemoveTemporaryFile(copy);
             throw;
         }
     }
 
-    // Returns false when the file is in the library and its source could not be deleted.
+    // Returns the library name the file got, and whether its source is gone.
     // A move on one volume stays a single rename, since a temporary name could strand the only copy there.
     // Between volumes the source goes last, so a kill at any point leaves it or a whole library file.
-    internal static async Task<bool> MoveIntoPlaceAsync(
+    internal static async Task<(string DestFile, bool SourceDeleted)> MoveIntoPlaceAsync(
         string sourceFile,
         string destFile,
+        FileTrace trace,
+        Func<string, NameClaim> claimName,
         CancellationToken killToken
     )
     {
-        if (MediaUtilities.TryRename(sourceFile, destFile))
+        string? stagedSidecar = trace.Sidecar;
+        await FlushAsync(stagedSidecar, killToken).ConfigureAwait(false);
+        using (NameClaim claim = claimName(destFile))
         {
-            return true;
+            destFile = claim.MediaFile;
+            PlaceSidecar(claim, trace);
+            if (claim.TryPlaceMedia(sourceFile))
+            {
+                return (destFile, true);
+            }
+
+            // The copy can take minutes, and until then the library holds neither file.
+            if (stagedSidecar is not null)
+            {
+                File.Move(claim.SidecarFile, stagedSidecar);
+                trace.Sidecar = stagedSidecar;
+            }
         }
 
         string tempFile = await CopyToTemporaryAsync(sourceFile, destFile, killToken)
             .ConfigureAwait(false);
         try
         {
-            await MediaUtilities
-                .FlushAndRenameAsync(tempFile, destFile, false, killToken)
-                .ConfigureAwait(false);
+            await FlushAsync(tempFile, killToken).ConfigureAwait(false);
+            using NameClaim claim = claimName(destFile);
+            PlaceSidecar(claim, trace);
+            claim.Place(tempFile, claim.MediaFile);
+            destFile = claim.MediaFile;
         }
         catch
         {
@@ -844,7 +915,7 @@ internal sealed class ImportTask(
 
         if (MediaUtilities.TryDeleteFile(sourceFile) is not { } failure)
         {
-            return true;
+            return (destFile, true);
         }
 
         // The library file stays, since no check can prove that the source will still be there afterwards.
@@ -854,7 +925,7 @@ internal sealed class ImportTask(
             destFile,
             sourceFile
         );
-        return false;
+        return (destFile, false);
     }
 
     // Returns null for a sidecar that cannot be read, which is still carried along as it is.
@@ -891,7 +962,7 @@ internal sealed class ImportTask(
     {
         if (sourceSidecar is not null)
         {
-            File.Copy(sourceSidecar, stagedSidecar);
+            await CopySidecarAsync(sourceSidecar, stagedSidecar).ConfigureAwait(false);
         }
 
         if (createdDate.Length == 0 && tags.Length == 0)
@@ -933,14 +1004,68 @@ internal sealed class ImportTask(
             .ConfigureAwait(false);
     }
 
-    private async Task PlaceSidecarAsync(FileTrace trace, string sidecarDest)
+    private static Task FlushAsync(string? path, CancellationToken killToken) =>
+        path is null
+            ? Task.CompletedTask
+            : MediaUtilities.RunBlockingAsync(() => MediaUtilities.FlushToDisk(path), killToken);
+
+    // The sidecar goes first, since a kill in between must not leave a library file without its values.
+    private static void PlaceSidecar(NameClaim claim, FileTrace trace)
     {
         if (trace.Sidecar is { } staged)
         {
-            await MediaUtilities
-                .FlushAndRenameAsync(staged, sidecarDest, false, killToken)
-                .ConfigureAwait(false);
-            trace.Sidecar = sidecarDest;
+            claim.Place(staged, claim.SidecarFile);
+            trace.Sidecar = claim.SidecarFile;
+        }
+    }
+
+    // Another process can take the reserved name while the file is copied, so the file can get a later one.
+    private NameClaim ClaimDestination(
+        string requestedDest,
+        string reservedDest,
+        string file,
+        FileTrace trace,
+        List<(string Key, Claim Claim)> claimed
+    )
+    {
+        NameClaim claim = ClaimFreeName(
+            requestedDest,
+            reservedDest,
+            trace.Sidecar is not null,
+            file,
+            claimed
+        );
+        if (claim.MediaFile != reservedDest)
+        {
+            Log.Warning(
+                "Another program took '{TakenPath}' first, using '{FinalPath}' for '{SourcePath}'",
+                reservedDest,
+                claim.MediaFile,
+                file
+            );
+            _ = trace.Warnings.Add(ReportWarning.NameTaken);
+        }
+        return claim;
+    }
+
+    // A name lost to another process stays reserved in this run, so the next try moves on.
+    private NameClaim ClaimFreeName(
+        string requestedName,
+        string? reservedName,
+        bool withSidecar,
+        string file,
+        List<(string Key, Claim Claim)> claimed
+    )
+    {
+        while (true)
+        {
+            reservedName ??= ReserveDestination(requestedName, file, claimed);
+            NameClaim? claim = NameClaim.TryTake(reservedName, withSidecar);
+            if (claim is not null)
+            {
+                return claim;
+            }
+            reservedName = null;
         }
     }
 
@@ -1090,8 +1215,10 @@ internal sealed class ImportTask(
                     SetReadOnly(destFile, false);
                 }
                 await MediaUtilities
-                    .FlushAndRenameAsync(tempFile, destFile, true, killToken)
+                    .FlushAndRenameAsync(tempFile, destFile, killToken)
                     .ConfigureAwait(false);
+                // Another process can hold the name from here on.
+                tempFile = null;
             }
 
             if (isReadOnly)
@@ -1209,7 +1336,9 @@ internal sealed class ImportTask(
         List<(string Key, Claim Claim)> claimed
     ) =>
         MediaUtilities.GetUniqueFileName(requestedDest, candidate =>
-            Sidecar.IsNameTaken(candidate) || !TryReserve(candidate, file, claimed)
+            _destinations.ContainsKey(DestinationPrefix + candidate)
+            || Sidecar.IsNameTaken(candidate)
+            || !TryReserve(candidate, file, claimed)
         );
 
     // A kill between the rename and the row leaves a whole library file that no row names.

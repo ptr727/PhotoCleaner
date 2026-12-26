@@ -33,22 +33,51 @@ internal static class Sidecar
 
     // A name that only a sidecar holds is taken too, since the next file there would get its values.
     internal static bool IsNameTaken(string mediaFile) =>
-        MediaUtilities.ExistsIgnoringCase(mediaFile)
-        || MediaUtilities.ExistsIgnoringCase(NameFor(mediaFile));
+        MediaUtilities.IsHeldBy(MediaUtilities.FindFilesIgnoringCase(mediaFile))
+        || MediaUtilities.IsHeldBy(MediaUtilities.FindFilesIgnoringCase(NameFor(mediaFile)));
+
+    // For a target name that belongs to the file itself, as its backup name does.
+    internal static void MoveWithFile(string mediaFile, string targetFile) =>
+        Move(mediaFile, targetFile, Find(mediaFile), false);
+
+    // Returns false when another writer took the target name first.
+    internal static bool TryMoveToFreeName(string mediaFile, string targetFile, string? sidecar)
+    {
+        // A volume that ignores case finds the file itself under the new name, so nothing can be claimed.
+        if (string.Equals(mediaFile, targetFile, StringComparison.OrdinalIgnoreCase))
+        {
+            Move(mediaFile, targetFile, sidecar, false);
+            return true;
+        }
+
+        using NameClaim? claim = NameClaim.TryTake(targetFile, sidecar is not null);
+        if (claim is null)
+        {
+            return false;
+        }
+
+        Move(mediaFile, targetFile, sidecar, true);
+        claim.Keep();
+        return true;
+    }
 
     // The sidecar goes first, and back again when its file cannot follow.
-    internal static void MoveWithFile(string mediaFile, string targetFile)
+    private static void Move(
+        string mediaFile,
+        string targetFile,
+        string? sidecar,
+        bool replacesPlaceholder
+    )
     {
-        string? sidecar = Find(mediaFile);
         string targetSidecar = NameFor(targetFile);
         if (sidecar is not null)
         {
-            File.Move(sidecar, targetSidecar, false);
+            File.Move(sidecar, targetSidecar, replacesPlaceholder);
         }
 
         try
         {
-            File.Move(mediaFile, targetFile, false);
+            File.Move(mediaFile, targetFile, replacesPlaceholder);
         }
         catch when (sidecar is not null)
         {
