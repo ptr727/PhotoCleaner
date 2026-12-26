@@ -771,7 +771,7 @@ A slash in a tag, as in `--tags "Trips/Beach"`, makes a tag below another one in
 
 A JPEG can hold two XMP packets that set the same properties, as some phones and photo libraries write. ExifTool changes no XMP in such a file, so `import` merges the packets before it writes a date or tags. The tags of every packet in `XMP:Subject`, `XMP:HierarchicalSubject`, and `XMP:TagsList` stay. Where another property has different values, only one stays, and a warning names the property.
 
-A tag that is exactly `True` or `False` needs ExifTool 13.00 or newer to keep its case when `import` copies or merges it. An older version makes it lowercase.
+A tag that is exactly `True` or `False` needs ExifTool 13.00 or newer to keep its case when `import` copies or merges it. An older version makes it lowercase, or adds a lowercase copy.
 
 ### XMP Sidecars
 
