@@ -340,14 +340,35 @@ public sealed class SidecarTests(TempDirectoryFixture fixture)
                 }
             )
             .Should()
-            .Contain("TagsList+=SubjectOld");
+            .Contain("TagsList+=SubjectOld")
+            .And.NotContain("IPTC:Keywords");
+
+    [Fact]
+    public void AddTags_StaleDigestOfACutKeyword_KeepsTheWholeTag()
+    {
+        string cut = new('a', 64);
+
+        TagArguments(
+                new()
+                {
+                    XMPSubject = [cut + "bcd"],
+                    IPTCKeywords = [cut],
+                    IPTCDigest = "a",
+                    CurrentIPTCDigest = "b",
+                }
+            )
+            .Should()
+            .Contain($"TagsList+={cut}bcd")
+            .And.NotContain($"TagsList+={cut} ");
+    }
 
     [Theory]
-    [InlineData(null, "TagsList+=SubjectOld")]
-    [InlineData("b", "TagsList+=IptcOld")]
+    [InlineData(null, false)]
+    [InlineData("a", false)]
+    [InlineData("b", true)]
     public void AddTags_StoredDigest_IsStaleOnlyBesideADifferentOne(
         string? current,
-        string expected
+        bool needsTagsList
     ) =>
         TagArguments(
                 new()
@@ -358,8 +379,16 @@ public sealed class SidecarTests(TempDirectoryFixture fixture)
                     CurrentIPTCDigest = current,
                 }
             )
+            .Contains("TagsList+=IptcOld", StringComparison.Ordinal)
             .Should()
-            .Contain(expected);
+            .Be(needsTagsList);
+
+    [Fact]
+    public void AddTags_NewSidecar_GetsNoIptc() =>
+        TagArguments(new() { IPTCKeywords = ["Old"] }, isNewSidecar: true)
+            .Should()
+            .Contain("Subject+=Old")
+            .And.NotContain("IPTC");
 
     [Fact]
     public void AddTags_NewSidecar_TakesTheOlderTagsAlong()

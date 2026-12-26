@@ -1662,6 +1662,22 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             (await GetShownTagsAsync(dest)).Should().Equal(expected.Split(','));
             string[] subjects = await GetXmpSubjectAsync(dest);
             subjects.Should().Contain(["New", "A/B"]).And.OnlyHaveUniqueItems();
+            const string Stale = "00000000000000000000000000000000";
+            bool wasStale = existing.Contains($"-IPTCDigest={Stale}");
+            bool hadTagsList = existing.Any(tag =>
+                tag.StartsWith("-XMP:TagsList", StringComparison.Ordinal)
+            );
+            ((await ReadTagAsync(dest, "XMP:TagsList")).Length > 0)
+                .Should()
+                .Be(hadTagsList || wasStale);
+            (await ReadTagAsync(dest, "IPTCDigest"))
+                .Should()
+                .Be(
+                    wasStale ? Stale
+                    : existing.Contains("-IPTCDigest=new")
+                        ? await ReadTagAsync(dest, "CurrentIPTCDigest")
+                    : string.Empty
+                );
         }
         finally
         {
@@ -1710,6 +1726,139 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    // Clearing the only IPTC field removes the IPTC block, and its stored digest then says nothing.
+    [Theory]
+    [InlineData(TempDirectoryFixture.SmallJpegFile, "-IPTC:City=Somewhere")]
+    [InlineData(TempDirectoryFixture.SmallJpegFile, "-IPTC:TimeCreated=10:11:12+02:00")]
+    [InlineData(TempDirectoryFixture.DngV14File, "-IPTC:City=Somewhere")]
+    [InlineData(TempDirectoryFixture.DngV14File, "-IPTC:TimeCreated=10:11:12+02:00")]
+    public async Task ExecuteAsync_DateAlone_KeepsTheShownTags(string name, string iptc)
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            string photo = Path.Combine(srcDir, name);
+            File.Copy(fixture.SourceFile(name), photo);
+            await TempDirectoryFixture.TagAsync(
+                photo,
+                iptc,
+                "-IPTC:DateCreated=2001:02:03",
+                "-XMP:Subject=Old"
+            );
+            await TempDirectoryFixture.TagAsync(photo, "-IPTCDigest<CurrentIPTCDigest");
+            (await GetShownTagsAsync(photo)).Should().Equal("Old");
+
+            string dest = await ImportWithTagsAsync(
+                photo,
+                srcDir,
+                outDir,
+                null,
+                new DateTime(2024, 6, 15)
+            );
+
+            (await ReadTagAsync(dest, "IPTC:DateCreated")).Should().BeEmpty();
+            (await GetShownTagsAsync(dest)).Should().Equal("Old");
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    // A refreshed digest would hide the newer IPTC values.
+    [Theory]
+    [InlineData(null, "Newer")]
+    [InlineData("New", "Newer,New")]
+    public async Task ExecuteAsync_StaleDigest_KeepsTheNewerIptcValues(
+        string? tags,
+        string expected
+    )
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            string jpg = Path.Combine(srcDir, "photo.jpg");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), jpg);
+            await TempDirectoryFixture.TagAsync(
+                jpg,
+                "-IPTC:Keywords=Newer",
+                "-IPTC:Caption-Abstract=Newer caption",
+                "-IPTC:DateCreated=2001:02:03",
+                "-XMP:Description=Old caption",
+                "-XMP:Subject=Old",
+                "-IPTCDigest=00000000000000000000000000000000"
+            );
+            (await GetShownTagsAsync(jpg)).Should().Equal("Newer");
+
+            string dest = await ImportWithTagsAsync(
+                jpg,
+                srcDir,
+                outDir,
+                tags,
+                new DateTime(2024, 6, 15)
+            );
+
+            (await GetShownTagsAsync(dest)).Should().Equal(expected.Split(','));
+            (await ReadTagAsync(dest, "MWG:Description")).Should().Be("Newer caption");
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(TempDirectoryFixture.SmallJpegFile, "Caf\u00e9", "Old,Caf\u00e9", true)]
+    [InlineData(TempDirectoryFixture.DngV14File, "Caf\u00e9", "Old,Caf\u00e9", true)]
+    [InlineData(TempDirectoryFixture.SmallJpegFile, "Caf\u00e9,New", "Old,New", false)]
+    [InlineData(
+        TempDirectoryFixture.SmallJpegFile,
+        "a123456789b123456789c123456789d123456789e123456789f123456789g123,Longer a123456789b123456789c123456789d123456789e123456789f123456789",
+        "Old,a123456789b123456789c123456789d123456789e123456789f123456789g123",
+        true
+    )]
+    public async Task ExecuteAsync_Tags_JoinTheIptcKeywordsThatCanHoldThem(
+        string name,
+        string tags,
+        string expected,
+        bool isUtf8
+    )
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            string photo = Path.Combine(srcDir, name);
+            File.Copy(fixture.SourceFile(name), photo);
+            await SetExifDateAsync(photo, "2024:06:15 10:00:00");
+            await TempDirectoryFixture.TagAsync(
+                photo,
+                $"-IPTC:CodedCharacterSet={(isUtf8 ? "UTF8" : string.Empty)}",
+                "-IPTC:Keywords=Old",
+                "-XMP:Subject=Old"
+            );
+            await TempDirectoryFixture.TagAsync(photo, "-IPTCDigest<CurrentIPTCDigest");
+
+            string dest = await ImportWithTagsAsync(photo, srcDir, outDir, tags);
+
+            (await ReadTagAsync(dest, "IPTC:Keywords")).Should().Be(expected);
+            (await GetShownTagsAsync(dest)).Should().Equal(["Old", .. tags.Split(',')]);
+            (await ReadTagAsync(dest, "IPTCDigest"))
+                .Should()
+                .NotBeEmpty()
+                .And.Be(await ReadTagAsync(dest, "CurrentIPTCDigest"));
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ExecuteAsync_Tags_KeepTheKeywordsOfAVideo()
     {
@@ -1740,7 +1889,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         string source,
         string srcDir,
         string outDir,
-        string tags,
+        string? tags,
         DateTime? date = null
     )
     {
