@@ -393,8 +393,20 @@ internal static partial class MediaUtilities
         CancellationToken cancellationToken
     )
     {
+        // ExifTool replaces the file, and Windows replaces no read-only file.
+        bool isCleared = false;
         try
         {
+            if (
+                OperatingSystem.IsWindows()
+                && File.Exists(filePath)
+                && File.GetAttributes(filePath).HasFlag(FileAttributes.ReadOnly)
+            )
+            {
+                SetReadOnly(filePath, false);
+                isCleared = true;
+            }
+
             BufferedCommandResult result = await ToolRunner
                 .RunAsync(
                     ExifTool.Builder.Create(exifTool).Options(options).TargetFile(filePath).Build(),
@@ -408,10 +420,36 @@ internal static partial class MediaUtilities
                 ? $"exit {result.ExitCode}: {(result.StandardError + result.StandardOutput).Trim()}"
                 : null;
         }
+        // Another user can own the file.
+        catch (UnauthorizedAccessException ex)
+        {
+            return ex.Message;
+        }
         finally
         {
+            if (isCleared && File.Exists(filePath))
+            {
+                SetReadOnly(filePath, true);
+            }
             WarnExifToolLeftover(filePath);
         }
+    }
+
+    internal static void SetReadOnly(string path, bool readOnly)
+    {
+        FileAttributes attributes = File.GetAttributes(path);
+        // A dot name reads as Hidden on macOS, and writing that back would keep a renamed copy hidden.
+        if (
+            !OperatingSystem.IsWindows()
+            && Path.GetFileName(path).StartsWith('.', StringComparison.Ordinal)
+        )
+        {
+            attributes &= ~FileAttributes.Hidden;
+        }
+        File.SetAttributes(
+            path,
+            readOnly ? attributes | FileAttributes.ReadOnly : attributes & ~FileAttributes.ReadOnly
+        );
     }
 
     // While a file has this name, ExifTool refuses every write to the photo, since it writes there first.
@@ -444,9 +482,27 @@ internal static partial class MediaUtilities
         }
     }
 
+    // A copy keeps the read-only mark of its source, and Windows deletes no read-only file.
+    // Only for a file this app made, since the mark on any other file is there on purpose.
+    internal static Exception? TryDeleteOwnFile(string path)
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows() && File.Exists(path))
+            {
+                SetReadOnly(path, false);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ex;
+        }
+        return TryDeleteFile(path);
+    }
+
     internal static void RemoveTemporaryFile(string path)
     {
-        if (TryDeleteFile(path) is { } failure and not DirectoryNotFoundException)
+        if (TryDeleteOwnFile(path) is { } failure and not DirectoryNotFoundException)
         {
             Log.Warning(failure, "Failed to clean up temp file: '{FilePath}'", path);
         }

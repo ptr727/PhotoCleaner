@@ -1,3 +1,4 @@
+using System.Text;
 using CliWrap;
 using PhotoCleaner;
 
@@ -34,7 +35,7 @@ public sealed class ToolBuilderTests
             .Builder.Create("exiftool")
             .Options(options)
             .TargetFile(targetFile)
-            .Build()
+            .Build(useArgumentFile: false)
             .Arguments;
 
     [Theory]
@@ -430,6 +431,62 @@ public sealed class ToolBuilderTests
 
         // Assert
         actual.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task ExifTool_ArgumentFile_HoldsOneArgumentPerLine()
+    {
+        // Arrange
+        string path = "/media/\u5199\u771F one.jpg";
+        using MemoryStream input = new();
+
+        // Act
+        Command command = ExifTool
+            .Builder.Create("exiftool")
+            .Options(options =>
+                options
+                    .OverwriteOriginal()
+                    .SetTag("CreateDate", string.Empty)
+                    .AddTagValue("XMP:Subject", " \u5199")
+            )
+            .TargetFile(path)
+            .Build(useArgumentFile: true);
+        await command.StandardInputPipe.CopyToAsync(input, TestContext.Current.CancellationToken);
+
+        // Assert
+        command.Arguments.Should().Be(Raw("-charset", "filename=UTF8", "-@", "-"));
+        input
+            .ToArray()
+            .Should()
+            .Equal(
+                Encoding.UTF8.GetBytes(
+                    $"-overwrite_original\n-CreateDate=\n-XMP:Subject+=  \u5199\n{path}\n"
+                )
+            );
+    }
+
+    [Fact]
+    public async Task ExifTool_ArgumentFile_EscapesTheValuesOnALineBreak()
+    {
+        // Arrange
+        using MemoryStream input = new();
+
+        // Act
+        Command command = ExifTool
+            .Builder.Create("exiftool")
+            .Options(options =>
+                options.SetTag("XMP:Title", "one\r\ntwo").SetTag("XMP:Label", "a & b")
+            )
+            .TargetFile("/media/a & b.jpg")
+            .Build(useArgumentFile: true);
+        await command.StandardInputPipe.CopyToAsync(input, TestContext.Current.CancellationToken);
+
+        // Assert
+        command.Arguments.Should().Be(Raw("-charset", "filename=UTF8", "-@", "-"));
+        Encoding
+            .UTF8.GetString(input.ToArray())
+            .Should()
+            .Be("-ex\n-XMP:Title=one&#13;&#10;two\n-XMP:Label=a &amp; b\n/media/a & b.jpg\n");
     }
 
     [Fact]
