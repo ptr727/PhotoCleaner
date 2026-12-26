@@ -17,8 +17,10 @@ The `latest` image is rebuilt weekly to pick up upstream base-image and tool upd
 - `latest`: the newest release, built from the [main branch][main-branch], for `linux/amd64` and `linux/arm64`.
 - `X.Y.Z`: a specific release, for the same platforms as `latest`.
 - `develop`: the newest pre-release, built from the [develop branch][develop-branch], for `linux/amd64` and `linux/arm64`.
-- `X.Y.Z-g<commit>`: a specific pre-release, for the same platform as `develop`.
+- `X.Y.Z-g<commit>`: a specific pre-release, for the same platforms as `develop`.
 - `buildcache-*`: caches for the image build, not images to run.
+
+A pre-release published in 2026 may be `linux/amd64` alone.
 
 ## License
 
