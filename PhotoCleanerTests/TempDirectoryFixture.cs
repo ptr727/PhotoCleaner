@@ -18,6 +18,7 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
     // Generated source file names
     internal const string SmallJpegFile = "1x1.jpg";
     internal const string SmallPngFile = "1x1.png";
+    internal const string TiffFile = "1x1.tif";
     internal const string DngV14File = "dng_v1_4.dng";
     internal const string DngV15File = "dng_v1_5.dng";
     internal const string ShortVideoFile = "short.mp4";
@@ -177,7 +178,7 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
     private async Task GenerateDngFilesAsync()
     {
         // Create a TIFF, then set DNGVersion so ExifTool identifies it as image/x-adobe-dng
-        string tifPath = Path.Combine(SourceDir, "tmp.tif");
+        string tifPath = SourceFile(TiffFile);
         await RunFfmpegAsync(["-f", "lavfi", "-i", "color=c=red:s=1x1", "-frames:v", "1", tifPath]);
 
         string dng14Path = SourceFile(DngV14File);
@@ -187,8 +188,6 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
         string dng15Path = SourceFile(DngV15File);
         File.Copy(tifPath, dng15Path);
         await RunExiftoolAsync(["-DNGVersion=1 5 0 0", "-overwrite_original", dng15Path]);
-
-        File.Delete(tifPath);
     }
 
     private async Task GenerateVideoFilesAsync()
