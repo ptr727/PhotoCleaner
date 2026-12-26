@@ -182,7 +182,15 @@ internal sealed class ProcessCommand(
             FileTrace trace = _traces[file];
             if (!options.DryRun)
             {
-                File.Move(file, uniqueFileName, false);
+                // An XMP file beside an unsupported type is in the list as a file of its own, so it stays.
+                if (Sidecar.Find(file) is { } sidecar && _traces.ContainsKey(sidecar))
+                {
+                    File.Move(file, uniqueFileName, false);
+                }
+                else
+                {
+                    Sidecar.MoveWithFile(file, uniqueFileName);
+                }
                 _ = _traces.Remove(file);
                 _traces[uniqueFileName] = trace;
             }
@@ -202,7 +210,7 @@ internal sealed class ProcessCommand(
         {
             uniqueFileName = Path.Combine(directory, $"{name}_{counter}{extension}");
             counter++;
-        } while (MediaUtilities.ExistsIgnoringCase(uniqueFileName));
+        } while (Sidecar.IsNameTaken(uniqueFileName));
         return uniqueFileName;
     }
 }

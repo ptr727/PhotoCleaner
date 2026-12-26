@@ -331,7 +331,7 @@ public sealed class ToolBuilderTests
         // Arrange
         string expected = Raw(
             "-TagsFromFile",
-            QuotedPath,
+            "%d%f.avi",
             "-all:all",
             "-overwrite_original",
             TempPath
@@ -339,7 +339,7 @@ public sealed class ToolBuilderTests
 
         // Act
         string actual = Exiftool(TempPath, options =>
-            options.TagsFromFile(QuotedPath).CopyAllTags().OverwriteOriginal()
+            options.TagsFromSibling(".avi").CopyAllTags().OverwriteOriginal()
         );
 
         // Assert

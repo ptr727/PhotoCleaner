@@ -196,6 +196,13 @@ internal sealed class ImportTask(
         }
         finally
         {
+            // Without its media file in the library a sidecar would describe nothing.
+            if (trace is { Output: null, Sidecar: { } sidecar })
+            {
+                MediaUtilities.RemoveTemporaryFile(sidecar);
+                trace.Sidecar = null;
+            }
+
             ReleaseClaims(claimed, outcome?.Result == ImportResult.Imported);
         }
     }
@@ -404,6 +411,11 @@ internal sealed class ImportTask(
             return new(ImportResult.Invalid, ReportReason.ValidationErrors);
         }
 
+        string? sourceSidecar = Sidecar.Find(file);
+        ExifToolJson? sidecarMeta = sourceSidecar is null
+            ? null
+            : await ReadSidecarAsync(sourceSidecar, cancellationToken).ConfigureAwait(false);
+
         string newDateStr = string.Empty;
         ReportDateSource dateSource = ReportDateSource.Embedded;
         DateTime? newDate = options.Date;
@@ -415,7 +427,7 @@ internal sealed class ImportTask(
                 CultureInfo.InvariantCulture
             );
         }
-        else if (options.DatePath && !(meta?.IsDateSet() ?? false))
+        else if (options.DatePath && meta?.IsDateSet() != true && sidecarMeta?.IsDateSet() != true)
         {
             if (DateFromPath.InferCreatedDateBelow(sourceDir.FullName, file, ref newDateStr))
             {
@@ -433,7 +445,7 @@ internal sealed class ImportTask(
             }
         }
 
-        trace.SetDate(newDate ?? meta?.GetDate(), dateSource);
+        trace.SetDate(newDate ?? sidecarMeta?.GetDate() ?? meta?.GetDate(), dateSource);
         string requestedDest = BuildDestinationPath(file, trace.Date);
         string detectedExtension = "." + (meta?.FileTypeExtension ?? string.Empty);
         bool canWriteTags =
@@ -467,33 +479,31 @@ internal sealed class ImportTask(
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
             )
             : [];
-        string[] allTags = canWriteTags ? [.. pathTags, .. explicitTags] : [];
-        if (
-            !canWriteTags
-            && ReportSkippedWrites(
-                file,
-                meta,
-                [.. pathTags, .. explicitTags],
-                newDateStr,
-                options.FailUnwritable
-            )
-        )
-        {
-            if (options.FailUnwritable)
-            {
-                return new(ImportResult.Failed, ReportReason.UnwritableType);
-            }
+        string[] requestedTags = [.. pathTags, .. explicitTags];
+        string[] allTags = canWriteTags ? requestedTags : [];
+        string dateToWrite = canWriteTags ? newDateStr : string.Empty;
 
-            _ = trace.Warnings.Add(ReportWarning.MetadataNotWritten);
-        }
+        // A date or tag in a sidecar hides the one in the media file, so such a sidecar gets the new value too.
+        string sidecarDate =
+            !canWriteTags || Sidecar.HoldsDate(sidecarMeta) ? newDateStr : string.Empty;
+        string[] sidecarTags = !canWriteTags || Sidecar.HoldsTags(sidecarMeta) ? requestedTags : [];
+        bool writesSidecar = sidecarDate.Length > 0 || sidecarTags.Length > 0;
+        bool writesMedia = dateToWrite.Length > 0 || allTags.Length > 0;
+
+        bool hasSidecar = sourceSidecar is not null || writesSidecar;
 
         // A library file equal to a source that still needs a date or tags lacks them, so it does not count.
-        bool writesMetadata = canWriteTags && (newDateStr.Length > 0 || allTags.Length > 0);
         if (
             database is not null
             && sha256 is not null
-            && !writesMetadata
-            && await FindLibraryCopyAsync(file, requestedDest, sha256, cancellationToken)
+            && !writesMedia
+            && await FindLibraryCopyAsync(
+                    file,
+                    requestedDest,
+                    sha256,
+                    hasSidecar,
+                    cancellationToken
+                )
                 .ConfigureAwait(false)
                 is { } libraryCopy
         )
@@ -550,12 +560,23 @@ internal sealed class ImportTask(
             file,
             finalDest
         );
-        if (writesMetadata)
+        if (writesMedia)
         {
             trace.SetRewritten();
         }
+        string sidecarDest = Sidecar.NameFor(finalDest);
+        if (writesSidecar)
+        {
+            Log.Information(
+                "Writing {Values} for '{FilePath}' to its sidecar '{SidecarPath}'",
+                DescribeValues(sidecarTags, sidecarDate),
+                file,
+                sidecarDest
+            );
+        }
         if (options.DryRun)
         {
+            trace.Sidecar = hasSidecar ? sidecarDest : null;
             trace.Output = finalDest;
             return new(ImportResult.Imported, ReportReason.New);
         }
@@ -570,11 +591,64 @@ internal sealed class ImportTask(
         {
             sourceInfo.Refresh();
             _ = Directory.CreateDirectory(Path.GetDirectoryName(finalDest)!);
+            if (hasSidecar)
+            {
+                trace.Sidecar = ReserveDestination(
+                    MediaUtilities.StagedFileName(sidecarDest),
+                    file,
+                    claimed
+                );
+                string? sidecarFailure = await StageSidecarAsync(
+                        sourceSidecar,
+                        trace.Sidecar,
+                        sidecarDate,
+                        sidecarTags,
+                        sidecarMeta,
+                        meta,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+                if (sidecarFailure is not null)
+                {
+                    ReportSkippedWrites(file, sidecarTags, sidecarDate, sidecarFailure);
+                    if (options.FailUnwritable)
+                    {
+                        return new(ImportResult.Failed, ReportReason.UnwritableType);
+                    }
+
+                    _ = trace.Warnings.Add(ReportWarning.MetadataNotWritten);
+                    MediaUtilities.RemoveTemporaryFile(trace.Sidecar);
+                    if (sourceSidecar is null)
+                    {
+                        trace.Sidecar = null;
+                    }
+                    else
+                    {
+                        File.Copy(sourceSidecar, trace.Sidecar);
+                    }
+                }
+            }
+
             if (options.Move)
             {
+                await PlaceSidecarAsync(trace, sidecarDest).ConfigureAwait(false);
                 sourceLeft = !await MoveIntoPlaceAsync(file, finalDest, killToken)
                     .ConfigureAwait(false);
                 trace.Output = finalDest;
+                if (
+                    !sourceLeft
+                    && sourceSidecar is not null
+                    && MediaUtilities.TryDeleteFile(sourceSidecar) is { } sidecarLeft
+                )
+                {
+                    Log.Error(
+                        sidecarLeft,
+                        "Kept '{DestinationPath}', and failed to delete its source '{SourcePath}'",
+                        sidecarDest,
+                        sourceSidecar
+                    );
+                    sourceLeft = true;
+                }
             }
             else
             {
@@ -597,8 +671,7 @@ internal sealed class ImportTask(
 
         try
         {
-            string dateToWrite = canWriteTags ? newDateStr : string.Empty;
-            if (!options.Move && (dateToWrite.Length > 0 || allTags.Length > 0))
+            if (!options.Move && writesMedia)
             {
                 // ExifTool tells RAW types apart by extension, so the whole copy takes its own back for the writes.
                 // The name is reserved, since a leftover copy can push two files onto the same next free one.
@@ -617,6 +690,7 @@ internal sealed class ImportTask(
                     detectedExtension,
                     dateToWrite,
                     allTags,
+                    meta,
                     cancellationToken
                 )
                 .ConfigureAwait(false);
@@ -636,6 +710,8 @@ internal sealed class ImportTask(
                     return new(ImportResult.Failed, ReportReason.MetadataWriteFailed);
                 }
 
+                // The sidecar goes first, since a kill in between must not leave a library file without its values.
+                await PlaceSidecarAsync(trace, sidecarDest).ConfigureAwait(false);
                 await MediaUtilities
                     .FlushAndRenameAsync(current, finalDest, false, killToken)
                     .ConfigureAwait(false);
@@ -672,9 +748,9 @@ internal sealed class ImportTask(
         catch (OperationCanceledException)
         {
             // A cancel after the copy removes it, and a moved file stays where it landed.
-            if (!options.Move)
+            if (!options.Move && RemoveCopy(file, current))
             {
-                _ = RemoveCopy(file, current);
+                trace.Output = null;
             }
 
             throw;
@@ -781,6 +857,93 @@ internal sealed class ImportTask(
         return false;
     }
 
+    // Returns null for a sidecar that cannot be read, which is still carried along as it is.
+    private async Task<ExifToolJson?> ReadSidecarAsync(
+        string sidecar,
+        CancellationToken cancellationToken
+    )
+    {
+        ExifToolJson? metadata = await GetFileMetaAsync(sidecar, false, cancellationToken)
+            .ConfigureAwait(false);
+        if (metadata is null || Sidecar.IsReadable(metadata))
+        {
+            return metadata;
+        }
+
+        Log.Warning(
+            "Ignoring the date and tags of the sidecar '{SidecarPath}', which exiftool cannot read: {Error}",
+            sidecar,
+            metadata.ExifToolError ?? metadata.ExifToolWarning
+        );
+        return null;
+    }
+
+    // Returns why the values could not be written, or null once the staged sidecar holds them.
+    private async Task<string?> StageSidecarAsync(
+        string? sourceSidecar,
+        string stagedSidecar,
+        string createdDate,
+        string[] tags,
+        ExifToolJson? sidecarMetadata,
+        ExifToolJson? mediaMetadata,
+        CancellationToken cancellationToken
+    )
+    {
+        if (sourceSidecar is not null)
+        {
+            File.Copy(sourceSidecar, stagedSidecar);
+        }
+
+        if (createdDate.Length == 0 && tags.Length == 0)
+        {
+            return null;
+        }
+
+        // The first tags in a sidecar hide those in the media file.
+        bool isFirstTags = !Sidecar.HoldsTags(sidecarMetadata);
+        return await MediaUtilities
+            .WriteExifToolAsync(
+                ExifToolCommand,
+                stagedSidecar,
+                exifTool =>
+                {
+                    _ = exifTool.OverwriteOriginal();
+                    if (createdDate.Length > 0)
+                    {
+                        MediaUtilities.CreateDateOptions(
+                            createdDate,
+                            stagedSidecar,
+                            replace: sourceSidecar is not null
+                        )(exifTool);
+                    }
+                    if (tags.Length > 0)
+                    {
+                        MediaUtilities.AddTags(
+                            exifTool,
+                            tags,
+                            isFirstTags ? mediaMetadata : sidecarMetadata,
+                            isFirstTags
+                        );
+                    }
+                },
+                true,
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+    }
+
+    private async Task PlaceSidecarAsync(FileTrace trace, string sidecarDest)
+    {
+        if (trace.Sidecar is { } staged)
+        {
+            await MediaUtilities
+                .FlushAndRenameAsync(staged, sidecarDest, false, killToken)
+                .ConfigureAwait(false);
+            trace.Sidecar = sidecarDest;
+        }
+    }
+
     // The outer release then frees nothing.
     private void KeepClaims(List<(string Key, Claim Claim)> claimed)
     {
@@ -813,6 +976,7 @@ internal sealed class ImportTask(
         string detectedExtension,
         string createdDate,
         string[] tags,
+        ExifToolJson? metadata,
         CancellationToken cancellationToken
     )
     {
@@ -853,11 +1017,12 @@ internal sealed class ImportTask(
             return "created date";
         }
 
-        // Apply XMP Subject tags before restoring mtime so ExifTool does not clobber it
+        // Apply tags before restoring mtime so ExifTool does not clobber it
         return
             tags.Length > 0
             && !ReportWrite(
-                await ApplyTagsAsync(tags, destFile, cancellationToken).ConfigureAwait(false),
+                await ApplyTagsAsync(tags, metadata, destFile, cancellationToken)
+                    .ConfigureAwait(false),
                 "tags",
                 sourceFile,
                 destFile
@@ -1044,7 +1209,7 @@ internal sealed class ImportTask(
         List<(string Key, Claim Claim)> claimed
     ) =>
         MediaUtilities.GetUniqueFileName(requestedDest, candidate =>
-            MediaUtilities.ExistsIgnoringCase(candidate) || !TryReserve(candidate, file, claimed)
+            Sidecar.IsNameTaken(candidate) || !TryReserve(candidate, file, claimed)
         );
 
     // A kill between the rename and the row leaves a whole library file that no row names.
@@ -1052,6 +1217,7 @@ internal sealed class ImportTask(
         string file,
         string requestedDest,
         string sha256,
+        bool needsSidecar,
         CancellationToken cancellationToken
     )
     {
@@ -1066,13 +1232,18 @@ internal sealed class ImportTask(
 
             List<string> existing = MediaUtilities.FindFilesIgnoringCase(candidate);
             taken.AddRange(existing);
-            return existing.Count > 0;
+            return existing.Count > 0
+                || MediaUtilities.ExistsIgnoringCase(Sidecar.NameFor(candidate));
         });
 
         long length = new FileInfo(file).Length;
         foreach (string candidate in taken)
         {
-            if (new FileInfo(candidate).Length != length)
+            // The sidecar lands before its media file, so a copy without one never had these values.
+            if (
+                new FileInfo(candidate).Length != length
+                || (needsSidecar && Sidecar.Find(candidate) is null)
+            )
             {
                 continue;
             }
@@ -1206,6 +1377,7 @@ internal sealed class ImportTask(
     // -overwrite_original skips ExifTool's _original backup.
     private Task<string?> ApplyTagsAsync(
         string[] tags,
+        ExifToolJson? metadata,
         string destFile,
         CancellationToken cancellationToken
     )
@@ -1215,13 +1387,13 @@ internal sealed class ImportTask(
             string.Join(", ", tags),
             destFile
         );
-        Log.Debug("exiftool: Setting XMP:Subject on '{FilePath}'", destFile);
+        Log.Debug("exiftool: Setting tags on '{FilePath}'", destFile);
         return MediaUtilities.WriteExifToolAsync(
             ExifToolCommand,
             destFile,
             options =>
             {
-                MediaUtilities.AddSubjects(options, tags);
+                MediaUtilities.AddTags(options, tags, metadata);
                 _ = options.OverwriteOriginal();
             },
             true,
@@ -1274,56 +1446,30 @@ internal sealed class ImportTask(
         return ReportWrite(failure, What, sourceFile, destFile) ? null : What;
     }
 
-    // Returns whether a requested write was skipped, which fails the file under --failunwritable.
-    private static bool ReportSkippedWrites(
+    private static string DescribeValues(string[] tags, string createdDate)
+    {
+        string date = $"created date '{createdDate}'";
+        string tagList = $"tags [{string.Join(", ", tags)}]";
+        return tags.Length == 0 ? date
+            : createdDate.Length == 0 ? tagList
+            : $"{tagList} and {date}";
+    }
+
+    private void ReportSkippedWrites(
         string file,
-        ExifToolJson? meta,
         string[] tags,
         string createdDate,
-        bool fail
-    )
-    {
-        List<string> skipped = [];
-        if (tags.Length > 0)
-        {
-            skipped.Add($"tags [{string.Join(", ", tags)}]");
-        }
-
-        if (!string.IsNullOrEmpty(createdDate))
-        {
-            skipped.Add($"created date '{createdDate}'");
-        }
-
-        if (skipped.Count == 0)
-        {
-            return false;
-        }
-
-        string reason =
-            meta is null ? "its metadata could not be read"
-            : string.IsNullOrEmpty(meta.FileTypeExtension) ? "exiftool reported no file type"
-            : $"type '{meta.FileTypeExtension}' is not in the exiftool write list";
-        if (fail)
-        {
-            Log.Error(
-                "Failed to import '{FilePath}', which cannot take {Skipped}, since {Reason}",
-                file,
-                string.Join(" and ", skipped),
-                reason
-            );
-        }
-        else
-        {
-            Log.Warning(
-                "Skipping {Skipped} for '{FilePath}', since {Reason}",
-                string.Join(" and ", skipped),
-                file,
-                reason
-            );
-        }
-
-        return true;
-    }
+        string failure
+    ) =>
+        Log.Write(
+            options.FailUnwritable ? LogEventLevel.Error : LogEventLevel.Warning,
+            options.FailUnwritable
+                ? "Failed to import '{FilePath}', whose sidecar cannot take {Skipped} ({Failure})"
+                : "Importing '{FilePath}' without its {Skipped}, since its sidecar cannot take them ({Failure})",
+            file,
+            DescribeValues(tags, createdDate),
+            failure
+        );
 
     // A copy is removed, so the untouched source imports cleanly on the next run.
     // Returns false when the copy stays, and a copy gone with its folder counts as removed.

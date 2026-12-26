@@ -232,13 +232,11 @@ public sealed class ImportMkvTests(TempDirectoryFixture fixture)
             .Equal(before);
     }
 
-    [Theory]
-    [InlineData(TempDirectoryFixture.MkvFile, 1)]
-    [InlineData(TempDirectoryFixture.AviFile, 0)]
-    public async Task ExecuteAsync_FailUnwritable_AcceptsAnMkv(string name, int expected)
+    [Fact]
+    public async Task ExecuteAsync_FailUnwritable_AcceptsAnMkv()
     {
-        string source = Path.Combine(_srcDir, name);
-        File.Copy(fixture.SourceFile(name), source);
+        string source = Path.Combine(_srcDir, TempDirectoryFixture.MkvFile);
+        File.Copy(fixture.SourceFile(TempDirectoryFixture.MkvFile), source);
 
         (int imported, int failed) = await ImportAsync(
             source,
@@ -250,7 +248,7 @@ public sealed class ImportMkvTests(TempDirectoryFixture fixture)
             )
         );
 
-        (imported, failed).Should().Be((expected, 1 - expected));
+        (imported, failed).Should().Be((1, 0));
     }
 
     [Theory]

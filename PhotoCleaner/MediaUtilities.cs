@@ -397,12 +397,79 @@ internal static class MediaUtilities
         }
     }
 
-    // Remove-then-add per value replaces an existing copy instead of doubling it.
-    internal static void AddSubjects(ExifTool.Options options, IEnumerable<string> subjects)
+    internal static void AddSubjects(ExifTool.Options options, IEnumerable<string> subjects) =>
+        AddListValues(options, "XMP:Subject", subjects);
+
+    // Immich shows one tag field alone, so each field that can hide XMP:Subject gets the tags too.
+    // The order it uses is TagsList, HierarchicalSubject, then the keywords by the MWG rules.
+    // A new sidecar holds none of the older tags yet, so it takes a copy of them.
+    internal static void AddTags(
+        ExifTool.Options options,
+        string[] tags,
+        ExifToolJson? metadata,
+        bool isNewSidecar = false
+    )
     {
-        foreach (string subject in subjects)
+        string[]? subject = HeldValues(metadata?.XMPSubject);
+        string[]? hierarchy = HeldValues(metadata?.XMPHierarchicalSubject);
+        string[]? tagsList = HeldValues(metadata?.XMPTagsList);
+        bool hasDigest = metadata?.IPTCDigest is not null;
+        bool readsIptcFirst =
+            hasDigest
+            && metadata!.CurrentIPTCDigest is not null
+            && metadata.IPTCDigest != metadata.CurrentIPTCDigest;
+        string[]? iptcKeywords = HeldValues(metadata?.IPTCKeywords);
+        string[] keywords = iptcKeywords
+            ?? HeldValues(metadata?.QuickTimeKeywords)
+            ?? HeldValues(metadata?.RIFFKeywords)
+            ?? HeldValues(metadata?.XMPKeywords)
+            ?? [];
+        string[] olderTags =
+            readsIptcFirst && iptcKeywords is not null ? keywords : subject ?? keywords;
+
+        // A first XMP:Subject hides the keywords stored elsewhere, so it takes them along.
+        AddSubjects(options, subject is null || isNewSidecar ? [.. olderTags, .. tags] : tags);
+
+        if (hierarchy is not null)
         {
-            _ = options.RemoveTagValue("XMP:Subject", subject).AddTagValue("XMP:Subject", subject);
+            IEnumerable<string> added = tags.Select(SwapLevelSeparator);
+            AddListValues(
+                options,
+                "XMP:HierarchicalSubject",
+                isNewSidecar ? hierarchy.Concat(added) : added
+            );
+        }
+        if (tagsList is not null)
+        {
+            AddListValues(options, "XMP:TagsList", isNewSidecar ? [.. tagsList, .. tags] : tags);
+        }
+        else if (hasDigest && hierarchy is null)
+        {
+            // Any IPTC change makes a stored digest stale, and IPTC:Keywords is read first from then on.
+            // IPTC cannot hold every character, so TagsList goes in front of it instead.
+            AddListValues(options, "XMP:TagsList", [.. olderTags, .. tags]);
+        }
+    }
+
+    // ExifTool reports an empty list as one empty value, and a reader passes over it.
+    internal static string[]? HeldValues(string[]? values) =>
+        values?.Any(value => value.Length > 0) == true ? values : null;
+
+    // HierarchicalSubject separates levels with a bar, and the other fields use a slash.
+    internal static string SwapLevelSeparator(string tag) =>
+        string.Join('/', tag.Split('|').Select(part => part.Replace('/', '|')));
+
+    // Remove-then-add per value replaces an existing copy instead of doubling it.
+    // A value given twice would still be added twice.
+    private static void AddListValues(
+        ExifTool.Options options,
+        string tag,
+        IEnumerable<string> values
+    )
+    {
+        foreach (string value in values.Distinct(StringComparer.Ordinal))
+        {
+            _ = options.RemoveTagValue(tag, value).AddTagValue(tag, value);
         }
     }
 
@@ -474,6 +541,7 @@ internal static class MediaUtilities
     )
     {
         string[] clearTags = replace ? s_clearDateTags : [];
+        string dateWithOffset = createdDate;
         extension ??= Path.GetExtension(outputFile);
         DateTimeOffset? zoned = ExifToolJson.HasOffset(createdDate)
             ? ExifToolJson.ParseDate(createdDate)
@@ -486,9 +554,15 @@ internal static class MediaUtilities
                 CultureInfo.InvariantCulture
             ) ?? createdDate;
         }
-        bool isGif = string.Equals(extension, ".gif", StringComparison.OrdinalIgnoreCase);
-        string group = isGif ? "XMP" : "EXIF";
-        string? offset = isGif ? null : zoned?.ToString("zzz", CultureInfo.InvariantCulture);
+        // ExifTool and FFmpeg read a QuickTime date from before 1970 as one 66 years later.
+        bool isTooOld =
+            isQuickTime && ExifToolJson.ParseDate(createdDate) <= DateTimeOffset.UnixEpoch;
+        string quickTimeDate = isTooOld ? "0000:00:00 00:00:00" : createdDate;
+        bool takesNoExif =
+            string.Equals(extension, ".gif", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(extension, Sidecar.Extension, StringComparison.OrdinalIgnoreCase);
+        string group = takesNoExif ? "XMP" : "EXIF";
+        string? offset = takesNoExif ? null : zoned?.ToString("zzz", CultureInfo.InvariantCulture);
         // An offset of zero says no more than the UTC dates, and could replace a real local time.
         string? localDate =
             zoned is { } local && local.Offset != TimeSpan.Zero
@@ -506,8 +580,14 @@ internal static class MediaUtilities
             if (isQuickTime)
             {
                 _ = options
-                    .SetTag("QuickTime:CreateDate", createdDate)
-                    .SetTag("QuickTime:ModifyDate", createdDate);
+                    .SetTag("QuickTime:CreateDate", quickTimeDate)
+                    .SetTag("QuickTime:ModifyDate", quickTimeDate);
+                if (isTooOld)
+                {
+                    _ = options
+                        .SetTag("XMP:CreateDate", dateWithOffset)
+                        .SetTag("XMP:DateTimeOriginal", dateWithOffset);
+                }
                 // The two dates above are UTC, so this one keeps the local time a reader shows.
                 if (localDate is not null)
                 {
@@ -516,8 +596,8 @@ internal static class MediaUtilities
                 if (replace)
                 {
                     _ = options
-                        .SetTag("QuickTime:TrackCreateDate", createdDate)
-                        .SetTag("QuickTime:MediaCreateDate", createdDate);
+                        .SetTag("QuickTime:TrackCreateDate", quickTimeDate)
+                        .SetTag("QuickTime:MediaCreateDate", quickTimeDate);
                 }
                 return;
             }

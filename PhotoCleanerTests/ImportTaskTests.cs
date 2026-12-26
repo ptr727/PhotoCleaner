@@ -1585,6 +1585,180 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    internal static async Task<string> ReadTagAsync(string filePath, string tag)
+    {
+        BufferedCommandResult result = await Cli.Wrap("exiftool")
+            .WithArguments(["-use", "MWG", "-s3", "-sep", ",", $"-{tag}", filePath])
+            .WithValidation(CommandResultValidation.None)
+            .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
+        return result.StandardOutput.Trim();
+    }
+
+    // Reads the fields in the order Immich does, with the keyword rules it turns on.
+    internal static async Task<string[]> GetShownTagsAsync(string filePath)
+    {
+        foreach (string field in (string[])["TagsList", "HierarchicalSubject", "Keywords"])
+        {
+            string[] values = (await ReadTagAsync(filePath, field)).Split(
+                ',',
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
+            );
+            if (values.Length > 0)
+            {
+                return values;
+            }
+        }
+        return [];
+    }
+
+    [Theory]
+    [InlineData("Old,New,A/B", "-XMP:Subject=Old")]
+    [InlineData("Old,New,A|B", "-XMP:HierarchicalSubject=Old", "-XMP:Subject=Old")]
+    [InlineData("P|Old,New,A|B", "-XMP:HierarchicalSubject=P|Old")]
+    [InlineData("P/Old,New,A/B", "-XMP:TagsList=P/Old", "-XMP:HierarchicalSubject=P|Old")]
+    [InlineData("Old,New,A/B", "-IPTC:Keywords=Old")]
+    [InlineData("2024,New,A/B", "-IPTC:Keywords=2024", "-IPTCDigest=new")]
+    [InlineData(
+        "Old,New,A/B",
+        "-IPTC:Keywords=Old",
+        "-IPTCDigest=00000000000000000000000000000000"
+    )]
+    [InlineData(
+        "Old,New,A/B",
+        "-IPTC:Keywords=Old",
+        "-XMP:Subject=Stale",
+        "-IPTCDigest=00000000000000000000000000000000"
+    )]
+    [InlineData(
+        "Old,New,A/B",
+        "-IPTC:City=Somewhere",
+        "-XMP:Subject=Old",
+        "-IPTCDigest=00000000000000000000000000000000"
+    )]
+    [InlineData(
+        "Old,New,A/B",
+        "-IPTC:City=Somewhere",
+        "-XMP-pdf:Keywords=Old",
+        "-IPTCDigest=00000000000000000000000000000000"
+    )]
+    [InlineData("Old,New,A/B", "-XMP-pdf:Keywords=Old")]
+    [InlineData("New,A/B", "-Artist=Someone")]
+    public async Task ExecuteAsync_Tags_ShowBesideTheExistingOnes(
+        string expected,
+        params string[] existing
+    )
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            string jpg = Path.Combine(srcDir, "photo.jpg");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), jpg);
+            await SetExifDateAsync(jpg, "2024:06:15 10:00:00");
+            await TempDirectoryFixture.TagAsync(jpg, existing);
+
+            string dest = await ImportWithTagsAsync(jpg, srcDir, outDir, "New,A/B,New");
+
+            (await GetShownTagsAsync(dest)).Should().Equal(expected.Split(','));
+            string[] subjects = await GetXmpSubjectAsync(dest);
+            subjects.Should().Contain(["New", "A/B"]).And.OnlyHaveUniqueItems();
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(TempDirectoryFixture.SmallJpegFile, "-IPTC:Keywords=Stale")]
+    [InlineData(TempDirectoryFixture.SmallJpegFile, "-IPTC:City=Somewhere")]
+    [InlineData(TempDirectoryFixture.DngV14File, "-IPTC:Keywords=Stale")]
+    public async Task ExecuteAsync_TagsWithADate_ShowBesideTheExistingOnes(string name, string iptc)
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            string photo = Path.Combine(srcDir, name);
+            File.Copy(fixture.SourceFile(name), photo);
+            await TempDirectoryFixture.TagAsync(
+                photo,
+                iptc,
+                "-IPTC:DateCreated=2001:02:03",
+                "-XMP:Subject=Old"
+            );
+            // ExifTool's own "new" value does not match in a TIFF, where it pads the block afterwards.
+            string digest = await ReadTagAsync(photo, "CurrentIPTCDigest");
+            await TempDirectoryFixture.TagAsync(photo, $"-IPTCDigest={digest}");
+            (await GetShownTagsAsync(photo)).Should().Equal("Old");
+
+            string dest = await ImportWithTagsAsync(
+                photo,
+                srcDir,
+                outDir,
+                "New",
+                new DateTime(2024, 6, 15)
+            );
+
+            (await GetShownTagsAsync(dest)).Should().Equal("Old", "New");
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_Tags_KeepTheKeywordsOfAVideo()
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            string mp4 = Path.Combine(srcDir, "clip.mp4");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.LiveVideoFile), mp4);
+            await TempDirectoryFixture.TagAsync(
+                mp4,
+                "-Keys:Keywords=Old",
+                "-CreateDate=2024:06:15 10:00:00"
+            );
+
+            string dest = await ImportWithTagsAsync(mp4, srcDir, outDir, "New");
+
+            (await GetShownTagsAsync(dest)).Should().Equal("Old", "New");
+        }
+        finally
+        {
+            Directory.Delete(srcDir, recursive: true);
+            Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    private static async Task<string> ImportWithTagsAsync(
+        string source,
+        string srcDir,
+        string outDir,
+        string tags,
+        DateTime? date = null
+    )
+    {
+        ImportTask task = new(
+            CreateOptions(outDir, tags: tags, date: date),
+            database: null,
+            skipDatabase: null,
+            trashDatabase: null,
+            new()
+        );
+        _ = await task.ExecuteAsync(
+            [source],
+            new DirectoryInfo(srcDir),
+            TestContext.Current.CancellationToken
+        );
+        return Path.Combine(outDir, "2024-06", Path.GetFileName(source));
+    }
+
     private static string ExifToolStub(string dir, string output, int exitCode) =>
         TempDirectoryFixture.WriteExifToolStub(
             dir,
@@ -2153,6 +2327,12 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
     [InlineData("a.jpg", "2021:05:02 20:01:52Z", "-EXIF:OffsetTimeDigitized=+00:00")]
     [InlineData("a.jpg", "2021:05:02 20:01:52-03:30", "-EXIF:OffsetTimeOriginal=-03:30")]
     [InlineData("a.gif", "2021:05:02 20:01:52+00:00", "-XMP:CreateDate=2021:05:02 20:01:52+00:00")]
+    [InlineData("a.mp4", "1965:07:14 00:00:00", "-QuickTime:CreateDate=0000:00:00 00:00:00")]
+    [InlineData("a.mp4", "1965:07:14 00:00:00", "-XMP:DateTimeOriginal=1965:07:14 00:00:00")]
+    [InlineData("a.mov", "1890:07:14 10:00:00+02:00", "-XMP:CreateDate=1890:07:14 10:00:00+02:00")]
+    [InlineData("a.mp4", "1965:07:14 10:00:00Z", "-XMP:CreateDate=1965:07:14 10:00:00Z")]
+    [InlineData("a.mp4", "1970:01:01 00:00:00", "-XMP:CreateDate=1970:01:01 00:00:00")]
+    [InlineData("a.mp4", "1970:01:01 00:00:01", "-QuickTime:CreateDate=1970:01:01 00:00:01")]
     public void CreateDateOptions_KeepsTheInstant(string file, string date, string expected) =>
         CreateDateCommandLine(file, date)
             .Should()
@@ -2175,12 +2355,27 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         string date
     ) => CreateDateCommandLine(file, date).Should().NotContain("CreationDate");
 
+    // A date left in any of these would read back 66 years late.
+    [Fact]
+    public void CreateDateOptions_ReplacedOldVideoDate_ClearsEveryQuickTimeDate()
+    {
+        string commandLine = CreateDateCommandLine("a.mp4", "1965:07:14 00:00:00", replace: true);
+
+        foreach (
+            string tag in new[] { "CreateDate", "ModifyDate", "TrackCreateDate", "MediaCreateDate" }
+        )
+        {
+            commandLine.Should().Contain($"\"-QuickTime:{tag}=0000:00:00 00:00:00\"");
+        }
+        commandLine.Should().NotContain("-QuickTime:CreateDate=1965");
+    }
+
     // Padded with spaces, so an assertion can match one whole argument.
-    private static string CreateDateCommandLine(string file, string date)
+    private static string CreateDateCommandLine(string file, string date, bool replace = false)
     {
         Command command = ExifTool
             .Builder.Create("exiftool")
-            .Options(MediaUtilities.CreateDateOptions(date, file))
+            .Options(MediaUtilities.CreateDateOptions(date, file, replace: replace))
             .TargetFile(file)
             .Build();
         return $" {command.Arguments} ";
@@ -2828,51 +3023,6 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
                 cancellationToken: TestContext.Current.CancellationToken
             );
             source!.GetDate().Should().NotBe(new DateTime(1995, 7, 14));
-        }
-        finally
-        {
-            Directory.Delete(srcDir, recursive: true);
-            Directory.Delete(outDir, recursive: true);
-        }
-    }
-
-    [Theory]
-    [InlineData(false, 1)]
-    [InlineData(true, 0)]
-    public async Task ExecuteAsync_DateForATypeExifToolCannotWrite_FollowsFailUnwritable(
-        bool failUnwritable,
-        int expectedImported
-    )
-    {
-        string srcDir = TempDir();
-        string outDir = TempDir();
-        try
-        {
-            string avi = Path.Combine(srcDir, "clip.avi");
-            File.Copy(fixture.SourceFile(TempDirectoryFixture.AviFile), avi);
-
-            ImportTask task = new(
-                CreateOptions(
-                    outDir,
-                    date: new DateTime(1995, 7, 14),
-                    failUnwritable: failUnwritable
-                ),
-                database: null,
-                skipDatabase: null,
-                trashDatabase: null,
-                new()
-            );
-            (int organized, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
-                [avi],
-                new DirectoryInfo(srcDir),
-                TestContext.Current.CancellationToken
-            );
-
-            organized.Should().Be(expectedImported);
-            failed.Should().Be(1 - expectedImported);
-            File.Exists(Path.Combine(outDir, "1995-07", "clip.avi"))
-                .Should()
-                .Be(expectedImported == 1);
         }
         finally
         {
@@ -4817,10 +4967,11 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
     }
 
     [Fact]
-    public async Task ExecuteAsync_TypeExifToolCannotWrite_WarnsSkippedTagsAndDate()
+    public async Task ExecuteAsync_SidecarWriteFails_WarnsSkippedTagsAndDate()
     {
         string srcDir = ImportTaskTests.TempDir();
         string outDir = ImportTaskTests.TempDir();
+        string toolDir = ImportTaskTests.TempDir();
         CapturingSink sink = new();
         ILogger savedLogger = Log.Logger;
         try
@@ -4840,7 +4991,10 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
                 skipDatabase: null,
                 trashDatabase: null,
                 new()
-            );
+            )
+            {
+                ExifToolCommand = TempDirectoryFixture.WriteExifToolStub(toolDir, "exit 1\n"),
+            };
             (int organized, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
                 [avi],
                 new DirectoryInfo(srcDir),
@@ -4862,56 +5016,7 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
             Log.Logger = savedLogger;
             Directory.Delete(srcDir, recursive: true);
             Directory.Delete(outDir, recursive: true);
-        }
-    }
-
-    [Theory]
-    [InlineData("trip", false, 1)]
-    [InlineData("trip", true, 1)]
-    [InlineData(null, false, 0)]
-    public async Task ExecuteAsync_TypeExifToolCannotWriteWithFailUnwritable_FailsBeforeCopy(
-        string? tags,
-        bool dryRun,
-        int expectedFailed
-    )
-    {
-        string srcDir = ImportTaskTests.TempDir();
-        string outDir = ImportTaskTests.TempDir();
-        try
-        {
-            string avi = Path.Combine(srcDir, "clip.avi");
-            File.Copy(media.SourceFile(TempDirectoryFixture.AviFile), avi);
-
-            ImportTask task = new(
-                ImportTaskTests.CreateOptions(
-                    outDir,
-                    dryRun: dryRun,
-                    tags: tags,
-                    failUnwritable: true
-                ),
-                database: null,
-                skipDatabase: null,
-                trashDatabase: null,
-                new()
-            );
-            (int organized, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
-                [avi],
-                new DirectoryInfo(srcDir),
-                TestContext.Current.CancellationToken
-            );
-
-            organized.Should().Be(1 - expectedFailed);
-            failed.Should().Be(expectedFailed);
-            File.Exists(avi).Should().BeTrue();
-            Directory
-                .GetFiles(outDir, "*", SearchOption.AllDirectories)
-                .Should()
-                .HaveCount(expectedFailed == 0 && !dryRun ? 1 : 0);
-        }
-        finally
-        {
-            Directory.Delete(srcDir, recursive: true);
-            Directory.Delete(outDir, recursive: true);
+            Directory.Delete(toolDir, recursive: true);
         }
     }
 
@@ -4945,7 +5050,7 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
                 .WithArguments(["-overwrite_original", "-XMP:DateTimeOriginal=1987", yearOnly])
                 .ExecuteBufferedAsync(TestContext.Current.CancellationToken);
 
-            // An AVI cannot take the date, so its log must not say that it gets one.
+            // An AVI cannot take the date, so its log names the sidecar that gets it.
             string avi = Path.Combine(srcDir, "clip.avi");
             File.Copy(media.SourceFile(TempDirectoryFixture.AviFile), avi);
 
@@ -4990,8 +5095,7 @@ public sealed class ImportTaskLogTests(TempDirectoryFixture media)
                 .Equal("album", "album", "album");
             sink.Events.Should()
                 .ContainSingle(e =>
-                    e.Level == LogEventLevel.Warning
-                    && e.Properties.ContainsKey("Skipped")
+                    e.Properties.ContainsKey("SidecarPath")
                     && e.Properties["FilePath"].ToString().Contains(avi)
                 );
         }

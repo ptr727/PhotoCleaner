@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace PhotoCleaner;
 
-// Handles ExifTool outputting XMP:Subject as a bare string, number, or boolean, or as a mixed array
+// Handles ExifTool outputting a list tag as a bare string, number, or boolean, or as a mixed array
 internal sealed class StringOrStringArrayConverter : JsonConverter<string[]?>
 {
     public override string[]? Read(
@@ -34,7 +34,7 @@ internal sealed class StringOrStringArrayConverter : JsonConverter<string[]?>
             return [.. list];
         }
 
-        throw new JsonException($"Unexpected token {reader.TokenType} for XMP:Subject");
+        throw new JsonException($"Unexpected token {reader.TokenType} for a list tag");
     }
 
     // The raw text keeps a trailing zero, so a 2024.10 tag does not become 2024.1.
@@ -177,6 +177,68 @@ public sealed class ExifToolJson
     [JsonPropertyName("XMP:Subject")]
     public string[]? XMPSubject { get; set; }
 
+    [SuppressMessage(
+        "Performance",
+        "CA1819:Properties should not return arrays",
+        Justification = "Required for JSON deserialization"
+    )]
+    [JsonConverter(typeof(StringOrStringArrayConverter))]
+    [JsonPropertyName("XMP:TagsList")]
+    public string[]? XMPTagsList { get; set; }
+
+    [SuppressMessage(
+        "Performance",
+        "CA1819:Properties should not return arrays",
+        Justification = "Required for JSON deserialization"
+    )]
+    [JsonConverter(typeof(StringOrStringArrayConverter))]
+    [JsonPropertyName("XMP:HierarchicalSubject")]
+    public string[]? XMPHierarchicalSubject { get; set; }
+
+    [SuppressMessage(
+        "Performance",
+        "CA1819:Properties should not return arrays",
+        Justification = "Required for JSON deserialization"
+    )]
+    [JsonConverter(typeof(StringOrStringArrayConverter))]
+    [JsonPropertyName("XMP:Keywords")]
+    public string[]? XMPKeywords { get; set; }
+
+    [SuppressMessage(
+        "Performance",
+        "CA1819:Properties should not return arrays",
+        Justification = "Required for JSON deserialization"
+    )]
+    [JsonConverter(typeof(StringOrStringArrayConverter))]
+    [JsonPropertyName("IPTC:Keywords")]
+    public string[]? IPTCKeywords { get; set; }
+
+    [SuppressMessage(
+        "Performance",
+        "CA1819:Properties should not return arrays",
+        Justification = "Required for JSON deserialization"
+    )]
+    [JsonConverter(typeof(StringOrStringArrayConverter))]
+    [JsonPropertyName("RIFF:Keywords")]
+    public string[]? RIFFKeywords { get; set; }
+
+    [SuppressMessage(
+        "Performance",
+        "CA1819:Properties should not return arrays",
+        Justification = "Required for JSON deserialization"
+    )]
+    [JsonConverter(typeof(StringOrStringArrayConverter))]
+    [JsonPropertyName("QuickTime:Keywords")]
+    public string[]? QuickTimeKeywords { get; set; }
+
+    [JsonConverter(typeof(UnquotedStringConverter))]
+    [JsonPropertyName("Photoshop:IPTCDigest")]
+    public string? IPTCDigest { get; set; }
+
+    [JsonConverter(typeof(UnquotedStringConverter))]
+    [JsonPropertyName("File:CurrentIPTCDigest")]
+    public string? CurrentIPTCDigest { get; set; }
+
     [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("XMP:DateTimeOriginal")]
     public string? XMPDateTimeOriginal { get; set; }
@@ -261,6 +323,9 @@ public sealed class ExifToolJson
 
     [JsonPropertyName("ExifTool:Error")]
     public string? ExifToolError { get; set; }
+
+    [JsonPropertyName("ExifTool:Warning")]
+    public string? ExifToolWarning { get; set; }
 
     [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("QuickTime:ContentIdentifier")]
@@ -379,6 +444,11 @@ public sealed class ExifToolJson
 
     private IEnumerable<string> GetDateStrings()
     {
+        // A sidecar has no EXIF, and in a scanned photo its CreateDate is the day of the scan.
+        if (Sidecar.IsReadable(this) && !string.IsNullOrEmpty(XMPDateTimeOriginal))
+        {
+            yield return XMPDateTimeOriginal;
+        }
         if (!string.IsNullOrEmpty(EXIFDateTimeOriginal))
         {
             yield return EXIFDateTimeOriginal;

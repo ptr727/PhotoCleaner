@@ -68,7 +68,7 @@ public sealed class RunReportTests(TempDirectoryFixture fixture)
 
     [Theory]
     [InlineData("\"files\": []", "\"files\": [{}]")]
-    [InlineData("\"schema_version\": \"1.0\"", "\"schema_version\": \"9.0\"")]
+    [InlineData("\"schema_version\": \"1.1\"", "\"schema_version\": \"9.0\"")]
     [InlineData("\"command\": \"import\"", "\"command\": \"import\", \"extra\": 1")]
     public async Task Schema_ChangedReport_IsRefused(string text, string replacement)
     {
@@ -283,18 +283,23 @@ public sealed class RunReportTests(TempDirectoryFixture fixture)
     }
 
     [Theory]
-    [InlineData(false, "Imported New")]
-    [InlineData(true, "Failed UnwritableType")]
-    public async Task Import_TypeThatTakesNoTags_IsReported(bool fail, string expected)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Import_TypeThatTakesNoTags_ReportsTheSidecar(bool dryRun)
     {
-        _ = Add(TempDirectoryFixture.AviFile, "clip.avi");
-        string[] options = fail ? ["--tags", "trip", "--failunwritable"] : ["--tags", "trip"];
+        string source = Add(TempDirectoryFixture.AviFile, "clip.avi");
+        string[] options = dryRun ? ["--tags", "trip", "--dryrun"] : ["--tags", "trip"];
 
         (_, JsonElement report) = await ImportAsync(options);
 
         JsonElement entry = Entry(report, "clip.avi");
-        Verdict(entry).Should().Be(expected);
-        Warnings(entry).Contains("MetadataNotWritten").Should().Be(!fail);
+        Verdict(entry).Should().Be("Imported New");
+        Warnings(entry).Should().NotContain("MetadataNotWritten");
+        string sidecar = Text(entry, "sidecar")!;
+        sidecar.Should().Be(Text(entry, "output") + ".xmp");
+        File.Exists(sidecar).Should().Be(!dryRun);
+        // The AVI itself is not written, so its hash is known in a dry run too.
+        Text(entry, "sha1").Should().Be(await Sha1Async(source));
     }
 
     [Fact]
