@@ -8,15 +8,18 @@ internal static class Sidecar
 
     internal static string NameFor(string mediaFile) => mediaFile + Extension;
 
-    // Returns the sidecar as it is named on disk, since another tool can write the extension in capitals.
+    // Another tool can write the extension in capitals.
+    private static readonly string[] s_spellings = [Extension, ".XMP"];
+
+    // Returns the sidecar as it is named on disk.
     internal static string? Find(string mediaFile) =>
-        new[] { NameFor(mediaFile), mediaFile + ".XMP" }.FirstOrDefault(File.Exists);
+        s_spellings.Select(spelling => mediaFile + spelling).FirstOrDefault(File.Exists);
 
     // A sidecar belongs to its media file, so no command takes it as a file of its own.
     // One that Find() would miss, such as clip.avi.Xmp on Linux, is listed instead of ignored.
     internal static bool IsSidecar(string path)
     {
-        if (!string.Equals(Path.GetExtension(path), Extension, StringComparison.OrdinalIgnoreCase))
+        if (!s_spellings.Contains(Path.GetExtension(path), MediaUtilities.PathComparer))
         {
             return false;
         }
@@ -25,9 +28,7 @@ internal static class Sidecar
         return (
                 MediaUtilities.SupportedExtensions.Contains(Path.GetExtension(mediaFile))
                 || UndoTask.IsUndoableBackup(mediaFile)
-            )
-            && File.Exists(mediaFile)
-            && MediaUtilities.PathComparer.Equals(Find(mediaFile), path);
+            ) && File.Exists(mediaFile);
     }
 
     // A name that only a sidecar holds is taken too, since the next file there would get its values.
