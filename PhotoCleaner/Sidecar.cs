@@ -16,7 +16,8 @@ internal static class Sidecar
         s_spellings.Select(spelling => mediaFile + spelling).FirstOrDefault(File.Exists);
 
     // A sidecar belongs to its media file, so no command takes it as a file of its own.
-    // One that Find() would miss, such as clip.avi.Xmp on Linux, is listed instead of ignored.
+    // One that Find() passes over is listed instead of ignored, such as clip.avi.Xmp on Linux.
+    // So is clip.avi.XMP beside a clip.avi.xmp.
     internal static bool IsSidecar(string path)
     {
         if (!s_spellings.Contains(Path.GetExtension(path), MediaUtilities.PathComparer))
@@ -28,8 +29,24 @@ internal static class Sidecar
         return (
                 MediaUtilities.SupportedExtensions.Contains(Path.GetExtension(mediaFile))
                 || UndoTask.IsUndoableBackup(mediaFile)
-            ) && File.Exists(mediaFile);
+            )
+            && File.Exists(mediaFile)
+            && !IsSecond(path, NameFor(mediaFile));
     }
+
+    // The folder lists the names on disk, since a volume that ignores case finds one file under both.
+    private static bool IsSecond(string path, string first) =>
+        !string.Equals(path, first, StringComparison.Ordinal)
+        && File.Exists(first)
+        && MediaUtilities
+            .EnumerateFilesIgnoringCase(first)
+            .Any(file =>
+                string.Equals(
+                    Path.GetFileName(file),
+                    Path.GetFileName(first),
+                    StringComparison.Ordinal
+                )
+            );
 
     // A name that only a sidecar holds is taken too, since the next file there would get its values.
     internal static bool IsNameTaken(string mediaFile) =>

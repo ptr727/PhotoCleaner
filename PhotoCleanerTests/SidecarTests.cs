@@ -422,6 +422,45 @@ public sealed class SidecarTests(TempDirectoryFixture fixture)
         return path;
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Enumerate_CapitalSidecar_IsListedOnlyBesideAnother(bool hasOther)
+    {
+        string source = Add(TempDirectoryFixture.AviFile, "clip.avi");
+        string capital = source + ".XMP";
+        await File.WriteAllTextAsync(capital, "capital", Token);
+        if (hasOther)
+        {
+            Assert.SkipUnless(
+                TempDirectoryFixture.IsFileSystemCaseSensitive(_srcDir),
+                "The volume ignores case, so it holds one of the two at most"
+            );
+            await File.WriteAllTextAsync(source + ".xmp", "lowercase", Token);
+        }
+
+        (IReadOnlyList<string> files, _) = FileEnumerator.Enumerate(new(_srcDir), 1, Token);
+
+        files.Should().BeEquivalentTo(hasOther ? [source, capital] : [source]);
+    }
+
+    [Fact]
+    public async Task Enumerate_FilesThatDifferOnlyInCase_KeepTheirOwnSidecars()
+    {
+        Assert.SkipUnless(
+            TempDirectoryFixture.IsFileSystemCaseSensitive(_srcDir),
+            "The volume ignores case, so it holds one of the two at most"
+        );
+        string lower = Add(TempDirectoryFixture.AviFile, "clip.avi");
+        string upper = Add(TempDirectoryFixture.AviFile, "CLIP.avi");
+        await File.WriteAllTextAsync(lower + ".xmp", "lowercase", Token);
+        await File.WriteAllTextAsync(upper + ".XMP", "capital", Token);
+
+        (IReadOnlyList<string> files, _) = FileEnumerator.Enumerate(new(_srcDir), 1, Token);
+
+        files.Should().BeEquivalentTo(lower, upper);
+    }
+
     private string[] LibraryFiles() =>
         [
             .. Directory
