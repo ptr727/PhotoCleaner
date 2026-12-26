@@ -40,6 +40,8 @@ Utility to prepare photos and videos for import into photo managers.
   - A file with its tags only in `IPTC:Keywords`, or in the `Keywords` of a video, keeps them in Immich. Before, it showed only the new ones.
   - A file with `IPTC:Keywords` gets the new tags there too, for apps that read IPTC alone.
   - A tag given twice is written once.
+  - A JPEG with two XMP packets takes them too, and its packets are merged. Before, it was imported without them, with no warning. A warning names each property that loses a value in the merge, and the report has the new code `ConflictingMetadata`. The report schema is now version 1.2.
+  - A file whose extension does not match its content, such as a HEIC named `.jpg`, takes them too. Before, it was imported without them, with no warning.
 - `import` writes a date or tags that a type cannot hold into an XMP sidecar, such as `clip.avi.xmp`:
   - Before, an AVI, WMV, or MTS file was imported without them, with a warning.
   - A sidecar beside a source file is carried along, and its date and tags count as those of the file.
@@ -48,7 +50,7 @@ Utility to prepare photos and videos for import into photo managers.
   - `--dryrun` reports a file whose damaged sidecar cannot take the date or tags, as the real import does.
   - `process` merges the sidecar into the MP4 or PNG it converts the file to. A converted MKV keeps it beside it.
   - `process` renames, backs up, and deletes a sidecar with its file, and `undo` brings it back.
-  - The report names the sidecar in a new `sidecar` field, and its schema version is now 1.1.
+  - The report names the sidecar in a new `sidecar` field.
 - `import` writes dates and tags into MKV files, where it imported them without either before:
   - It now needs MKVToolNix for such a write, and `--failunwritable` accepts an MKV.
   - A `DATE_DIGITIZED` tag now dates an MKV that has no other date.

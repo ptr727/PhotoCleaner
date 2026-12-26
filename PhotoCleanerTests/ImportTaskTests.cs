@@ -40,10 +40,12 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         string? path = null,
         FileInfo? dbFile = null,
         bool failUnwritable = false,
-        DateTime? date = null
+        DateTime? date = null,
+        FileInfo? report = null
     ) =>
         new()
         {
+            Report = report,
             Path = new DirectoryInfo(path ?? Path.GetTempPath()),
             Threads = threads,
             DryRun = dryRun,
@@ -3240,6 +3242,181 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         {
             Directory.Delete(srcDir, recursive: true);
             Directory.Delete(outDir, recursive: true);
+        }
+    }
+
+    // ExifTool picks the format to write by the extension, and process corrects the name only later.
+    [Theory]
+    [InlineData("photo.jpg", null, false)]
+    [InlineData("photo.jpg", null, true)]
+    [InlineData("photo.heic.jpeg", null, false)]
+    [InlineData("photo.heic.jpeg", null, true)]
+    [InlineData("photo.heic", TempDirectoryFixture.SmallJpegFile, false)]
+    [InlineData("photo.heic", TempDirectoryFixture.SmallJpegFile, true)]
+    [InlineData("photo.jpg", TempDirectoryFixture.SmallPngFile, true)]
+    [InlineData("photo.jpeg", TempDirectoryFixture.SmallJpegFile, true)]
+    public async Task ExecuteAsync_TagsForAMisnamedFile_KeepTheName(
+        string name,
+        string? content,
+        bool move
+    )
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            string file = Path.Combine(srcDir, name);
+            await File.WriteAllBytesAsync(
+                file,
+                content is null
+                    ? TempDirectoryFixture.HeicImage
+                    : await File.ReadAllBytesAsync(
+                        fixture.SourceFile(content),
+                        TestContext.Current.CancellationToken
+                    ),
+                TestContext.Current.CancellationToken
+            );
+            DateTime sourceTime = new(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(file, sourceTime);
+            File.SetAttributes(file, FileAttributes.ReadOnly);
+
+            ImportTask task = new(
+                CreateOptions(outDir, tags: "New", date: new DateTime(2024, 6, 15), move: move),
+                database: null,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            );
+            (int organized, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
+                [file],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            organized.Should().Be(1);
+            failed.Should().Be(0);
+            string dest = Path.Combine(outDir, "2024-06", name);
+            Directory.GetFiles(outDir, "*", SearchOption.AllDirectories).Should().Equal(dest);
+            (await GetXmpSubjectAsync(dest)).Should().Equal("New");
+            File.GetLastWriteTimeUtc(dest).Should().Be(sourceTime);
+            File.GetAttributes(dest).Should().HaveFlag(FileAttributes.ReadOnly);
+            File.Exists(file).Should().Be(!move);
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(srcDir);
+            TempDirectoryFixture.DeleteWorkDir(outDir);
+        }
+    }
+
+    // The date lands on the copy, which is dropped with it when the tags then fail.
+    [Fact]
+    public async Task ExecuteAsync_TagWriteFailsAfterTheDateOnMove_NamesAllMetadata()
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        CapturingSink sink = new();
+        ILogger savedLogger = Log.Logger;
+        try
+        {
+            string file = Path.Combine(srcDir, "photo.jpg");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallPngFile), file);
+            string stub = TempDirectoryFixture.WriteExifToolStub(
+                srcDir,
+                "case \"$*\" in *Subject*) echo 'Error: stub write failure' >&2; exit 1;; esac\n"
+                    + "exec exiftool \"$@\"\n"
+            );
+            Log.Logger = new LoggerConfiguration().WriteTo.Sink(sink).CreateLogger();
+
+            ImportTask task = new(
+                CreateOptions(outDir, tags: "New", date: new DateTime(2024, 6, 15), move: true),
+                database: null,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            )
+            {
+                ExifToolCommand = stub,
+            };
+            (_, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
+                [file],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            failed.Should().Be(1);
+            sink.Events.Select(logEvent => logEvent.RenderMessage())
+                .Should()
+                .ContainSingle(message => message.Contains("after the failed"))
+                .Which.Should()
+                .Contain("failed \"metadata\" write");
+            ExifToolJson? kept = await MediaUtilities.GetExifToolJsonAsync(
+                Path.Combine(outDir, "2024-06", "photo.jpg"),
+                CancellationToken.None,
+                TestContext.Current.CancellationToken
+            );
+            kept!.GetDate().Should().NotBe(new DateTime(2024, 6, 15));
+        }
+        finally
+        {
+            Log.Logger = savedLogger;
+            TempDirectoryFixture.DeleteWorkDir(srcDir);
+            TempDirectoryFixture.DeleteWorkDir(outDir);
+        }
+    }
+
+    // The moved file can be the only copy, so it stays as it was.
+    [Fact]
+    public async Task ExecuteAsync_TagWriteFailsForAMisnamedFileOnMove_KeepsTheMovedFile()
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        try
+        {
+            string file = Path.Combine(srcDir, "photo.jpg");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallPngFile), file);
+            byte[] content = await File.ReadAllBytesAsync(
+                file,
+                TestContext.Current.CancellationToken
+            );
+
+            ImportTask task = new(
+                CreateOptions(outDir, tags: "New", format: "'all'", move: true),
+                database: null,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            )
+            {
+                // Damages its target first, as a write that is cut off can.
+                ExifToolCommand = TempDirectoryFixture.WriteExifToolStub(
+                    srcDir,
+                    "for last in \"$@\"; do :; done\necho damaged >> \"$last\"\n"
+                        + "echo 'Error: stub write failure' >&2\nexit 1\n"
+                ),
+            };
+            (int organized, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
+                [file],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            organized.Should().Be(0);
+            failed.Should().Be(1);
+            string dest = Directory
+                .GetFiles(outDir, "*", SearchOption.AllDirectories)
+                .Should()
+                .ContainSingle()
+                .Which;
+            Path.GetFileName(dest).Should().Be("photo.jpg");
+            (await File.ReadAllBytesAsync(dest, TestContext.Current.CancellationToken))
+                .Should()
+                .Equal(content);
+        }
+        finally
+        {
+            TempDirectoryFixture.DeleteWorkDir(srcDir);
+            TempDirectoryFixture.DeleteWorkDir(outDir);
         }
     }
 

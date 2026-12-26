@@ -110,7 +110,8 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   such failure, so the next run imports it again. A copy that cannot be removed stays with no
   `--db` row, and the log names it.
   A moved file stays at its destination without
-  the failed write. After a failed date, tag, or mtime write it still gets its `--db` row, so a
+  the failed write. An MKV takes both the date and the tags or neither. So does a file
+  named for another format, such as a HEIC named `.jpg`. After a failed date, tag, or mtime write it still gets its `--db` row, so a
   later copy of the same file is skipped. A `--db` that cannot be written stops the run before
   any file is copied or moved.
   The opt-in `--imagehash` also skips a file whose image data hash is already in the database.
@@ -509,7 +510,7 @@ before reading the file.
 
 ```json
 {
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "tool_version": "1.1.0",
   "command": "import",
   "options": { "path": "/photos/camera", "dryrun": false, "outpath": "/photos/library" },
@@ -574,6 +575,7 @@ a file more than once, and its one entry holds the final result.
 | `NameTaken` | Another file, or a sidecar without its file, held the name, so the output has a `_N` name. |
 | `MetadataUnreadable` | The metadata could not be read. |
 | `MetadataNotWritten` | The sidecar could not take the requested date or tags, so they are missing. |
+| `ConflictingMetadata` | The XMP packets of the file had different values for a property, and merging them keeps only one. |
 | `StreamLeftOut` | A conversion left out a stream, such as camera data. |
 | `UnconfirmedLivePhoto` | A still has the video's name, and no shared `ContentIdentifier` confirms the pair. |
 | `LongLiveVideo` | The video is paired with a still, and is too long to be a Live Photo. |
@@ -581,7 +583,8 @@ a file more than once, and its one entry holds the final result.
 
 A `--dryrun` writes the same report for what a run would do. A hash is `null` where the run would change
 the content. `process --dryrun` looks past a rename for letter case and stops at the next change to
-each file, so a real run can end differently.
+each file, so a real run can end differently. `import --dryrun` never reports `ConflictingMetadata`,
+since only the merge itself shows what it loses.
 
 `schema_version` has two numbers:
 
@@ -766,6 +769,8 @@ A file can store an IPTC digest, a checksum of its IPTC fields. It decides which
 
 A slash in a tag, as in `--tags "Trips/Beach"`, makes a tag below another one in Immich. `HierarchicalSubject` uses a bar for that, so the tag is written there as `Trips|Beach`.
 
+A JPEG can hold two XMP packets that set the same properties, as some phones and photo libraries write. ExifTool changes no XMP in such a file, so `import` merges the packets before it writes a date or tags. The tags of every packet in `XMP:Subject`, `XMP:HierarchicalSubject`, and `XMP:TagsList` stay. Where another property has different values, only one stays, and a warning names the property.
+
 ### XMP Sidecars
 
 Some types cannot hold a date or tags that `import` can write, such as AVI, WMV, and MTS. `import` then writes them into an XMP file beside the output and leaves the media file as it is. Lightroom does the same for the types it cannot write.
@@ -875,7 +880,8 @@ directories to `outpath/date/filename`:
 5. **Copy or move**: by default files are copied and the source is preserved. Pass `--move`
    to remove the source file after a successful copy. The library name has a lowercase extension,
    so `IMG_0001.JPG` lands as `IMG_0001.jpg`. The rest of the source name is kept, and only the
-   last extension changes. Existing library files are not renamed.
+   last extension changes. Existing library files are not renamed. An extension that does not match
+   the content stays, and the file still takes its date and tags. `process` corrects the extension.
 6. **Tagging**: `--tagpath` splits the source sub-directory path relative to `--path` into
    tokens and writes each as an `XMP:Subject` tag. Other [tag fields](#tag-fields) can get it too. An MKV takes keywords instead. `--tags` applies explicit comma-separated
    tags to every file. A type that holds no tags gets them in an [XMP sidecar](#xmp-sidecars). Both can be combined, and tags are merged and deduplicated. Applied after

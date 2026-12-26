@@ -80,6 +80,25 @@ internal static partial class MediaUtilities
     internal static bool IsClearedDateTag(string name) =>
         s_clearDateTags.Contains(name, StringComparer.OrdinalIgnoreCase);
 
+    // ExifTool refuses a file named for another format, or writes a RAW type as the wrong one.
+    // The QuickTime types, HEIC included, share one, and only a different format costs a copy under --move.
+    internal static bool IsWritableAs(string filePath, string contentExtension) =>
+        string.Equals(
+            WrittenFormat(Path.GetExtension(filePath)),
+            WrittenFormat(contentExtension),
+            StringComparison.OrdinalIgnoreCase
+        );
+
+    private static string WrittenFormat(string extension) =>
+        extension.ToLowerInvariant() switch
+        {
+            ".jpeg" => ".jpg",
+            ".tiff" => ".tif",
+            ".heic" or ".heif" => ".mov",
+            _ when s_quicktimeExtensions.Contains(extension) => ".mov",
+            _ => extension,
+        };
+
     // Follows each platform's default file system, where Windows and macOS ignore case.
     internal static StringComparer PathComparer { get; } =
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
@@ -388,6 +407,7 @@ internal static partial class MediaUtilities
 
     // Returns ExifTool's exit code and output for a failed write, or null for a successful one.
     // Only import passes failUnchanged, so process keeps an unchanged write as a success.
+    // It also fails a write that left the XMP out, which ExifTool reports as updated when EXIF or IPTC changed.
     // OverwriteOriginal skips the _original backup of ExifTool, and no caller adds it.
     internal static async Task<string?> WriteExifToolAsync(
         string exifTool,
@@ -416,7 +436,16 @@ internal static partial class MediaUtilities
                 .RunAsync(
                     ExifTool
                         .Builder.Create(exifTool)
-                        .Options(exifToolOptions => options(exifToolOptions.OverwriteOriginal()))
+                        .Options(exifToolOptions =>
+                        {
+                            _ = exifToolOptions.OverwriteOriginal();
+                            if (failUnchanged)
+                            {
+                                // A write names only its first warning otherwise.
+                                _ = exifToolOptions.Duplicates();
+                            }
+                            options(exifToolOptions);
+                        })
                         .TargetFile(filePath)
                         .Build(),
                     killToken,
@@ -425,7 +454,13 @@ internal static partial class MediaUtilities
                 .ConfigureAwait(false);
             return
                 IsWriteFailure(result.ExitCode, result.StandardOutput, result.StandardError)
-                || (failUnchanged && IsWriteUnchanged(result.StandardOutput))
+                || (
+                    failUnchanged
+                    && (
+                        IsWriteUnchanged(result.StandardOutput)
+                        || IsDuplicateXmp(result.StandardError)
+                    )
+                )
                 ? $"exit {result.ExitCode}: {(result.StandardError + result.StandardOutput).Trim()}"
                 : null;
         }
@@ -443,6 +478,172 @@ internal static partial class MediaUtilities
             WarnExifToolLeftover(filePath);
         }
     }
+
+    // A write with an error is left alone, since -m would let that error pass too.
+    internal static bool IsDuplicateXmp(string output) =>
+        output.Contains("Duplicate XMP property", StringComparison.Ordinal)
+        && !output.Contains("Error:", StringComparison.Ordinal);
+
+    // Makes one XMP packet of all that the file holds, and returns the failure as for any ExifTool write.
+    // Only -m merges them, and it also lets damaged EXIF or IPTC lose data without a warning.
+    // So the merge is a write of its own that changes no EXIF or IPTC tag, and the caller's write runs without it.
+    // Returns the names of the properties that lost a value too.
+    // The metadata was read before, so it gets the merged tag lists, which decide where a new tag goes.
+    internal static async Task<(string? Failure, string[] Lost)> MergeXmpAsync(
+        string exifTool,
+        string filePath,
+        ExifToolJson? metadata,
+        CancellationToken killToken,
+        CancellationToken cancellationToken
+    )
+    {
+        Log.Information("Merging the XMP packets of '{FilePath}'", filePath);
+        Dictionary<string, string[][]> before = await ReadXmpCopiesAsync(
+                exifTool,
+                filePath,
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        string? failure = await WriteExifToolAsync(
+                exifTool,
+                filePath,
+                options =>
+                {
+                    _ = options.IgnoreMinorErrors().ForceXmpWrite();
+                    foreach ((string tag, string[][] copies) in before)
+                    {
+                        // The merge keeps the first list alone, and each tag in the others is one somebody gave.
+                        if (
+                            tag
+                            is "XMP-dc:Subject"
+                                or "XMP-lr:HierarchicalSubject"
+                                or "XMP-digiKam:TagsList"
+                        )
+                        {
+                            AddListValues(options, tag, copies.SelectMany(copy => copy));
+                        }
+                        // The merge keeps the first value, and of the dates a reader sees only this one from the last.
+                        // The read of the run can show another one, and the photo is filed by that.
+                        else if (
+                            tag == "XMP-photoshop:DateCreated"
+                            && (HeldValues([metadata?.XMPDateCreated ?? ""]) ?? copies[^1])
+                                is [{ Length: > 0 } shown]
+                        )
+                        {
+                            _ = options.SetTag(tag, shown);
+                        }
+                    }
+                },
+                true,
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        if (failure is not null)
+        {
+            return (failure, []);
+        }
+
+        // ExifTool names no value it leaves out, so only a second read shows them.
+        Dictionary<string, string[][]> after = await ReadXmpCopiesAsync(
+                exifTool,
+                filePath,
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        if (metadata is not null)
+        {
+            metadata.XMPSubject = after.GetValueOrDefault("XMP-dc:Subject")?[^1];
+            metadata.XMPHierarchicalSubject = after
+                .GetValueOrDefault("XMP-lr:HierarchicalSubject")
+                ?[^1];
+            metadata.XMPTagsList = after.GetValueOrDefault("XMP-digiKam:TagsList")?[^1];
+        }
+
+        return (
+            null,
+            [
+                .. before
+                    .Where(property =>
+                        property
+                            .Value.SelectMany(copy => copy)
+                            .Where(value => value.Length > 0)
+                            .Except(
+                                after.GetValueOrDefault(property.Key, []).SelectMany(copy => copy),
+                                StringComparer.Ordinal
+                            )
+                            .Any()
+                    )
+                    .Select(property => property.Key),
+            ]
+        );
+    }
+
+    // Returns the values of each copy of a tag, and those a reader sees come last.
+    // A structure is one value, since a merge can mix the fields of two.
+    private static async Task<Dictionary<string, string[][]>> ReadXmpCopiesAsync(
+        string exifTool,
+        string filePath,
+        CancellationToken killToken,
+        CancellationToken cancellationToken
+    )
+    {
+        BufferedCommandResult result = await ToolRunner
+            .RunAsync(
+                ExifTool
+                    .Builder.Create(exifTool)
+                    .Options(options =>
+                        options
+                            .GroupNamesWithCopies()
+                            .Duplicates()
+                            .Structures()
+                            .Json()
+                            .Tag("XMP:all")
+                    )
+                    .TargetFile(filePath)
+                    .Build(),
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(result.StandardOutput))
+        {
+            throw new InvalidOperationException(
+                $"exiftool returned no XMP for '{filePath}' (exit {result.ExitCode}): "
+                    + result.StandardError.Trim()
+            );
+        }
+
+        using JsonDocument document = JsonDocument.Parse(result.StandardOutput);
+        return document
+            .RootElement[0]
+            .EnumerateObject()
+            .Select(property => (Parts: property.Name.Split(':'), property.Value))
+            // These name the program that wrote the packet, and its hash of a packet split for its size.
+            .Where(property =>
+                property.Parts.Length > 1 && property.Parts[0] is not ("XMP-x" or "XMP-xmpNote")
+            )
+            .GroupBy(
+                property => $"{property.Parts[0]}:{property.Parts[^1]}",
+                StringComparer.Ordinal
+            )
+            .ToDictionary(
+                copies => copies.Key,
+                copies =>
+                    copies
+                        .OrderBy(copy => copy.Parts.Length == 2)
+                        .Select(copy => ReadValues(copy.Value))
+                        .ToArray(),
+                StringComparer.Ordinal
+            );
+    }
+
+    private static string[] ReadValues(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Array
+            ? [.. value.EnumerateArray().SelectMany(ReadValues)]
+            : [value.ValueKind == JsonValueKind.String ? value.GetString()! : value.GetRawText()];
 
     // Returns why ExifTool cannot write to the file, or null when it can, and changes nothing on disk.
     // The options never hold -overwrite_original, since ExifTool then deletes a file that no option changes.

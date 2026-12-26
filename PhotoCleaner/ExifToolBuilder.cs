@@ -11,9 +11,14 @@ internal static class ExifTool
     {
         public Options GroupNames() => Add("-groupNames");
 
+        // Names each copy of a tag that a file holds more than once, and the one a reader sees has no copy number.
+        public Options GroupNamesWithCopies() => Add("-groupNames1:4");
+
         public Options Json() => Add("-json");
 
         public Options Duplicates() => Add("-duplicates");
+
+        public Options Structures() => Add("-struct");
 
         public Options ValuesOnly() => Add("-s3");
 
@@ -28,6 +33,12 @@ internal static class ExifTool
         public Options Api(string option) => Add("-api").Add(option);
 
         public Options OverwriteOriginal() => Add("-overwrite_original");
+
+        // Lets every minor problem in the written blocks pass, and drops its warning.
+        public Options IgnoreMinorErrors() => Add("-m");
+
+        // Rewrites the XMP even when no tag in it changes.
+        public Options ForceXmpWrite() => SetTag("ForceWrite", "XMP");
 
         // The written file goes to standard output, so nothing on disk changes.
         public Options WriteToStandardOutput() => Add("-o").Add("-");
