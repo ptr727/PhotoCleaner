@@ -112,10 +112,21 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
 
     internal static void DeleteWorkDir(string workDir)
     {
-        if (Directory.Exists(workDir))
+        if (!Directory.Exists(workDir))
         {
-            Directory.Delete(workDir, recursive: true);
+            return;
         }
+        // Windows deletes no read-only file, and a failed test can leave one.
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (
+                string file in Directory.EnumerateFiles(workDir, "*", SearchOption.AllDirectories)
+            )
+            {
+                File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+            }
+        }
+        Directory.Delete(workDir, recursive: true);
     }
 
     // Probed at runtime because Linux is case-sensitive while Windows NTFS and macOS HFS+ are not.
