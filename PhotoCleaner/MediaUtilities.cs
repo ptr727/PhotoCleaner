@@ -482,9 +482,27 @@ internal static partial class MediaUtilities
         }
     }
 
+    // A copy keeps the read-only mark of its source, and Windows deletes no read-only file.
+    // Only for a file this app made, since the mark on any other file is there on purpose.
+    internal static Exception? TryDeleteOwnFile(string path)
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows() && File.Exists(path))
+            {
+                SetReadOnly(path, false);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ex;
+        }
+        return TryDeleteFile(path);
+    }
+
     internal static void RemoveTemporaryFile(string path)
     {
-        if (TryDeleteFile(path) is { } failure and not DirectoryNotFoundException)
+        if (TryDeleteOwnFile(path) is { } failure and not DirectoryNotFoundException)
         {
             Log.Warning(failure, "Failed to clean up temp file: '{FilePath}'", path);
         }

@@ -700,7 +700,9 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
     )
     {
         _ = Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.Copy(fixture.SourceFile(sourceFile), path);
+        // Tagged under a plain name, since Windows changes other names on a command line.
+        string plainPath = Path.Combine(Path.GetDirectoryName(path)!, "plain.tmp");
+        File.Copy(fixture.SourceFile(sourceFile), plainPath);
         // A still carrying a description differs in bytes from a video with the same ContentIdentifier.
         List<string> arguments = [];
         if (contentId is not null)
@@ -715,8 +717,9 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
 
         if (arguments.Count > 0)
         {
-            await TempDirectoryFixture.TagAsync(path, [.. arguments]);
+            await TempDirectoryFixture.TagAsync(plainPath, [.. arguments]);
         }
+        File.Move(plainPath, path);
     }
 
     private static async Task ResetMetadataAsync(string dbPath)

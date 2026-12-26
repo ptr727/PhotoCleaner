@@ -1587,7 +1587,7 @@ internal sealed class ImportTask(
     // Returns false when the copy stays, and a copy gone with its folder counts as removed.
     private static bool RemoveCopy(string sourceFile, string destFile)
     {
-        Exception? failure = MediaUtilities.TryDeleteFile(destFile);
+        Exception? failure = MediaUtilities.TryDeleteOwnFile(destFile);
         if (failure is not null and not DirectoryNotFoundException)
         {
             Log.Error(

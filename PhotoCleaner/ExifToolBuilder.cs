@@ -86,7 +86,7 @@ internal static class ExifTool
                 return WithArguments(_arguments);
             }
 
-            // A line ends an argument, so a value with a line break is written with HTML escapes.
+            // A line ends an argument, so a value with a line break is written with XML escapes.
             // The C escapes of an argument file would also change a dollar or at sign.
             IEnumerable<string> arguments = _arguments.Any(HasLineBreak)
                 ? _arguments.Select(EscapeValue).Prepend("-ex")

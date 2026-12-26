@@ -2313,6 +2313,26 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
     }
 
+    [Fact]
+    public void RemoveTemporaryFile_ReadOnlyCopy_IsRemoved()
+    {
+        string dir = TempDir();
+        try
+        {
+            string copy = Path.Combine(dir, "copy.jpg");
+            Touch(copy);
+            File.SetAttributes(copy, File.GetAttributes(copy) | FileAttributes.ReadOnly);
+
+            MediaUtilities.RemoveTemporaryFile(copy);
+
+            File.Exists(copy).Should().BeFalse();
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("a.mp4", "2021:05:02 20:01:52+02:00", "-QuickTime:CreateDate=2021:05:02 18:01:52")]
     [InlineData("a.mov", "2021:05:02 23:01:52-08:00", "-QuickTime:CreateDate=2021:05:03 07:01:52")]
