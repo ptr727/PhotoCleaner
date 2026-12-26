@@ -1452,7 +1452,10 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             Func<Task> act = () => CreateContext(filePath, skipBackup: skipBackup);
 
             // Assert
-            await act.Should().ThrowAsync<IOException>();
+            // Windows denies access to a folder, where the other systems report an existing file.
+            (await act.Should().ThrowAsync<Exception>())
+                .Which.Should()
+                .Match(ex => ex is IOException || ex is UnauthorizedAccessException);
             Directory.GetFiles(workDir).Should().Equal([filePath]);
         }
         finally

@@ -1061,6 +1061,10 @@ internal sealed class ProcessTask(
             metadata.Validate,
             metadata.ExifToolError
         );
+        if (MediaUtilities.IsEmptyFile(fileInfo.FullName))
+        {
+            MediaUtilities.WarnEmptyFile(fileInfo.FullName);
+        }
         return false;
     }
 

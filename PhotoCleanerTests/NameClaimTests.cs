@@ -324,6 +324,51 @@ public sealed class NameClaimTests(TempDirectoryFixture media)
         EmptyFileWarnings(sink).Should().Contain(At("clip.mp4"));
     }
 
+    // A kill between the claim and the move leaves no source that still wants the name.
+    [Fact]
+    public async Task Process_EmptyFileAlone_IsKeptAndNamed()
+    {
+        SkipWithoutMedia();
+        File.WriteAllBytes(At("clip.mp4"), []);
+        CapturingSink sink = Capture();
+
+        (await ProcessTaskTests.RunCommandAsync(_dir)).Should().Be(ExitCode.Failed);
+
+        Names().Should().Equal("clip.mp4");
+        EmptyFileWarnings(sink).Should().Equal(At("clip.mp4"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void IsNameTaken_FileGoneAgain_IsStillTaken(bool byCopy)
+    {
+        File.WriteAllText(At("source"), "media");
+        File.WriteAllText(At("a.temp"), Other);
+        IOException? failure = null;
+        try
+        {
+            if (byCopy)
+            {
+                File.Copy(At("source"), At("a.temp"), false);
+            }
+            else
+            {
+                using FileStream created = new(At("a.temp"), FileMode.CreateNew);
+            }
+        }
+        catch (IOException ex)
+        {
+            failure = ex;
+        }
+        File.Delete(At("a.temp"));
+
+        failure.Should().NotBeNull();
+        NameClaim.IsNameTaken(failure, At("a.temp")).Should().BeTrue();
+        NameClaim.IsNameTaken(failure, _dir).Should().BeFalse();
+        NameClaim.IsNameTaken(new IOException("The disk is full"), At("b")).Should().BeFalse();
+    }
+
     [Fact]
     public async Task Import_EmptyFileUnderTheLibraryName_IsKeptAndNamed()
     {

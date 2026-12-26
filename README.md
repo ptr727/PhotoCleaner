@@ -459,7 +459,7 @@ only once it is whole and has its date and tags. So the next run starts again fr
 Only a kill between the two renames that end a conversion leaves that original as a `.bak` file.
 A kill in the moment before a file gets its name can leave an empty file under that name. Later runs
 keep the empty file, give their own file the next free name, and name the empty file in a warning.
-Delete it once no other run is active.
+`process` also counts it as an invalid file on each run. Delete it once no other run is active.
 A kill of `import --db` right after a copy got its name can leave the copy out of the database. When
 the source needs no date or tags written, the next run compares it with the library files that hold
 its name. It skips the source when one is an exact copy. A source that needs them is added again

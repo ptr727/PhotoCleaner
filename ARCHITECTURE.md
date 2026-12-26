@@ -12,6 +12,7 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `ToolRunner.cs`: The one place that starts a child tool, being exiftool, ffprobe, ffmpeg, mkvmerge, mkvextract, mkvpropedit, and docker
   - `FfMpegBuilder.cs`, `FfProbeBuilder.cs`, `ExifToolBuilder.cs`, `MkvMergeBuilder.cs`, `MkvExtractBuilder.cs`, `MkvPropEditBuilder.cs`: Fluent builders for the media tool command lines, escaping every argument
   - `MediaStreams.cs`: The `ffprobe` stream model, the table of codecs MP4 can hold, and the stream counts a conversion has to keep
+  - `NameClaim.cs`: Holds an output name on disk against other processes, and creates temporary files under names no other process uses
   - `Sidecar.cs`: Names, finds, and recognizes the XMP file beside a media file, and moves or deletes it with that file
   - `MkvMetadata.cs`: Merges the date, keywords, make, and model of an MKV into its tags, with `mkvextract` and `mkvpropedit`
   - `CommandLine.cs`: System.CommandLine implementation for CLI parsing (`process`, `undo`, `import`, `index`, `trash`, and `verify` subcommands)
@@ -54,6 +55,8 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `ProcessDispatcherTests.cs`: Grouping, order, rerun, and pass limit tests
   - `RunReportTests.cs`: The report of real `import` and `process` runs, each checked against the schema
   - `UndoTaskTests.cs`: Undo task tests
+  - `NameClaimTests.cs`: Names another program takes during `import`, `process`, and `undo`, and the files a killed run leaves
+  - `SidecarTests.cs`, `ProcessSidecarTests.cs`: XMP sidecars in `import`, and in `process` and `undo`
   - `ExifToolJsonTests.cs`: ExifToolJson unit tests (includes GetDate, IsDngVersionNewer)
   - `ImportTaskTests.cs`: Import task tests
   - `ImportMkvTests.cs`: The date and tags `import` writes into an MKV
@@ -465,7 +468,7 @@ flowchart TD
   dryEnd(["Return Modified, counted Modified, nothing renamed"])
   taken{"ProcessTask.IsNameTaken(): target held in any case by another file or a sidecar of another, or reserved by another flow?"}
   r1["Sidecar.TryMoveToFreeName(): claim the target name, then move there"]
-  r2["ProcessRunState.ReserveFreeName(): pick name_N, claim it, then move there"]
+  r2["ProcessRunState.ReserveFreeName(): pick name_N, then Sidecar.TryMoveToFreeName(): claim it and move there"]
   queue["ProcessTask.ReProcess(): return Reprocess with the new name"]
   reproc(["Reprocess, counted Modified"])
 
@@ -654,7 +657,7 @@ flowchart TD
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
-The original stays under its own name until the output is whole, has its metadata, and is flushed. So a kill before that leaves the original for the next run, which converts again. That run keeps the old stem.temp, since another run could still be writing it. The original is then renamed aside in both modes before the output takes a name. Under `--skipbackup` no marker records the pairing. A failure between those two renames puts the original back under its own name. A kill between them leaves the original as name.bak and the finished output as stem.temp, and the next run takes neither.
+The original stays under its own name until the output is whole, has its metadata, and is flushed. So a kill before that leaves the original for the next run, which converts again. That run keeps the old stem.temp, since another run could still be writing it. The original is then renamed aside in both modes before the output takes a name. Under `--skipbackup` no marker records the pairing. A failure between those two renames puts the original back under its own name. A kill between them leaves the original as name.bak and the finished output as stem.temp, and the next run takes neither. It can also leave the empty file of the claim, which the next run counts as invalid and names in a warning.
 
 #### Process Video Commit
 
@@ -915,7 +918,7 @@ flowchart TD
   delQ -->|"no"| copyLeft["Log an error naming the copy, copy kept with no row, claims kept, S12"]:::suspect
   copyLeft --> failed
   mtime --> placeQ{"--move?"}
-  placeQ -->|"no"| place["ImportTask.ClaimDestination(): flush, claim the library name, place any sidecar, then rename the copy"]
+  placeQ -->|"no"| place["Flush the copy, ImportTask.ClaimDestination(): claim the library name, then place any sidecar and rename the copy"]
   placeQ -->|"yes"| rowQ
   place -->|"exception"| rollback
   place --> rowQ{"ImportTask.WriteRowAsync(): --db given?"}

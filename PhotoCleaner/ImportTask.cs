@@ -834,7 +834,7 @@ internal sealed class ImportTask(
                     .ConfigureAwait(false);
                 return tempFile;
             }
-            catch (IOException ex) when (NameClaim.IsNameTaken(ex))
+            catch (IOException ex) when (NameClaim.IsNameTaken(ex, tempFile))
             {
                 // The file belongs to another writer, so the next name is tried.
             }

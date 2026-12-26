@@ -75,9 +75,11 @@ internal sealed class NameClaim : IDisposable
     }
 
     // Tells a name that another writer took from any other failure to create the file.
-    // Linux and macOS report EEXIST, and Windows reports ERROR_FILE_EXISTS.
-    internal static bool IsNameTaken(IOException failure) =>
-        failure.HResult == (OperatingSystem.IsWindows() ? unchecked((int)0x80070050) : 17);
+    // The file itself proves nothing, since that writer can have removed it again by now.
+    // Linux and macOS report EEXIST, for a folder too, and Windows reports ERROR_FILE_EXISTS.
+    internal static bool IsNameTaken(IOException failure, string path) =>
+        failure.HResult == (OperatingSystem.IsWindows() ? unchecked((int)0x80070050) : 17)
+        && !Directory.Exists(path);
 
     // The finished file has to be on the volume of the name, since File.Move copies between volumes.
     internal void Place(string finishedFile, string claimedName)
@@ -117,7 +119,7 @@ internal sealed class NameClaim : IDisposable
         {
             using FileStream placeholder = new(path, FileMode.CreateNew, FileAccess.Write);
         }
-        catch (IOException) when (File.Exists(path))
+        catch (IOException ex) when (IsNameTaken(ex, path))
         {
             return false;
         }
