@@ -87,6 +87,8 @@ public sealed class ToolRunnerTests : IDisposable
     }
 
     // The subshell ends at once, so its child has another parent and no search from the tool finds it.
+    // The exec starts no further child.
+    // On macOS a child forked during the kill can miss the signal.
     [Fact]
     public async Task RunAsync_Kill_EndsAnOrphanInTheGroupOfTheTool()
     {
@@ -94,7 +96,7 @@ public sealed class ToolRunnerTests : IDisposable
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(60));
         string stub = TempDirectoryFixture.WriteExifToolStub(
             _workDir,
-            "(sleep 300 > /dev/null 2>&1 & echo $! > \"$0.pid\")\n: > \"$0.ready\"\nsleep 300\n"
+            "(sleep 300 > /dev/null 2>&1 & echo $! > \"$0.pid\")\n: > \"$0.ready\"\nexec sleep 300\n"
         );
 
         Task run = ToolRunner.RunAsync(
