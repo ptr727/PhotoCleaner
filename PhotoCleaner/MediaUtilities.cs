@@ -103,10 +103,11 @@ internal static partial class MediaUtilities
         return isHeld;
     }
 
+    // Another run can still move a finished photo onto the name, so the advice holds for an empty file alone.
     internal static void WarnEmptyFile(string path) =>
         Log.Warning(
             "Leaving the empty file '{FilePath}', which a stopped run can leave behind. "
-                + "Delete it once no other run is active",
+                + "Delete it if it is still empty once no other run is active",
             path
         );
 

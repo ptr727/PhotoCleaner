@@ -88,7 +88,7 @@ Utility to prepare photos and videos for import into photo managers.
   - A file that keeps changing is reported as failed after 10 passes. Before, nothing stopped such a loop.
 - Two runs that write to one folder at the same time no longer take the same name:
   - `import`, `process`, and `undo` claim a name with an empty file just before the finished file replaces it. When another program took the name first, the file gets the next free `_N` name. Before, it failed, or on Linux and macOS it could replace the other file.
-  - A kill in that moment can leave the empty file. Later runs keep it, and a warning names it so you can delete it.
+  - A kill in that moment can leave the empty file. Later runs keep it, and a warning names it. Delete it if it is still empty once no other run is active.
   - `process` no longer deletes a `.temp` file it finds beside a video, since another run could still be writing it. A warning names the file. Before, two runs on one folder could mix up their conversions, and with `--skipbackup` that could destroy a video.
 - Moved to .NET 11. The released executables now need the .NET 11 runtime, and the Docker image already holds it.
 - **Breaking**:
