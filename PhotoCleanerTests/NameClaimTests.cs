@@ -214,6 +214,67 @@ public sealed class NameClaimTests(TempDirectoryFixture media)
         }
     }
 
+    // Undo deletes the file a marker names, so a kill after a lost name must not leave one there.
+    [Fact]
+    public async Task Process_OutputNameLost_WritesNoMarkerForIt()
+    {
+        SkipWithoutMedia();
+        File.Copy(media.SourceFile(TempDirectoryFixture.AviFile), At("clip.avi"));
+        string marker = At("clip.avi.bak.out");
+        List<bool> markerSeen = [];
+        Log.Logger = new LoggerConfiguration()
+            .WriteTo.Sink(
+                new CallbackSink(logEvent =>
+                {
+                    string? target = logEvent
+                        .Properties.Values.OfType<ScalarValue>()
+                        .Select(value => value.Value as string)
+                        .FirstOrDefault(value =>
+                            value == At("clip.mp4") || value == At("clip_1.mp4")
+                        );
+                    if (
+                        target is null
+                        || !logEvent.MessageTemplate.Text.StartsWith(
+                            "Renaming ",
+                            StringComparison.Ordinal
+                        )
+                    )
+                    {
+                        return;
+                    }
+
+                    markerSeen.Add(File.Exists(marker));
+                    if (target == At("clip.mp4"))
+                    {
+                        File.WriteAllText(target, Other);
+                    }
+                })
+            )
+            .CreateLogger();
+
+        (await ProcessTaskTests.RunCommandAsync(_dir)).Should().Be(ExitCode.Success);
+
+        markerSeen.Should().Equal(false, false);
+        (await File.ReadAllTextAsync(marker, Token)).Should().Be(At("clip_1.mp4"));
+    }
+
+    [Fact]
+    public async Task Process_LowercasedNameTakenBeforeTheMove_KeepsBoth()
+    {
+        SkipWithoutMedia();
+        Assert.SkipUnless(
+            TempDirectoryFixture.IsFileSystemCaseSensitive(_dir),
+            "Two names that differ only in case need a case-sensitive file system"
+        );
+        File.Copy(media.SourceFile(TempDirectoryFixture.SmallJpegFile), At("photo.JPG"));
+        TakeWhenLogged("Renaming ", At("photo.jpg"));
+
+        (await ProcessTaskTests.RunCommandAsync(_dir)).Should().Be(ExitCode.Success);
+
+        Names().Should().BeEquivalentTo("photo.jpg", "photo_1.jpg");
+        (await File.ReadAllTextAsync(At("photo.jpg"), Token)).Should().Be(Other);
+    }
+
     // The other file can be the output that another run is still writing.
     [Theory]
     [InlineData("clip.temp")]

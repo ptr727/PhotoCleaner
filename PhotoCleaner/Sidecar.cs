@@ -41,11 +41,17 @@ internal static class Sidecar
         Move(mediaFile, targetFile, Find(mediaFile), false);
 
     // Returns false when another writer took the target name first.
-    internal static bool TryMoveToFreeName(string mediaFile, string targetFile, string? sidecar)
+    // The action runs once the name belongs to this file, and a failure in it leaves the file where it is.
+    internal static bool TryMoveToFreeName(
+        string mediaFile,
+        string targetFile,
+        string? sidecar,
+        Action? onClaimed = null
+    )
     {
-        // A volume that ignores case finds the file itself under the new name, so nothing can be claimed.
-        if (string.Equals(mediaFile, targetFile, StringComparison.OrdinalIgnoreCase))
+        if (IsOwnName(mediaFile, targetFile))
         {
+            onClaimed?.Invoke();
             Move(mediaFile, targetFile, sidecar, false);
             return true;
         }
@@ -56,10 +62,26 @@ internal static class Sidecar
             return false;
         }
 
+        onClaimed?.Invoke();
         Move(mediaFile, targetFile, sidecar, true);
         claim.Keep();
         return true;
     }
+
+    // A volume that ignores case finds the file itself under a new spelling, so nothing can be claimed.
+    // The folder lists the spelling on disk, so the volume shows this and not the system.
+    private static bool IsOwnName(string mediaFile, string targetFile) =>
+        string.Equals(mediaFile, targetFile, StringComparison.OrdinalIgnoreCase)
+        && File.Exists(targetFile)
+        && !MediaUtilities
+            .EnumerateFilesIgnoringCase(targetFile)
+            .Any(file =>
+                string.Equals(
+                    Path.GetFileName(file),
+                    Path.GetFileName(targetFile),
+                    StringComparison.Ordinal
+                )
+            );
 
     // The sidecar goes first, and back again when its file cannot follow.
     private static void Move(

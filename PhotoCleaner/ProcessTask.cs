@@ -998,6 +998,7 @@ internal sealed class ProcessTask(
                 outputFile = MoveToFreeName(tempFile, requestedFile, Sidecar.IsNameTaken, target =>
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    // Undo deletes the file a marker names, so it never names one of another writer.
                     if (!options.SkipBackup)
                     {
                         File.WriteAllText(backupFile + UndoTask.MarkerExtension, target);
@@ -1388,7 +1389,7 @@ internal sealed class ProcessTask(
         string sourceFileName,
         string targetFileName,
         Func<string, bool> isTaken,
-        Action<string> beforeMove
+        Action<string> onClaimed
     )
     {
         List<string> reservedNames = [];
@@ -1399,13 +1400,13 @@ internal sealed class ProcessTask(
             {
                 freeFileName = runState.ReserveFreeName(targetFileName, isTaken);
                 reservedNames.Add(freeFileName);
-                beforeMove(freeFileName);
                 LogRename(sourceFileName, freeFileName);
             } while (
                 !Sidecar.TryMoveToFreeName(
                     sourceFileName,
                     freeFileName,
-                    Sidecar.Find(sourceFileName)
+                    Sidecar.Find(sourceFileName),
+                    () => onClaimed(freeFileName)
                 )
             );
             WarnNameTaken(targetFileName, freeFileName);
