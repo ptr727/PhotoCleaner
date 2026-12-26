@@ -871,7 +871,9 @@ An MKV takes its date and tags in one `MkvMetadata` write. `mkvpropedit` replace
 
 For any other type, a `--date` write replaces the date the file holds. `MediaUtilities.CreateDateOptions()` first clears the tags in `s_clearDateTags`, with their offsets and sub-seconds, in every group ExifTool can write. Otherwise an XMP, IPTC, or Apple `CreationDate` tag could keep the old date, and a reader may prefer that tag. In a video, `ModifyDate`, `TrackCreateDate`, and `MediaCreateDate` are set to the new date, or cleared for a date up to 1970-01-01. The modified dates of an image, the `TrackModifyDate` and `MediaModifyDate` of a video, and the GPS times stay. Import picks the tags by the detected type, since ExifTool writes image tags to a video named `.heic` without an error. A `--datepath` write clears nothing apart from the QuickTime dates of an old video date, since it runs only where no date parses.
 
-For those types the created-date write runs before the tag write. The mtime restore runs after every write. The database row describes the source path and its hashes, not the destination.
+For those types the created-date write runs before the tag write, and `MediaUtilities.RefreshIptcDigestAsync()` runs after both. Either write can change the IPTC block, and a reader prefers IPTC to XMP while the stored digest does not match it. ExifTool pads the block of a TIFF or DNG after it computes a `new` digest. The refresh is therefore a write of its own, and it copies `CurrentIPTCDigest`. A digest that was stale before a `--date` write without tags stays stale, since the newer keywords are then still in IPTC alone.
+
+The mtime restore runs after every write. The database row describes the source path and its hashes, not the destination.
 
 A copy gets its library name last, so a kill before that leaves no unfinished file under it. It is first copied to `name.ext.temp`, an extension other tools ignore. Where a date or tags are to be written, the whole copy is then renamed to `.photocleaner-name.ext`. The run reserves and claims that name, as it does a library name. ExifTool tells RAW types apart by extension, and writes a NEF named `.temp` as a plain TIFF. `FileEnumerator` skips the `.photocleaner-` names with a warning, so no command takes one for a finished file.
 
@@ -913,8 +915,13 @@ flowchart TD
   tagOk -->|"no"| writeMvQ
   writeMvQ -->|"no"| rollback["ImportTask.RemoveCopy(): undo the copy"]
   writeMvQ -->|"yes, keep the moved file"| mtime
-  tagQ -->|"no"| mtime["ImportTask.RestoreSourceTime(): restore the source mtime"]
-  tagOk -->|"yes"| mtime
+  tagQ -->|"no"| digestQ{"Stored IPTC digest, and either tags written or a matching digest before --date?"}
+  tagOk -->|"yes"| digestQ
+  digestQ -->|"yes"| digestW["MediaUtilities.RefreshIptcDigestAsync(): match the digest to the IPTC block"]
+  digestW --> digestOk{"ImportTask.ReportWrite(): digest write succeeded?"}
+  digestOk -->|"no"| writeMvQ
+  digestOk -->|"yes"| mtime["ImportTask.RestoreSourceTime(): restore the source mtime"]
+  digestQ -->|"no"| mtime
   mtime -->|"IOException or access denied"| timeMvQ{"--move?"}
   timeMvQ -->|"no"| rollback
   timeMvQ -->|"yes, keep the moved file"| rowQ

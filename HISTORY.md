@@ -33,10 +33,12 @@ Utility to prepare photos and videos for import into photo managers.
   - It names the outcome of each file, the reason, the matched file, the output with its hashes, and the date.
   - The debug log now holds the same result for each file, and a skip message names the file it matched.
 - `import --date` sets one creation date on every file, for photos of old prints. It replaces any date a file has.
+  - The tags a photo has stay visible in Immich when the photo stores an IPTC digest. Before, clearing its IPTC date could hide them.
 - A date before 1970 stays right in an MP4, MOV, or 3GP file. Before, `import --datepath` and `process` wrote one that read 66 years late.
 - `import --tags` and `import --tagpath` write tags where Immich shows them:
   - A file with `TagsList` or `HierarchicalSubject` gets the new tags there too. Before, Immich showed only the old ones.
   - A file with its tags only in `IPTC:Keywords`, or in the `Keywords` of a video, keeps them in Immich. Before, it showed only the new ones.
+  - A file with `IPTC:Keywords` gets the new tags there too, for apps that read IPTC alone.
   - A tag given twice is written once.
 - `import` writes a date or tags that a type cannot hold into an XMP sidecar, such as `clip.avi.xmp`:
   - Before, an AVI, WMV, or MTS file was imported without them, with a warning.

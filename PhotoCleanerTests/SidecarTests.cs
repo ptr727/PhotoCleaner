@@ -340,14 +340,17 @@ public sealed class SidecarTests(TempDirectoryFixture fixture)
                 }
             )
             .Should()
-            .Contain("TagsList+=SubjectOld");
+            .Contain("Subject+=SubjectOld")
+            .And.NotContain("IPTC:Keywords")
+            .And.NotContain("TagsList");
 
     [Theory]
-    [InlineData(null, "TagsList+=SubjectOld")]
-    [InlineData("b", "TagsList+=IptcOld")]
+    [InlineData(null, false)]
+    [InlineData("a", false)]
+    [InlineData("b", true)]
     public void AddTags_StoredDigest_IsStaleOnlyBesideADifferentOne(
         string? current,
-        string expected
+        bool takesKeywords
     ) =>
         TagArguments(
                 new()
@@ -358,8 +361,16 @@ public sealed class SidecarTests(TempDirectoryFixture fixture)
                     CurrentIPTCDigest = current,
                 }
             )
+            .Contains("Subject+=IptcOld", StringComparison.Ordinal)
             .Should()
-            .Contain(expected);
+            .Be(takesKeywords);
+
+    [Fact]
+    public void AddTags_NewSidecar_GetsNoIptc() =>
+        TagArguments(new() { IPTCKeywords = ["Old"] }, isNewSidecar: true)
+            .Should()
+            .Contain("Subject+=Old")
+            .And.NotContain("IPTC");
 
     [Fact]
     public void AddTags_NewSidecar_TakesTheOlderTagsAlong()

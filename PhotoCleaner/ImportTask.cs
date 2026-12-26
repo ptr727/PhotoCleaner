@@ -1126,7 +1126,7 @@ internal sealed class ImportTask(
         }
 
         // Apply tags before restoring mtime so ExifTool does not clobber it
-        return
+        if (
             tags.Length > 0
             && !ReportWrite(
                 await ApplyTagsAsync(tags, metadata, destFile, cancellationToken)
@@ -1135,7 +1135,26 @@ internal sealed class ImportTask(
                 sourceFile,
                 destFile
             )
-            ? "tags"
+        )
+        {
+            return "tags";
+        }
+
+        // A date alone moves no keywords to XMP, so a digest that was stale before has to stay so.
+        bool refreshesDigest =
+            metadata?.HasIptcDigest == true
+            && (tags.Length > 0 || (options.Date is not null && !metadata.IsIptcDigestStale));
+        return
+            refreshesDigest
+            && !ReportWrite(
+                await MediaUtilities
+                    .RefreshIptcDigestAsync(ExifToolCommand, destFile, killToken, cancellationToken)
+                    .ConfigureAwait(false),
+                "IPTC digest",
+                sourceFile,
+                destFile
+            )
+            ? "IPTC digest"
             : null;
     }
 

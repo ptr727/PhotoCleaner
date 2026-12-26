@@ -240,6 +240,18 @@ public sealed class ExifToolJson
     public string? CurrentIPTCDigest { get; set; }
 
     [JsonConverter(typeof(UnquotedStringConverter))]
+    [JsonPropertyName("IPTC:CodedCharacterSet")]
+    public string? IPTCCodedCharacterSet { get; set; }
+
+    // A file without IPTC has no current digest, so one left behind says nothing.
+    [JsonIgnore]
+    public bool HasIptcDigest => IPTCDigest is not null && CurrentIPTCDigest is not null;
+
+    // IPTC was changed after XMP, and by the MWG rules a reader then prefers IPTC.
+    [JsonIgnore]
+    public bool IsIptcDigestStale => HasIptcDigest && IPTCDigest != CurrentIPTCDigest;
+
+    [JsonConverter(typeof(UnquotedStringConverter))]
     [JsonPropertyName("XMP:DateTimeOriginal")]
     public string? XMPDateTimeOriginal { get; set; }
 
