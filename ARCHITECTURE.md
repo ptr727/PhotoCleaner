@@ -1336,7 +1336,7 @@ BufferedCommandResult result = await ToolRunner
 - Always start a tool through `ToolRunner`, which passes a stop on to it. `RunAsync` returns any exit code, and `RunCheckedAsync` throws on a failure. `RunMkvToolNixAsync` takes exit 1 as written with warnings.
 - Always write metadata through `MediaUtilities.WriteExifToolAsync()`. After each write, a killed one included, it warns about an `_exiftool_tmp` file beside the output. It never deletes that file, which can be the only copy of a moved photo.
 - Always build an exiftool, ffmpeg, ffprobe, mkvmerge, mkvextract, or mkvpropedit command line with its fluent builder. The builder escapes each argument once, so never put quotes around a value or pass a built string back through it
-- On Windows, `ExifTool.Builder` sends the arguments through standard input as UTF-8, with `-charset filename=UTF8 -@ -`. A command line there reaches ExifTool in the system code page, which changes other characters. An argument file has no safe way to hold a line break. So the arguments up to the last one that has one stay on the command line. The file name comes after them and still goes through standard input.
+- On Windows, `ExifTool.Builder` sends the arguments through standard input as UTF-8, with `-charset filename=UTF8 -@ -`. A command line there reaches ExifTool in the system code page, which changes other characters. A value with a line break is written with HTML escapes, which `-ex` tells ExifTool to undo.
 - Always use array syntax for the arguments of docker: `["-arg1", "value"]`
 - JSON trimming pattern: `result.StandardOutput.AsSpan().Trim([' ', '\n', '\r', '[', ']'])`
 

@@ -86,21 +86,15 @@ internal static class ExifTool
                 return WithArguments(_arguments);
             }
 
-            // An argument file has no safe way to write a line break.
-            // The escape ExifTool offers for one also changes a dollar or at sign.
-            // Arguments keep their order, so those up to the last line break stay on the command line.
-            int onCommandLine =
-                _arguments.FindLastIndex(argument => argument.AsSpan().ContainsAny('\r', '\n')) + 1;
-            return WithArguments([
-                    "-charset",
-                    "filename=UTF8",
-                    .. _arguments.Take(onCommandLine),
-                    "-@",
-                    "-",
-                ])
+            // A line ends an argument, so a value with a line break is written with HTML escapes.
+            // The C escapes of an argument file would also change a dollar or at sign.
+            IEnumerable<string> arguments = _arguments.Any(HasLineBreak)
+                ? _arguments.Select(EscapeValue).Prepend("-ex")
+                : _arguments;
+            return WithArguments(["-charset", "filename=UTF8", "-@", "-"])
                 .WithStandardInputPipe(
                     PipeSource.FromString(
-                        string.Concat(_arguments.Skip(onCommandLine).Select(ToArgumentFileLine)),
+                        string.Concat(arguments.Select(ToArgumentFileLine)),
                         Encoding.UTF8
                     )
                 );
@@ -122,6 +116,18 @@ internal static class ExifTool
 
         public static Command Version(string targetFilePath) =>
             new Builder(targetFilePath).WithArguments(["-ver"]);
+
+        private static bool HasLineBreak(string argument) =>
+            argument.AsSpan().ContainsAny('\r', '\n');
+
+        // ExifTool undoes the escapes in tag values alone, so a file name stays as it is.
+        private static string EscapeValue(string argument) =>
+            argument.StartsWith('-', StringComparison.Ordinal)
+                ? argument
+                    .Replace("&", "&amp;", StringComparison.Ordinal)
+                    .Replace("\r", "&#13;", StringComparison.Ordinal)
+                    .Replace("\n", "&#10;", StringComparison.Ordinal)
+                : argument;
 
         // ExifTool drops one space after the equals sign of a line, so a value that starts with one gets another.
         private static string ToArgumentFileLine(string argument)

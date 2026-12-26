@@ -394,16 +394,19 @@ internal static partial class MediaUtilities
     )
     {
         // ExifTool replaces the file, and Windows replaces no read-only file.
-        bool isReadOnly =
-            OperatingSystem.IsWindows()
-            && File.Exists(filePath)
-            && File.GetAttributes(filePath).HasFlag(FileAttributes.ReadOnly);
-        if (isReadOnly)
-        {
-            SetReadOnly(filePath, false);
-        }
+        bool isCleared = false;
         try
         {
+            if (
+                OperatingSystem.IsWindows()
+                && File.Exists(filePath)
+                && File.GetAttributes(filePath).HasFlag(FileAttributes.ReadOnly)
+            )
+            {
+                SetReadOnly(filePath, false);
+                isCleared = true;
+            }
+
             BufferedCommandResult result = await ToolRunner
                 .RunAsync(
                     ExifTool.Builder.Create(exifTool).Options(options).TargetFile(filePath).Build(),
@@ -417,9 +420,14 @@ internal static partial class MediaUtilities
                 ? $"exit {result.ExitCode}: {(result.StandardError + result.StandardOutput).Trim()}"
                 : null;
         }
+        // Another user can own the file.
+        catch (UnauthorizedAccessException ex)
+        {
+            return ex.Message;
+        }
         finally
         {
-            if (isReadOnly && File.Exists(filePath))
+            if (isCleared && File.Exists(filePath))
             {
                 SetReadOnly(filePath, true);
             }

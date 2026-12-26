@@ -62,22 +62,20 @@ public sealed class UnicodeNameTests(TempDirectoryFixture fixture)
         metadata.XMPSubject.Should().Equal($"Old {text}", $"New {text}");
     }
 
-    // A line break keeps the arguments up to it on the command line, and the name goes after them.
+    // A line break in one value changes how every value of that write is passed on.
     [Fact]
-    public async Task Write_ValueWithLineBreak_StillFindsTheFile()
+    public async Task Write_ValueWithLineBreak_KeepsTheOtherValues()
     {
-        string photo = Path.Combine(_srcDir, $"{Japanese}.jpg");
+        string[] values = [Japanese, "one\ntwo", "a & b &amp; &#10;"];
+        string photo = Path.Combine(_srcDir, $"{Japanese} & &amp;.jpg");
         File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), photo);
 
         string? failure = await WriteAsync(photo, options =>
-            options
-                .OverwriteOriginal()
-                .AddTagValue("XMP:Subject", "one\ntwo")
-                .AddTagValue("XMP:Subject", Japanese)
+            MediaUtilities.AddSubjects(options.OverwriteOriginal(), values)
         );
 
         failure.Should().BeNull();
-        (await ReadAsync(photo))!.XMPSubject.Should().Equal("one\ntwo", Japanese);
+        (await ReadAsync(photo))!.XMPSubject.Should().Equal(values);
     }
 
     [Theory]
@@ -176,7 +174,8 @@ public sealed class UnicodeNameTests(TempDirectoryFixture fixture)
     [InlineData(" one space ")]
     [InlineData("# $dollar @at %d \\n back\\slash \"quoted\" a= b")]
     [InlineData(Japanese + Emoji)]
-    [InlineData("two\nlines $5 @home")]
+    [InlineData("two\nlines $5 @home & &amp; \\n")]
+    [InlineData(" space\r\nand line")]
     public async Task ArgumentFile_Value_ReachesExifToolWhole(string value)
     {
         string photo = Path.Combine(_srcDir, "photo.jpg");

@@ -465,10 +465,8 @@ public sealed class ToolBuilderTests
             );
     }
 
-    [Theory]
-    [InlineData("one\ntwo")]
-    [InlineData("one\rtwo")]
-    public async Task ExifTool_ArgumentFile_LineBreakKeepsOnlyItsPartOnTheCommandLine(string value)
+    [Fact]
+    public async Task ExifTool_ArgumentFile_EscapesTheValuesOnALineBreak()
     {
         // Arrange
         using MemoryStream input = new();
@@ -477,26 +475,18 @@ public sealed class ToolBuilderTests
         Command command = ExifTool
             .Builder.Create("exiftool")
             .Options(options =>
-                options.OverwriteOriginal().SetTag("XMP:Title", value).SetTag("XMP:Label", "last")
+                options.SetTag("XMP:Title", "one\r\ntwo").SetTag("XMP:Label", "a & b")
             )
-            .TargetFile(SpacedPath)
+            .TargetFile("/media/a & b.jpg")
             .Build(useArgumentFile: true);
         await command.StandardInputPipe.CopyToAsync(input, TestContext.Current.CancellationToken);
 
         // Assert
-        command
-            .Arguments.Should()
-            .Be(
-                Raw(
-                    "-charset",
-                    "filename=UTF8",
-                    "-overwrite_original",
-                    $"-XMP:Title={value}",
-                    "-@",
-                    "-"
-                )
-            );
-        Encoding.UTF8.GetString(input.ToArray()).Should().Be($"-XMP:Label=last\n{SpacedPath}\n");
+        command.Arguments.Should().Be(Raw("-charset", "filename=UTF8", "-@", "-"));
+        Encoding
+            .UTF8.GetString(input.ToArray())
+            .Should()
+            .Be("-ex\n-XMP:Title=one&#13;&#10;two\n-XMP:Label=a &amp; b\n/media/a & b.jpg\n");
     }
 
     [Fact]
