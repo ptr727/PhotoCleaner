@@ -902,6 +902,7 @@ flowchart TD
   move --> nameQ{"A date or tags to write, to an MKV or under an extension of another format?"}
   nameQ -->|"yes"| through["ImportTask.WriteThroughCopyAsync(): make the writes below on a hidden copy, then rename it over the file"]
   through --> mkvQ{"Detected type MKV?"}
+  through -->|"IOException or access denied"| writeMvQ
   nameQ -->|"no"| mkvQ
   copy --> stage["With a date or tags to write, rename to MediaUtilities.StagedFileName, with the extension of the content"]
   stage --> mkvQ
@@ -960,6 +961,7 @@ flowchart TD
   tagW -->|"cancel"| cancelQ
   digestW -->|"cancel"| cancelQ
   mkvW -->|"cancel"| cancelQ
+  through -->|"kill"| cancelQ
   cancelQ -->|"no"| cancelDel["ImportTask.RemoveCopy(): remove the copy"]
   cancelDel --> exitError(["Rethrown, continues in Run Flow"])
   cancelQ -->|"yes"| cancelMoved["Moved file stays, no row"]

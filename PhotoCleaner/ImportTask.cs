@@ -887,7 +887,7 @@ internal sealed class ImportTask(
             string? failedWrite = await writeAsync(copy).ConfigureAwait(false);
             if (failedWrite is null)
             {
-                // Windows replaces no read-only file, and the copy has the mark of its source.
+                // Windows neither replaces nor flushes a read-only file, and the copy has the mark too.
                 if (
                     OperatingSystem.IsWindows()
                     && File.GetAttributes(destFile).HasFlag(FileAttributes.ReadOnly)
@@ -895,13 +895,13 @@ internal sealed class ImportTask(
                 {
                     MediaUtilities.SetReadOnly(destFile, false);
                     isCleared = true;
+                    MediaUtilities.SetReadOnly(copy, false);
                 }
                 await MediaUtilities
                     .FlushAndRenameAsync(copy, destFile, killToken)
                     .ConfigureAwait(false);
                 // Another process can hold the name from here on.
                 copy = null;
-                isCleared = false;
             }
             return failedWrite;
         }
