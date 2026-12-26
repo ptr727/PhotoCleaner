@@ -86,6 +86,9 @@ Utility to prepare photos and videos for import into photo managers.
   - Without `--db`, a Live Photo video is deleted in the first run even when its still has the wrong extension. Before, that depended on the order the files were found in.
   - Two files converted or renamed at the same time no longer pick the same `_N` name, where one of them failed before.
   - A file that keeps changing is reported as failed after 10 passes. Before, nothing stopped such a loop.
+- Two runs that write to one folder at the same time no longer take the same name:
+  - `import`, `process`, and `undo` claim a name with an empty file just before the finished file replaces it. When another program took the name first, the file gets the next free `_N` name. Before, it failed, or on Linux and macOS it could replace the other file.
+  - A kill in that moment can leave the empty file. Later runs keep it, and a warning names it so you can delete it.
 - Moved to .NET 11. The released executables now need the .NET 11 runtime, and the Docker image already holds it.
 - **Breaking**:
   - A native run needs MKVToolNix 82 or newer, the oldest version tested.

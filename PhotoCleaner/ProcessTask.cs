@@ -998,36 +998,22 @@ internal sealed class ProcessTask(
 
             // A failure before the output is in place returns the original to its own name.
             string outputFile;
-            string? reservedName = null;
             try
             {
-                string target = runState.ReserveFreeName(requestedFile, Sidecar.IsNameTaken);
-                reservedName = target;
-                if (!options.SkipBackup)
+                outputFile = MoveToFreeName(tempFile, requestedFile, Sidecar.IsNameTaken, target =>
                 {
-                    await File.WriteAllTextAsync(
-                            backupFile + UndoTask.MarkerExtension,
-                            target,
-                            cancellationToken
-                        )
-                        .ConfigureAwait(false);
-                }
-                RenameFile(tempFile, target);
-                outputFile = target;
-                WarnNameTaken(requestedFile, target);
-                trace.SetConverted(target);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!options.SkipBackup)
+                    {
+                        File.WriteAllText(backupFile + UndoTask.MarkerExtension, target);
+                    }
+                });
+                trace.SetConverted(outputFile);
             }
             catch
             {
                 RollBackConversion(backupFile);
                 throw;
-            }
-            finally
-            {
-                if (reservedName is not null)
-                {
-                    runState.ReleaseName(reservedName);
-                }
             }
 
             if (options.SkipBackup)
@@ -1372,29 +1358,63 @@ internal sealed class ProcessTask(
     private string RenameToFreeName(string sourceFileName, string targetFileName)
     {
         // A file already holding the target name is never displaced, the renamed file takes the next free name.
-        string freeFileName = runState.ReserveFreeName(targetFileName, candidate =>
-            IsNameTaken(sourceFileName, candidate)
+        string freeFileName = MoveToFreeName(
+            sourceFileName,
+            targetFileName,
+            candidate => IsNameTaken(sourceFileName, candidate),
+            candidate =>
+            {
+                if (!string.Equals(candidate, targetFileName, StringComparison.Ordinal))
+                {
+                    Log.Warning(
+                        "Name '{TargetPath}' is taken by another file, renaming '{SourcePath}' to '{FreePath}' instead",
+                        targetFileName,
+                        sourceFileName,
+                        candidate
+                    );
+                }
+            }
         );
+        trace.SetRenamed(freeFileName);
+        return freeFileName;
+    }
+
+    // Another process can take a free name before the move.
+    // A name lost that way stays reserved until the end, so the next try moves on.
+    private string MoveToFreeName(
+        string sourceFileName,
+        string targetFileName,
+        Func<string, bool> isTaken,
+        Action<string> beforeMove
+    )
+    {
+        List<string> reservedNames = [];
         try
         {
-            if (!string.Equals(freeFileName, targetFileName, StringComparison.Ordinal))
+            string freeFileName;
+            do
             {
-                Log.Warning(
-                    "Name '{TargetPath}' is taken by another file, renaming '{SourcePath}' to '{FreePath}' instead",
-                    targetFileName,
+                freeFileName = runState.ReserveFreeName(targetFileName, isTaken);
+                reservedNames.Add(freeFileName);
+                beforeMove(freeFileName);
+                LogRename(sourceFileName, freeFileName);
+            } while (
+                !Sidecar.TryMoveToFreeName(
                     sourceFileName,
-                    freeFileName
-                );
-            }
-            RenameFile(sourceFileName, freeFileName);
+                    freeFileName,
+                    Sidecar.Find(sourceFileName)
+                )
+            );
             WarnNameTaken(targetFileName, freeFileName);
-            trace.SetRenamed(freeFileName);
+            return freeFileName;
         }
         finally
         {
-            runState.ReleaseName(freeFileName);
+            foreach (string reservedName in reservedNames)
+            {
+                runState.ReleaseName(reservedName);
+            }
         }
-        return freeFileName;
     }
 
     // A dry run leaves a case variant under its old name, and the trace holds the name it would have by now.
@@ -1423,11 +1443,13 @@ internal sealed class ProcessTask(
         // A volume that ignores case finds the source's own sidecar under the target's spelling.
         string? ownSidecar = Path.GetFileName(Sidecar.Find(sourceFileName));
         if (
-            MediaUtilities
-                .FindFilesIgnoringCase(Sidecar.NameFor(targetFileName))
-                .Any(file =>
-                    !MediaUtilities.PathComparer.Equals(Path.GetFileName(file), ownSidecar)
-                )
+            MediaUtilities.IsHeldBy(
+                MediaUtilities
+                    .FindFilesIgnoringCase(Sidecar.NameFor(targetFileName))
+                    .Where(file =>
+                        !MediaUtilities.PathComparer.Equals(Path.GetFileName(file), ownSidecar)
+                    )
+            )
         )
         {
             return true;
@@ -1435,27 +1457,32 @@ internal sealed class ProcessTask(
 
         if (!string.Equals(sourceFileName, targetFileName, StringComparison.OrdinalIgnoreCase))
         {
-            return MediaUtilities.ExistsIgnoringCase(targetFileName);
+            return MediaUtilities.IsHeldBy(MediaUtilities.FindFilesIgnoringCase(targetFileName));
         }
 
         // The source is itself a variant of the target, so only another variant holds the name.
         string sourceName = Path.GetFileName(sourceFileName);
-        return MediaUtilities
-            .EnumerateFilesIgnoringCase(targetFileName)
-            .Any(file =>
-                !string.Equals(Path.GetFileName(file), sourceName, StringComparison.Ordinal)
-            );
+        return MediaUtilities.IsHeldBy(
+            MediaUtilities
+                .EnumerateFilesIgnoringCase(targetFileName)
+                .Where(file =>
+                    !string.Equals(Path.GetFileName(file), sourceName, StringComparison.Ordinal)
+                )
+        );
     }
 
     private static void RenameFile(string sourceFileName, string targetFileName)
     {
+        LogRename(sourceFileName, targetFileName);
+        Sidecar.MoveWithFile(sourceFileName, targetFileName);
+    }
+
+    private static void LogRename(string sourceFileName, string targetFileName) =>
         Log.Information(
             "Renaming '{SourcePath}' to '{DestinationPath}'",
             sourceFileName,
             targetFileName
         );
-        Sidecar.MoveWithFile(sourceFileName, targetFileName);
-    }
 
     private string? FindCompanionImagePath()
     {

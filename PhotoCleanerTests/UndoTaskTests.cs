@@ -180,7 +180,7 @@ public sealed class UndoTaskTests
         {
             string mp4 = Path.Combine(dir, "img.mp4");
             string movBak = Path.Combine(dir, "img.mov.bak");
-            Touch(mp4);
+            WriteContent(mp4);
             WriteContent(movBak);
             File.WriteAllText(movBak + ".out", mp4);
 
@@ -304,7 +304,7 @@ public sealed class UndoTaskTests
                 movBak + ".out",
                 Path.Combine(Path.GetTempPath(), "moved-away", "img.mp4")
             );
-            Touch(Path.Combine(dir, "img.mp4"));
+            WriteContent(Path.Combine(dir, "img.mp4"));
 
             Run(dir).Should().Be((1, 2, 0));
             Names(dir).Should().Equal("img.mov");
@@ -325,7 +325,7 @@ public sealed class UndoTaskTests
             string bak1 = Path.Combine(dir, "img.mov.bak1");
             File.WriteAllBytes(bak1, [2]);
             File.WriteAllText(bak1 + ".out", Path.Combine(dir, "img_1.mp4"));
-            Touch(Path.Combine(dir, "img_1.mp4"));
+            WriteContent(Path.Combine(dir, "img_1.mp4"));
 
             Run(dir).Should().Be((2, 2, 0));
             Names(dir).Should().Equal("img.mov", "img_1.mov");
@@ -464,7 +464,7 @@ public sealed class UndoTaskTests
         try
         {
             Touch(Path.Combine(dir, "img.mp4"));
-            Touch(Path.Combine(dir, "img_1.mp4"));
+            WriteContent(Path.Combine(dir, "img_1.mp4"));
             string gifBak = Path.Combine(dir, "img.gif.bak");
             WriteContent(gifBak);
             File.WriteAllText(gifBak + ".out", Path.Combine(dir, "img_1.mp4"));

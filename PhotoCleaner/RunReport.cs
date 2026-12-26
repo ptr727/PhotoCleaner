@@ -295,7 +295,7 @@ internal sealed class RunReport(string command, CommandLine.Options options)
             }
 
             await MediaUtilities
-                .FlushAndRenameAsync(tempFile, options.Report.FullName, true, killToken)
+                .FlushAndRenameAsync(tempFile, options.Report.FullName, killToken)
                 .ConfigureAwait(false);
         }
         finally

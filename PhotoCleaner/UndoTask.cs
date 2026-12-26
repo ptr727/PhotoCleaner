@@ -153,6 +153,13 @@ internal sealed partial class UndoTask(CommandLine.Options options, StringCompar
                 continue;
             }
 
+            // This run did not make the empty file, and another run can still be about to replace it.
+            if (MediaUtilities.IsEmptyFile(output))
+            {
+                MediaUtilities.WarnEmptyFile(output);
+                continue;
+            }
+
             if (holders.Count > 1 || outputBackups.Count > 0)
             {
                 Log.Warning(
@@ -188,26 +195,7 @@ internal sealed partial class UndoTask(CommandLine.Options options, StringCompar
                 continue;
             }
 
-            string target = IsNameTaken(backup.Base)
-                ? MediaUtilities.GetUniqueFileName(backup.Base, candidate =>
-                    IsNameTaken(candidate) || _pending.Contains(candidate)
-                )
-                : backup.Base;
-            if (!_pathComparer.Equals(target, backup.Base))
-            {
-                Log.Warning(
-                    "'{FilePath}' is taken, restoring '{BackupPath}' to '{TargetPath}'",
-                    backup.Base,
-                    backup.Path,
-                    target
-                );
-            }
-            else
-            {
-                Log.Information("Restoring '{BackupPath}' to '{FilePath}'", backup.Path, target);
-            }
-
-            if (!TryRestore(backup.Path, target))
+            if (!TryRestore(backup))
             {
                 failed++;
                 continue;
@@ -236,7 +224,12 @@ internal sealed partial class UndoTask(CommandLine.Options options, StringCompar
 
     // A sidecar left without its file holds the name too, since the restored original would get its values.
     private bool IsNameTaken(string path) =>
-        Exists(path) || (Sidecar.Find(path) is { } sidecar && !_removed.Contains(sidecar));
+        _taken.Contains(path)
+        || MediaUtilities.IsHeldBy(
+            new[] { path, Sidecar.Find(path) }
+                .OfType<string>()
+                .Where(holder => !_removed.Contains(holder) && File.Exists(holder))
+        );
 
     private bool IsDryRun([CallerMemberName] string function = "unknown")
     {
@@ -268,23 +261,52 @@ internal sealed partial class UndoTask(CommandLine.Options options, StringCompar
         return true;
     }
 
-    private bool TryRestore(string backup, string target)
+    private bool TryRestore(Backup backup)
     {
-        if (!IsDryRun())
+        bool isRestored;
+        do
         {
+            string target = IsNameTaken(backup.Base)
+                ? MediaUtilities.GetUniqueFileName(backup.Base, candidate =>
+                    IsNameTaken(candidate) || _pending.Contains(candidate)
+                )
+                : backup.Base;
+            if (!_pathComparer.Equals(target, backup.Base))
+            {
+                Log.Warning(
+                    "'{FilePath}' is taken, restoring '{BackupPath}' to '{TargetPath}'",
+                    backup.Base,
+                    backup.Path,
+                    target
+                );
+            }
+            else
+            {
+                Log.Information("Restoring '{BackupPath}' to '{FilePath}'", backup.Path, target);
+            }
+
             try
             {
-                Sidecar.MoveWithFile(backup, target);
+                isRestored =
+                    IsDryRun()
+                    || Sidecar.TryMoveToFreeName(backup.Path, target, Sidecar.Find(backup.Path));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                Log.Error(ex, "Failed to restore '{BackupPath}' to '{FilePath}'", backup, target);
+                Log.Error(
+                    ex,
+                    "Failed to restore '{BackupPath}' to '{FilePath}'",
+                    backup.Path,
+                    target
+                );
                 return false;
             }
-        }
 
-        _ = _removed.Add(backup);
-        _ = _taken.Add(target);
+            // A name that another writer took first counts as taken too, so the next try moves on.
+            _ = _taken.Add(target);
+        } while (!isRestored);
+
+        _ = _removed.Add(backup.Path);
         return true;
     }
 }
