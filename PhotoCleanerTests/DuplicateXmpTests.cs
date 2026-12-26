@@ -121,6 +121,56 @@ public sealed class DuplicateXmpTests(TempDirectoryFixture fixture)
         (await ReadAsync(dest, "XMP-photoshop:DateCreated")).Should().Equal("2020:01:02");
     }
 
+    // Immich shows the hierarchy ahead of the subjects, so a tag missing there would stay hidden.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Import_EmptyHierarchyInTheLastPacket_AddsTheTagToTheOther(bool hasDate)
+    {
+        string source = await CreateAsync(
+            App
+                + "<lr:hierarchicalSubject><rdf:Bag><rdf:li>One</rdf:li></rdf:Bag></lr:hierarchicalSubject>",
+            App + "<lr:hierarchicalSubject><rdf:Bag/></lr:hierarchicalSubject>"
+        );
+
+        string dest = await ImportAsync(source, "New", hasDate ? new DateTime(2024, 6, 1) : null);
+
+        (await ReadAsync(dest, "XMP:HierarchicalSubject")).Should().Equal("One", "New");
+    }
+
+    // Both packets together leave more for the part beyond the first segment, so its hash changes.
+    [Fact]
+    public async Task Import_PacketSplitForItsSize_MergesWithoutAWarning()
+    {
+        string half = new('y', 40_000);
+        string source = await CreateAsync(App + $"<photoshop:History>{half}</photoshop:History>");
+        string text = Path.Combine(_srcDir, "description.txt");
+        await File.WriteAllTextAsync(
+            text,
+            new string('x', 70_000),
+            TestContext.Current.CancellationToken
+        );
+        await TempDirectoryFixture.TagAsync(source, $"-XMP-dc:Description<={text}");
+        byte[] jpeg = await File.ReadAllBytesAsync(source, TestContext.Current.CancellationToken);
+        await File.WriteAllBytesAsync(
+            source,
+            [
+                .. jpeg[..2],
+                .. Segment(App + $"<photoshop:Instructions>{half}</photoshop:Instructions>"),
+                .. jpeg[2..],
+            ],
+            TestContext.Current.CancellationToken
+        );
+        const string Hash = "XMP-xmpNote:HasExtendedXMP";
+        string hash = (await ReadAsync(source, Hash)).Should().ContainSingle().Which;
+
+        string dest = await ImportAsync(source, "New");
+
+        (await ReadAsync(dest, "XMP:Subject")).Should().Equal("New");
+        (await ReadAsync(dest, Hash)).Should().ContainSingle().Which.Should().NotBe(hash);
+        Warnings().Should().BeEmpty();
+    }
+
     // ExifTool alone names the first warning of a write, and the duplicate is the second one here.
     [Theory]
     [InlineData(false)]

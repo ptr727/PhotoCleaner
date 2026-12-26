@@ -1155,6 +1155,7 @@ internal sealed class ImportTask(
                                 replace: options.Date is not null
                             ),
                         destFile,
+                        metadata,
                         trace,
                         cancellationToken
                     )
@@ -1175,6 +1176,7 @@ internal sealed class ImportTask(
                 await WriteMergingXmpAsync(
                         () => ApplyTagsAsync(tags, metadata, destFile, cancellationToken),
                         destFile,
+                        metadata,
                         trace,
                         cancellationToken
                     )
@@ -1208,6 +1210,7 @@ internal sealed class ImportTask(
     private async Task<string?> WriteMergingXmpAsync(
         Func<Task<string?>> write,
         string destFile,
+        ExifToolJson? metadata,
         FileTrace trace,
         CancellationToken cancellationToken
     )
@@ -1219,7 +1222,7 @@ internal sealed class ImportTask(
         }
 
         (string? mergeFailure, bool hasLostValues) = await MediaUtilities
-            .MergeXmpAsync(ExifToolCommand, destFile, killToken, cancellationToken)
+            .MergeXmpAsync(ExifToolCommand, destFile, metadata, killToken, cancellationToken)
             .ConfigureAwait(false);
         if (hasLostValues)
         {

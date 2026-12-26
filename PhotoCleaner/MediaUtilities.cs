@@ -468,9 +468,11 @@ internal static partial class MediaUtilities
     // Makes one XMP packet of all that the file holds, and returns the failure as for any ExifTool write.
     // Only -m merges them, and it also lets damaged EXIF or IPTC lose data without a warning.
     // So the merge is a write of its own that changes no EXIF or IPTC tag, and the caller's write runs without it.
+    // The metadata was read before, so it gets the merged tag lists, which decide where a new tag goes.
     internal static async Task<(string? Failure, bool HasLostValues)> MergeXmpAsync(
         string exifTool,
         string filePath,
+        ExifToolJson? metadata,
         CancellationToken killToken,
         CancellationToken cancellationToken
     )
@@ -529,6 +531,15 @@ internal static partial class MediaUtilities
                 cancellationToken
             )
             .ConfigureAwait(false);
+        if (metadata is not null)
+        {
+            metadata.XMPSubject = after.GetValueOrDefault("XMP-dc:Subject")?[^1];
+            metadata.XMPHierarchicalSubject = after
+                .GetValueOrDefault("XMP-lr:HierarchicalSubject")
+                ?[^1];
+            metadata.XMPTagsList = after.GetValueOrDefault("XMP-digiKam:TagsList")?[^1];
+        }
+
         string[] lost =
         [
             .. before
@@ -595,8 +606,10 @@ internal static partial class MediaUtilities
             .RootElement[0]
             .EnumerateObject()
             .Select(property => (Parts: property.Name.Split(':'), property.Value))
-            // The toolkit names the program that wrote the packet, which is ExifTool after a write.
-            .Where(property => property.Parts.Length > 1 && property.Parts[0] != "XMP-x")
+            // These name the program that wrote the packet, and its hash of a packet split for its size.
+            .Where(property =>
+                property.Parts.Length > 1 && property.Parts[0] is not ("XMP-x" or "XMP-xmpNote")
+            )
             .GroupBy(
                 property => $"{property.Parts[0]}:{property.Parts[^1]}",
                 StringComparer.Ordinal

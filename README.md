@@ -582,7 +582,8 @@ a file more than once, and its one entry holds the final result.
 
 A `--dryrun` writes the same report for what a run would do. A hash is `null` where the run would change
 the content. `process --dryrun` looks past a rename for letter case and stops at the next change to
-each file, so a real run can end differently.
+each file, so a real run can end differently. `import --dryrun` never reports `ConflictingMetadata`,
+since only the merge itself shows what it loses.
 
 `schema_version` has two numbers:
 
