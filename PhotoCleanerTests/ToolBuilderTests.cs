@@ -309,6 +309,8 @@ public sealed class ToolBuilderTests
         string expected = Raw(
             "-groupNames",
             "-json",
+            "-api",
+            "StructFormat=JSONQ",
             "-validate",
             "-all",
             "-ImageDataHash",

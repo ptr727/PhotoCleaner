@@ -282,6 +282,40 @@ public sealed class DuplicateXmpTests(TempDirectoryFixture fixture)
         Warnings().Should().BeEmpty();
     }
 
+    // ExifTool prints these values in lowercase unless it is told to quote them.
+    [Theory]
+    [InlineData("True", "one")]
+    [InlineData("one", "True")]
+    [InlineData("FALSE", "False")]
+    public async Task Import_PacketsWithBooleanTags_KeepsEachTagAsItIs(string first, string second)
+    {
+        string source = await CreateAsync(App + Tags(first), App + Tags(second));
+
+        string dest = await ImportAsync(source, "New");
+
+        foreach (string tag in (string[])["XMP:Subject", "XMP:HierarchicalSubject"])
+        {
+            (await ReadAsync(dest, tag)).Should().BeEquivalentTo(first, second, "New");
+        }
+        Warnings().Should().BeEmpty();
+    }
+
+    // The first subject takes the keywords along, and those come from the metadata read of the run.
+    [Fact]
+    public async Task Import_BooleanKeyword_KeepsItAsItIsInTheSubject()
+    {
+        string source = await CreateAsync();
+        await TempDirectoryFixture.TagAsync(
+            source,
+            "-IPTC:Keywords=True",
+            "-IPTC:Keywords=2024.10"
+        );
+
+        string dest = await ImportAsync(source, "New");
+
+        (await ReadAsync(dest, "XMP:Subject")).Should().Equal("True", "2024.10", "New");
+    }
+
     // ExifTool reports this write as updated, since the IPTC changed, and only warns that the XMP did not.
     [Fact]
     public async Task Import_PacketsBesideIptcKeywords_WritesTheTagToBoth()
