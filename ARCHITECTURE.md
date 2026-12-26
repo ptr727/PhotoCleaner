@@ -72,6 +72,7 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `StartupHook.cs`: Throws on a thread of the built app, for the unhandled exception test in `LifetimeTests.cs`
   - `ToolRunnerTests.cs`: How a child tool's exit reads with and without a stop
   - `ToolBuilderTests.cs`: The exact argument string each tool builder yields
+  - `UnicodeNameTests.cs`: File names and tags outside the Windows code page in `import` and `process`, and the ExifTool argument file
   - `ArchitectureDiagramTests.cs`: Checks that each `Type.Method()` a Command Logic diagram names exists, and that the suspect marks match the Suspect Branches list
 
 ## Core Processing Pipeline
@@ -1335,6 +1336,7 @@ BufferedCommandResult result = await ToolRunner
 - Always start a tool through `ToolRunner`, which passes a stop on to it. `RunAsync` returns any exit code, and `RunCheckedAsync` throws on a failure. `RunMkvToolNixAsync` takes exit 1 as written with warnings.
 - Always write metadata through `MediaUtilities.WriteExifToolAsync()`. After each write, a killed one included, it warns about an `_exiftool_tmp` file beside the output. It never deletes that file, which can be the only copy of a moved photo.
 - Always build an exiftool, ffmpeg, ffprobe, mkvmerge, mkvextract, or mkvpropedit command line with its fluent builder. The builder escapes each argument once, so never put quotes around a value or pass a built string back through it
+- On Windows, `ExifTool.Builder` sends the arguments through standard input as UTF-8, with `-charset filename=UTF8 -@ -`. A command line there reaches ExifTool in the system code page, which changes other characters. When a value holds a line break, every value of that write gets XML escapes, which `-ex` tells ExifTool to undo.
 - Always use array syntax for the arguments of docker: `["-arg1", "value"]`
 - JSON trimming pattern: `result.StandardOutput.AsSpan().Trim([' ', '\n', '\r', '[', ']'])`
 

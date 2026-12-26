@@ -856,7 +856,7 @@ internal sealed class ImportTask(
             // Windows replaces no read-only file, and an earlier copy keeps that mark of its source.
             if (OperatingSystem.IsWindows())
             {
-                SetReadOnly(stagedSidecar, false);
+                MediaUtilities.SetReadOnly(stagedSidecar, false);
             }
             File.Move(copy, stagedSidecar, true);
         }
@@ -1076,23 +1076,6 @@ internal sealed class ImportTask(
         claimed.Clear();
     }
 
-    private static void SetReadOnly(string path, bool readOnly)
-    {
-        FileAttributes attributes = File.GetAttributes(path);
-        // A dot name reads as Hidden on macOS, and writing that back would keep a renamed copy hidden.
-        if (
-            !OperatingSystem.IsWindows()
-            && Path.GetFileName(path).StartsWith('.', StringComparison.Ordinal)
-        )
-        {
-            attributes &= ~FileAttributes.Hidden;
-        }
-        File.SetAttributes(
-            path,
-            readOnly ? attributes | FileAttributes.ReadOnly : attributes & ~FileAttributes.ReadOnly
-        );
-    }
-
     // Returns the name of the write that failed, or null when every write landed.
     // The detected type picks the date tags, since a video named .heic takes image tags without an error.
     private async Task<string?> WriteMetadataAsync(
@@ -1191,7 +1174,7 @@ internal sealed class ImportTask(
             bool isReadOnly = File.GetAttributes(edited).HasFlag(FileAttributes.ReadOnly);
             if (isReadOnly)
             {
-                SetReadOnly(edited, false);
+                MediaUtilities.SetReadOnly(edited, false);
             }
 
             await MkvMetadata
@@ -1212,7 +1195,7 @@ internal sealed class ImportTask(
                 // Windows replaces no read-only file.
                 if (isReadOnly && OperatingSystem.IsWindows())
                 {
-                    SetReadOnly(destFile, false);
+                    MediaUtilities.SetReadOnly(destFile, false);
                 }
                 await MediaUtilities
                     .FlushAndRenameAsync(tempFile, destFile, killToken)
@@ -1223,7 +1206,7 @@ internal sealed class ImportTask(
 
             if (isReadOnly)
             {
-                SetReadOnly(destFile, true);
+                MediaUtilities.SetReadOnly(destFile, true);
             }
         }
         // A missing tool fails to start with a Win32Exception.
@@ -1604,7 +1587,7 @@ internal sealed class ImportTask(
     // Returns false when the copy stays, and a copy gone with its folder counts as removed.
     private static bool RemoveCopy(string sourceFile, string destFile)
     {
-        Exception? failure = MediaUtilities.TryDeleteFile(destFile);
+        Exception? failure = MediaUtilities.TryDeleteOwnFile(destFile);
         if (failure is not null and not DirectoryNotFoundException)
         {
             Log.Error(
