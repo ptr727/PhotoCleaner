@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace PhotoCleaner;
 
-// Handles ExifTool outputting a list tag as a bare string, number, or boolean, or as a mixed array
+// Handles ExifTool outputting a list tag as a bare string, or before 13.00 as a number, a boolean, or a mixed array
 internal sealed class StringOrStringArrayConverter : JsonConverter<string[]?>
 {
     public override string[]? Read(
@@ -68,7 +68,7 @@ internal sealed class StringOrStringArrayConverter : JsonConverter<string[]?>
     }
 }
 
-// ExifTool outputs any text that looks like a number or a boolean without quotes, such as a year alone
+// Before 12.88 ExifTool outputs any text that looks like a number or a boolean without quotes, such as a year alone
 internal sealed class UnquotedStringConverter : JsonConverter<string?>
 {
     public override string? Read(
