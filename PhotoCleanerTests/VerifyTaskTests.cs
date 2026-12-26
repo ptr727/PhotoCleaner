@@ -1,3 +1,5 @@
+using CliWrap;
+using CliWrap.Buffered;
 using PhotoCleaner;
 using Serilog.Events;
 
@@ -616,10 +618,18 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
         }
 
         string workDir = TempDirectoryFixture.CreateWorkDir();
+        string container = "";
         try
         {
-            string file = Path.Combine(workDir, "a.jpg");
-            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), file);
+            // Enough files that the container still runs when a slow host gets to the stop.
+            string[] files =
+            [
+                .. Enumerable.Range(0, 200).Select(index => Path.Combine(workDir, $"{index}.jpg")),
+            ];
+            foreach (string file in files)
+            {
+                File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), file);
+            }
             using CancellationTokenSource stop = new(TimeSpan.FromMinutes(2));
             using CancellationTokenSource kill = new();
             VerifyTask task = new(
@@ -630,14 +640,25 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
             );
 
             // Act - stop once the decode container, the one that mounts the directory, exists
-            Task run = task.ExecuteAsync([file], stop.Token);
-            while (!await HasContainerAsync(workDir))
+            Task run = task.ExecuteAsync(files, stop.Token);
+            while ((container = await FindContainerAsync(workDir)).Length == 0)
             {
+                run.IsCompleted.Should().BeFalse("the stop has to come during the decode");
                 await Task.Delay(50, stop.Token);
             }
             // A killed client passes no signal on, so its container is left to the removal by name.
+            // A paused container cannot end by itself, so nothing but that removal ends it.
             if (killTools)
             {
+                // Docker refuses to pause a container that is still starting.
+                while (
+                    await RunDockerAsync(stop.Token, "pause", container)
+                        is { ExitCode: not 0, StandardError: string refusal }
+                )
+                {
+                    run.IsCompleted.Should().BeFalse(refusal);
+                    await Task.Delay(50, stop.Token);
+                }
                 await kill.CancelAsync();
             }
             await stop.CancelAsync();
@@ -646,32 +667,48 @@ public sealed class VerifyTaskTests(TempDirectoryFixture fixture)
             await run.Invoking(stopped => stopped)
                 .Should()
                 .ThrowAsync<OperationCanceledException>();
-            (await HasContainerAsync(workDir)).Should().BeFalse();
+            // Docker finishes a removal that outlasts the bound verify gives it.
+            using CancellationTokenSource removed = new(TimeSpan.FromSeconds(30));
+            while ((await FindContainerAsync(workDir)).Length > 0)
+            {
+                removed.IsCancellationRequested.Should().BeFalse("the stop removes its container");
+                await Task.Delay(50, TestContext.Current.CancellationToken);
+            }
         }
         finally
         {
+            // A paused container left by a failure would stay until somebody removes it.
+            // A canceled test run removes it too, so this takes no token.
+            if (container.Length > 0)
+            {
+                _ = await RunDockerAsync(CancellationToken.None, "rm", "--force", container);
+            }
             TempDirectoryFixture.DeleteWorkDir(workDir);
         }
     }
 
-    private static async Task<bool> HasContainerAsync(string mount)
+    private static async Task<string> FindContainerAsync(string mount)
     {
-        using System.Diagnostics.Process list = System.Diagnostics.Process.Start(
-            new System.Diagnostics.ProcessStartInfo(
-                "docker",
-                ["ps", "--all", "--quiet", "--filter", $"volume={mount}"]
-            )
-            {
-                RedirectStandardOutput = true,
-            }
-        )!;
-        string ids = await list.StandardOutput.ReadToEndAsync(
-            TestContext.Current.CancellationToken
+        BufferedCommandResult list = await RunDockerAsync(
+            TestContext.Current.CancellationToken,
+            "ps",
+            "--all",
+            "--quiet",
+            "--filter",
+            $"volume={mount}"
         );
-        await list.WaitForExitAsync(TestContext.Current.CancellationToken);
         list.ExitCode.Should().Be(0);
-        return ids.Length > 0;
+        return list.StandardOutput.Trim();
     }
+
+    private static async Task<BufferedCommandResult> RunDockerAsync(
+        CancellationToken cancellationToken,
+        params string[] arguments
+    ) =>
+        await Cli.Wrap("docker")
+            .WithArguments(arguments)
+            .WithValidation(CommandResultValidation.None)
+            .ExecuteBufferedAsync(cancellationToken);
 
     private static bool CanRead(string filePath)
     {
