@@ -857,7 +857,7 @@ In a sidecar `XMP:DateTimeOriginal` comes first. `ExifToolJson.IsDateSet()` is t
 
 Before the transfer, `ImportTask.StageSidecarAsync()` builds the sidecar under a `.photocleaner-` name. It copies the source's sidecar when there is one, then writes the values that the media type cannot hold. Immich reads the sidecar first, so one that already holds a date or tags gets the new ones as well as the media file. A failed write fails the file under `--failunwritable`. Otherwise it is a warning, and an existing sidecar is carried as it was.
 
-`ImportTask.PlaceSidecar()` renames the sidecar into place just before the media file. A kill in between then leaves a sidecar without its file, never a library file that lacks its values. `ReserveDestination` treats a name as taken when only a sidecar has it, so the next run does not adopt that one. A file that does not reach the library takes its sidecar with it, on every path out of `ImportFileAsync()`. Under `--move` the source's sidecar is deleted last.
+`ImportTask.PlaceSidecar()` renames the sidecar into place just before the media file. A kill in between then leaves a sidecar beside the empty file that holds the name, never a library file that lacks its values. `ReserveDestination` treats a name as taken when only a sidecar has it, so the next run does not adopt that one. A file that does not reach the library takes its sidecar with it, on every path out of `ImportFileAsync()`. Under `--move` the source's sidecar is deleted last.
 
 An MKV takes its date and tags in one `MkvMetadata` write. `mkvpropedit` replaces tags as a whole, so `mkvextract` reads them first and the new values are merged in. A replaced date also removes the segment date, in a second `mkvpropedit` call. One call for both can leave ExifTool unable to find the tags. `mkvpropedit` edits in place and a moved file can be the only copy, so `--move` edits a copy and renames it over the file.
 
@@ -1440,7 +1440,7 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 - **A failure or a stop**: `NameClaim.Dispose()` deletes the empty files that no file moved over. It checks that they are still empty, since a rename on a network share can land and still report a failure.
 - **After a kill**: The empty file stays. No later run deletes or replaces it, since nothing proves that its writer is gone. `MediaUtilities.IsHeldBy()` names it in a warning, so the user can delete it.
 - **Without a claim**: A backup name belongs to its own file, and a rename for letter case alone can find itself under the new name.
-- **Temporary names**: The `.temp` and `.photocleaner-` names are claimed too. `NameClaim.CreateTemporary()` creates a `.temp` file for `import`, `process`, and the report, and the data is written into it. Otherwise one process could remove or take the unfinished file of another.
+- **Temporary names**: The `.temp` and `.photocleaner-` names are claimed too. `NameClaim.CreateTemporary()` creates the `.temp` file of `process` and the report, and the data is written into it. For `import` the copy itself creates the file, and it fails where the name exists. A copy onto an empty file would not do, since on macOS `File.Copy` deletes that file first. Without a claim, one process could remove or take the unfinished file of another.
 
 ### Run Report
 

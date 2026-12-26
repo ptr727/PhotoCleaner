@@ -625,14 +625,14 @@ internal sealed class ImportTask(
                     }
 
                     _ = trace.Warnings.Add(ReportWarning.MetadataNotWritten);
-                    MediaUtilities.RemoveTemporaryFile(trace.Sidecar);
                     if (sourceSidecar is null)
                     {
+                        MediaUtilities.RemoveTemporaryFile(trace.Sidecar);
                         trace.Sidecar = null;
                     }
                     else
                     {
-                        File.Copy(sourceSidecar, trace.Sidecar);
+                        await CopySidecarAsync(sourceSidecar, trace.Sidecar).ConfigureAwait(false);
                     }
                 }
             }
@@ -822,19 +822,47 @@ internal sealed class ImportTask(
         CancellationToken killToken
     )
     {
-        // Claimed as well, or the cleanup below could remove the copy of another process.
-        string tempFile = NameClaim.CreateTemporary(destFile + ".temp");
+        while (true)
+        {
+            string tempFile = NameClaim.FindTemporaryName(destFile + ".temp");
+            try
+            {
+                // File.Copy clones the file where the volume can, which a copy through streams never does.
+                // It claims the name itself, since on macOS a copy onto a file deletes that file first.
+                await MediaUtilities
+                    .RunBlockingAsync(() => File.Copy(sourceFile, tempFile, false), killToken)
+                    .ConfigureAwait(false);
+                return tempFile;
+            }
+            catch (IOException ex) when (NameClaim.IsNameTaken(ex))
+            {
+                // The file belongs to another writer, so the next name is tried.
+            }
+            catch
+            {
+                MediaUtilities.RemoveTemporaryFile(tempFile);
+                throw;
+            }
+        }
+    }
+
+    // The copy replaces the claimed file in one step, so the name is never free in between.
+    private async Task CopySidecarAsync(string sourceSidecar, string stagedSidecar)
+    {
+        string copy = await CopyToTemporaryAsync(sourceSidecar, stagedSidecar, killToken)
+            .ConfigureAwait(false);
         try
         {
-            // File.Copy clones the file where the volume can, which a copy through streams never does.
-            await MediaUtilities
-                .RunBlockingAsync(() => File.Copy(sourceFile, tempFile, true), killToken)
-                .ConfigureAwait(false);
-            return tempFile;
+            // Windows replaces no read-only file, and an earlier copy keeps that mark of its source.
+            if (OperatingSystem.IsWindows())
+            {
+                SetReadOnly(stagedSidecar, false);
+            }
+            File.Move(copy, stagedSidecar, true);
         }
         catch
         {
-            MediaUtilities.RemoveTemporaryFile(tempFile);
+            MediaUtilities.RemoveTemporaryFile(copy);
             throw;
         }
     }
@@ -934,7 +962,7 @@ internal sealed class ImportTask(
     {
         if (sourceSidecar is not null)
         {
-            File.Copy(sourceSidecar, stagedSidecar, true);
+            await CopySidecarAsync(sourceSidecar, stagedSidecar).ConfigureAwait(false);
         }
 
         if (createdDate.Length == 0 && tags.Length == 0)

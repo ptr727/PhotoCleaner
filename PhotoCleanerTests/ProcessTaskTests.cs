@@ -1891,7 +1891,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         {
             string filePath = Path.Combine(workDir, "output.mp4");
 
-            string result = MediaUtilities.GetUniqueFileName(filePath);
+            string result = MediaUtilities.GetUniqueFileName(filePath, File.Exists);
 
             result.Should().Be(filePath);
         }
@@ -1910,7 +1910,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             string filePath = Path.Combine(workDir, "output.mp4");
             File.WriteAllBytes(filePath, []);
 
-            string result = MediaUtilities.GetUniqueFileName(filePath);
+            string result = MediaUtilities.GetUniqueFileName(filePath, File.Exists);
 
             result.Should().Be(Path.Combine(workDir, "output_1.mp4"));
         }
@@ -1930,7 +1930,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.WriteAllBytes(filePath, []);
             File.WriteAllBytes(Path.Combine(workDir, "output_1.mp4"), []);
 
-            string result = MediaUtilities.GetUniqueFileName(filePath);
+            string result = MediaUtilities.GetUniqueFileName(filePath, File.Exists);
 
             result.Should().Be(Path.Combine(workDir, "output_2.mp4"));
         }

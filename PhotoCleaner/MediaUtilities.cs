@@ -132,9 +132,8 @@ internal static partial class MediaUtilities
             : [];
     }
 
-    internal static string GetUniqueFileName(string filePath, Func<string, bool>? isTaken = null)
+    internal static string GetUniqueFileName(string filePath, Func<string, bool> isTaken)
     {
-        isTaken ??= File.Exists;
         if (!isTaken(filePath))
         {
             return filePath;

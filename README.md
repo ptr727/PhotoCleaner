@@ -816,8 +816,9 @@ It scans the given directories for backup files of supported media types and rev
    A sidecar left without its file holds it too.
    The backup then takes the next free name (e.g. `clip_1.mov`) and undo logs a warning. Undo
    never deletes an original's backup and never overwrites a file it has no record of. An empty file
-   under the name of a converted output stays, with a warning, since a stopped run left it. An empty
-   or unreadable backup is left in place and counted as failed, and the run carries on.
+   under the name of a converted output stays, with a warning. A stopped run left it, or another run
+   is about to replace it. An empty or unreadable backup is left in place and counted as failed, and
+   the run carries on.
 
 A backup of another file type, such as `notes.txt.bak` from another tool, is left alone. A
 conversion from a release that predates the `.out` marker has no record, so its `.mp4` output

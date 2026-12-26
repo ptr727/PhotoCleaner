@@ -33,25 +33,36 @@ internal sealed class NameClaim : IDisposable
     }
 
     // Creates an empty file for a caller that writes into it, and deletes it unless it moved away.
-    // Another process can hold the first name, or a killed run left it, so neither is ever reused.
-    // The number goes last, since ExifTool finds the source of a conversion by the name before the extension.
     internal static string CreateTemporary(string requestedFile)
+    {
+        while (true)
+        {
+            string file = FindTemporaryName(requestedFile);
+            using NameClaim? claim = TryTake(file, false);
+            if (claim is not null)
+            {
+                claim.Keep();
+                return file;
+            }
+        }
+    }
+
+    // For a caller that creates the file itself, and starts over when another process was first.
+    // Another process can hold a name, or a killed run left it, so neither is ever reused.
+    // The number goes last, since ExifTool finds the source of a conversion by the name before the extension.
+    internal static string FindTemporaryName(string requestedFile)
     {
         string file = requestedFile;
         for (int number = 1; ; number++)
         {
             // A sidecar left under the name would follow the new file.
-            string? sidecar = Sidecar.Find(file);
-            if (sidecar is null)
+            string?[] holders = [.. new[] { file, Sidecar.Find(file) }.Where(File.Exists)];
+            if (holders.Length == 0)
             {
-                using NameClaim? claim = TryTake(file, false);
-                if (claim is not null)
-                {
-                    claim.Keep();
-                    return file;
-                }
+                return file;
             }
-            foreach (string? holder in new[] { file, sidecar }.Where(File.Exists))
+
+            foreach (string? holder in holders)
             {
                 Log.Warning(
                     "Leaving '{FilePath}', which another run is writing or a stopped run left behind. "
@@ -62,6 +73,11 @@ internal sealed class NameClaim : IDisposable
             file = $"{requestedFile}_{number}";
         }
     }
+
+    // Tells a name that another writer took from any other failure to create the file.
+    // Linux and macOS report EEXIST, and Windows reports ERROR_FILE_EXISTS.
+    internal static bool IsNameTaken(IOException failure) =>
+        failure.HResult == (OperatingSystem.IsWindows() ? unchecked((int)0x80070050) : 17);
 
     // The finished file has to be on the volume of the name, since File.Move copies between volumes.
     internal void Place(string finishedFile, string claimedName)
