@@ -57,7 +57,7 @@ public sealed class LivePhotoCatalogTests(TempDirectoryFixture fixture)
     }
 
     [Fact]
-    public async Task ExecuteAsync_StillRemovedFromDiskButCatalogued_DeletesVideo() =>
+    public async Task ExecuteAsync_StillRemovedFromDiskButCataloged_DeletesVideo() =>
         await RunPairAsync(
             "IMG_1234.heic",
             "IMG_1234_QWJj.mp4",

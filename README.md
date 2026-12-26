@@ -17,6 +17,8 @@ Utility to prepare photos and videos for import into photo managers.
 
 ### Releases <!-- omit from toc -->
 
+A release is published weekly on Monday, or on demand.
+
 [![GitHub Release][release-version-shield]][releases-link]\
 [![GitHub Pre-Release][pre-release-version-shield]][releases-link]\
 [![Docker Latest][docker-latest-version-shield]][docker-hub-link]\
@@ -1369,6 +1371,7 @@ The third-party tools, libraries, and actions this project depends on.
 - [Husky.Net][husky-link]: Git hook manager for .NET.
 - [Immich][immich-link]: Self-hosted photo and video management platform.
 - [markdownlint-cli2][markdownlint-link]: Markdown linter.
+- [Microsoft.Testing.Platform][mtp-link]: Test runner and extension host for .NET.
 - [MKVToolNix][mkvtoolnix-link]: Matroska container toolset.
 - [Nerdbank.GitVersioning][nbgv-link]: Version computation from git height.
 - [NJsonSchema][njsonschema-link]: JSON Schema validator for .NET tests.
@@ -1379,6 +1382,7 @@ The third-party tools, libraries, and actions this project depends on.
 - [shfmt][shfmt-link]: Shell script formatter.
 - [SQLite][sqlite-link]: Embedded relational database engine.
 - [System.CommandLine][system-commandline-link]: Command-line parsing library for .NET.
+- [uv][uv-link]: Python package and project manager.
 - [xUnit.Net][xunit-link]: Test framework for .NET.
 
 ## License
@@ -1438,6 +1442,7 @@ Licensed under the [MIT License][license]\
 [immich-link]: https://immich.app
 [markdownlint-link]: https://github.com/DavidAnson/markdownlint-cli2
 [mkvtoolnix-link]: https://mkvtoolnix.download/
+[mtp-link]: https://learn.microsoft.com/dotnet/core/testing/microsoft-testing-platform-intro
 [nbgv-link]: https://github.com/dotnet/Nerdbank.GitVersioning
 [njsonschema-link]: https://github.com/RicoSuter/NJsonSchema
 [paths-filter-link]: https://github.com/dorny/paths-filter
@@ -1448,4 +1453,5 @@ Licensed under the [MIT License][license]\
 [shfmt-link]: https://github.com/mvdan/sh
 [sqlite-link]: https://www.sqlite.org/
 [system-commandline-link]: https://github.com/dotnet/command-line-api
+[uv-link]: https://docs.astral.sh/uv/
 [xunit-link]: https://xunit.net/
