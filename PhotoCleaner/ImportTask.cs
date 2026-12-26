@@ -1320,7 +1320,7 @@ internal sealed class ImportTask(
         if (lost.Length > 0)
         {
             Log.Warning(
-                "The XMP packets of '{SourcePath}' have different values for {Properties}, and the imported file keeps only one of each",
+                "The XMP packets of '{SourcePath}' have different values for {Properties}, and merging them keeps only one of each",
                 sourceFile,
                 lost
             );

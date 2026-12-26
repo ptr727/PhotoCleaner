@@ -46,6 +46,21 @@ public sealed class DuplicateXmpTests(TempDirectoryFixture fixture)
         Warnings().Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Import_PacketsInAMisnamedJpeg_KeepsTheNameAndAddsTheTag(bool move)
+    {
+        string source = Path.Combine(_srcDir, "photo.png");
+        File.Move(await CreateAsync(App, App), source);
+
+        string dest = Path.ChangeExtension(await ImportAsync(source, "New", move: move), ".png");
+
+        (await ReadAsync(dest, "XMP:Subject")).Should().Equal("New");
+        (await ReadAsync(dest, "XMP:CreatorTool")).Should().Equal("App");
+        Warnings().Should().BeEmpty();
+    }
+
     // A reader sees the last DateCreated and the first of every other date.
     [Fact]
     public async Task Import_PacketsWithDifferentValues_WarnsAndKeepsTheDatesAReaderSees()

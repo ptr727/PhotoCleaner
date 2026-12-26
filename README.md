@@ -110,8 +110,8 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   such failure, so the next run imports it again. A copy that cannot be removed stays with no
   `--db` row, and the log names it.
   A moved file stays at its destination without
-  the failed write. An MKV, or a file whose extension does not match its content, then takes
-  neither the date nor the tags. After a failed date, tag, or mtime write it still gets its `--db` row, so a
+  the failed write. An MKV takes both the date and the tags or neither. So does a file
+  named for another format, such as a HEIC named `.jpg`. After a failed date, tag, or mtime write it still gets its `--db` row, so a
   later copy of the same file is skipped. A `--db` that cannot be written stops the run before
   any file is copied or moved.
   The opt-in `--imagehash` also skips a file whose image data hash is already in the database.
@@ -575,7 +575,7 @@ a file more than once, and its one entry holds the final result.
 | `NameTaken` | Another file, or a sidecar without its file, held the name, so the output has a `_N` name. |
 | `MetadataUnreadable` | The metadata could not be read. |
 | `MetadataNotWritten` | The sidecar could not take the requested date or tags, so they are missing. |
-| `ConflictingMetadata` | The XMP packets of the file had different values for a property, and only one was kept. |
+| `ConflictingMetadata` | The XMP packets of the file had different values for a property, and merging them keeps only one. |
 | `StreamLeftOut` | A conversion left out a stream, such as camera data. |
 | `UnconfirmedLivePhoto` | A still has the video's name, and no shared `ContentIdentifier` confirms the pair. |
 | `LongLiveVideo` | The video is paired with a still, and is too long to be a Live Photo. |
