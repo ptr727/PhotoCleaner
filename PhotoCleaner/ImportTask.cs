@@ -713,29 +713,33 @@ internal sealed class ImportTask(
         {
             if (!options.Move && writesMedia)
             {
-                // ExifTool tells RAW types apart by extension, so the whole copy takes its own back for the writes.
-                // The name is claimed, since a leftover copy can push two files onto the same next free one.
-                using NameClaim staged = ClaimFreeName(
-                    MediaUtilities.StagedFileName(finalDest),
-                    null,
-                    false,
-                    file,
-                    claimed
-                );
-                staged.Place(current, staged.MediaFile);
-                current = staged.MediaFile;
+                current = StageForWrites(current, finalDest, detectedExtension, file, claimed);
             }
 
-            string? failedWrite = await WriteMetadataAsync(
+            Task<string?> WriteToAsync(string path) =>
+                WriteMetadataAsync(
                     file,
-                    current,
+                    path,
                     detectedExtension,
                     dateToWrite,
                     allTags,
                     meta,
                     cancellationToken
-                )
-                .ConfigureAwait(false);
+                );
+            string? failedWrite =
+                options.Move
+                && writesMedia
+                && !MediaUtilities.IsMkv(detectedExtension)
+                && !MediaUtilities.IsWritableAs(current, detectedExtension)
+                    ? await WriteThroughCopyAsync(
+                            file,
+                            current,
+                            detectedExtension,
+                            WriteToAsync,
+                            claimed
+                        )
+                        .ConfigureAwait(false)
+                    : await WriteToAsync(current).ConfigureAwait(false);
 
             // A moved file can be the only copy, so it stays and keeps the source time.
             if (failedWrite is null || options.Move)
@@ -837,6 +841,74 @@ internal sealed class ImportTask(
             }
 
             throw;
+        }
+    }
+
+    // Returns the hidden name the whole copy holds while its metadata is written.
+    // ExifTool picks the format to write by the extension, so the copy takes the one of its content.
+    // The name is claimed, since a leftover copy can push two files onto the same next free one.
+    private string StageForWrites(
+        string copy,
+        string destFile,
+        string detectedExtension,
+        string file,
+        List<(string Key, Claim Claim)> claimed
+    )
+    {
+        using NameClaim staged = ClaimFreeName(
+            MediaUtilities.StagedFileName(Path.ChangeExtension(destFile, detectedExtension)),
+            null,
+            false,
+            file,
+            claimed
+        );
+        staged.Place(copy, staged.MediaFile);
+        return staged.MediaFile;
+    }
+
+    // Returns the name of the write that failed, as WriteMetadataAsync does.
+    // A moved file can be the only copy, so it keeps its name until the written copy replaces it.
+    private async Task<string?> WriteThroughCopyAsync(
+        string sourceFile,
+        string destFile,
+        string detectedExtension,
+        Func<string, Task<string?>> writeAsync,
+        List<(string Key, Claim Claim)> claimed
+    )
+    {
+        string? copy = null;
+        try
+        {
+            copy = await CopyToTemporaryAsync(destFile, destFile, killToken).ConfigureAwait(false);
+            copy = StageForWrites(copy, destFile, detectedExtension, sourceFile, claimed);
+            string? failedWrite = await writeAsync(copy).ConfigureAwait(false);
+            if (failedWrite is null)
+            {
+                // Windows replaces no read-only file, and the copy has the mark of its source.
+                if (OperatingSystem.IsWindows())
+                {
+                    MediaUtilities.SetReadOnly(destFile, false);
+                }
+                await MediaUtilities
+                    .FlushAndRenameAsync(copy, destFile, killToken)
+                    .ConfigureAwait(false);
+                // Another process can hold the name from here on.
+                copy = null;
+            }
+            return failedWrite;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            const string What = "metadata";
+            _ = ReportWrite(ex.Message, What, sourceFile, destFile);
+            return What;
+        }
+        finally
+        {
+            if (copy is not null)
+            {
+                MediaUtilities.RemoveTemporaryFile(copy);
+            }
         }
     }
 
