@@ -661,7 +661,7 @@ flowchart TD
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
-The original stays under its own name until the output is whole, has its metadata, and is flushed. So a kill before that leaves the original for the next run, which converts again. That run keeps the old stem.temp, since another run could still be writing it. The original is then renamed aside in both modes before the output takes a name. Under `--skipbackup` no marker records the pairing. A failure between those two renames puts the original back under its own name. A kill between them leaves the original as name.bak and the finished output as stem.temp, and the next run takes neither. It can also leave the empty file of the claim, which the next run counts as invalid and names in a warning. The marker is written only while the claim holds the name, since undo deletes the file a marker names. So a marker never names a file of another process, and undo leaves an empty one.
+The original stays under its own name until the output is whole, has its metadata, and is flushed. So a kill before that leaves the original for the next run, which converts again. That run keeps the old stem.temp, since another run could still be writing it. The original is then renamed aside in both modes before the output takes a name. Under `--skipbackup` no marker records the pairing. A failure between those two renames puts the original back under its own name. A kill between them leaves the original as name.bak and the finished output as stem.temp, and the next run takes neither. It can also leave the empty file of the claim, which the next run counts as invalid and names in a warning. The marker is written only while the claim holds the name, since undo deletes the file a marker names. So at that moment the marker cannot name a file of another process. Where the named file is still empty, undo leaves it.
 
 #### Process Video Commit
 
@@ -1124,8 +1124,10 @@ flowchart TD
   P8 --> P14["ProcessTask.WriteConvertedMetadataAsync(): copy tags and set the date and camera on the temp, or write the date and camera to an MKV"]
   P14 -->|"fails or throws"| P9
   P14 --> P10["ProcessTask.BackupFile(): rename the original to .bak or .bakN"]
-  P10 --> P11{"--skipbackup?"}
-  P11 -->|"no"| P12["ProcessTask.ConvertVideoAsync(): claim the output name, then write backup.out holding its absolute path"]
+  P10 --> P10a["Sidecar.TryMoveToFreeName(): claim the output name with an empty file"]
+  P10a -->|"throws"| P15
+  P10a --> P11{"--skipbackup?"}
+  P11 -->|"no"| P12["ProcessTask.ConvertVideoAsync(): write backup.out holding the absolute output path"]
   P11 -->|"yes"| P13
   P12 --> P13["ProcessTask.ConvertVideoAsync(): rename temp to name.mp4, name.mkv, name.png for a GIF still, or name_N"]
   P12 -->|"throws"| P15["ProcessTask.RollBackConversion(): rename backup back, drop marker"]
