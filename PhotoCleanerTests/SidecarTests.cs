@@ -269,6 +269,25 @@ public sealed class SidecarTests(TempDirectoryFixture fixture)
             );
     }
 
+    // ExifTool drops the invalid month, so the write changes nothing.
+    [Fact]
+    public async Task TestExifToolWriteAsync_WriteThatChangesNothing_KeepsTheSidecar()
+    {
+        string sidecar = Path.Combine(_srcDir, "clip.avi.xmp");
+        await TempDirectoryFixture.TagAsync(sidecar, "-XMP:Subject=Old");
+        string before = await File.ReadAllTextAsync(sidecar, Token);
+
+        _ = await MediaUtilities.TestExifToolWriteAsync(
+            "exiftool",
+            sidecar,
+            MediaUtilities.CreateDateOptions("2023:13:01 00:00:00", sidecar),
+            CancellationToken.None,
+            Token
+        );
+
+        (await File.ReadAllTextAsync(sidecar, Token)).Should().Be(before);
+    }
+
     [Fact]
     public async Task Import_LibrarySidecarWithoutItsFile_IsNeverTakenOver()
     {

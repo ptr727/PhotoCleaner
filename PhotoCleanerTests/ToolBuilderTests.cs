@@ -377,7 +377,6 @@ public sealed class ToolBuilderTests
     {
         // Arrange
         string expected = Raw(
-            "-overwrite_original",
             "-DateTimeOriginal=",
             "-OffsetTimeOriginal=",
             "-SubSecTimeOriginal=",
@@ -415,7 +414,6 @@ public sealed class ToolBuilderTests
     {
         // Arrange
         string expected = Raw(
-            "-overwrite_original",
             "-EXIF:CreateDate=2021:05:02 20:01:52-03:30",
             "-EXIF:DateTimeOriginal=2021:05:02 20:01:52-03:30",
             "-EXIF:OffsetTimeDigitized=-03:30",

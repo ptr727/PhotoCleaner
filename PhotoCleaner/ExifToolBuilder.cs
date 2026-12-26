@@ -29,6 +29,9 @@ internal static class ExifTool
 
         public Options OverwriteOriginal() => Add("-overwrite_original");
 
+        // The written file goes to standard output, so nothing on disk changes.
+        public Options WriteToStandardOutput() => Add("-o").Add("-");
+
         // Reads the file beside the written one that has its name with this extension.
         // ExifTool takes a percent sign in the name here as a format code and has no escape for it.
         public Options TagsFromSibling(string extension) =>

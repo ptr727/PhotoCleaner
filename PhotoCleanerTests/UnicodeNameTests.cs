@@ -47,10 +47,7 @@ public sealed class UnicodeNameTests(TempDirectoryFixture fixture)
         string source = Path.Combine(_srcDir, $"{text} 1.jpg");
         File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), source);
         string? failure = await WriteAsync(source, options =>
-            options
-                .OverwriteOriginal()
-                .SetTag("IPTC:CodedCharacterSet", "UTF8")
-                .SetTag("IPTC:Keywords", $"Old {text}")
+            options.SetTag("IPTC:CodedCharacterSet", "UTF8").SetTag("IPTC:Keywords", $"Old {text}")
         );
         failure.Should().BeNull();
 
@@ -71,7 +68,7 @@ public sealed class UnicodeNameTests(TempDirectoryFixture fixture)
         File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), photo);
 
         string? failure = await WriteAsync(photo, options =>
-            MediaUtilities.AddSubjects(options.OverwriteOriginal(), values)
+            MediaUtilities.AddSubjects(options, values)
         );
 
         failure.Should().BeNull();
@@ -121,9 +118,7 @@ public sealed class UnicodeNameTests(TempDirectoryFixture fixture)
     {
         string source = Path.Combine(_srcDir, $"{text}.3gp");
         File.Copy(fixture.SourceFile(TempDirectoryFixture.ThreeGpFile), source);
-        (await WriteAsync(source, options => options.OverwriteOriginal().SetTag("Keys:Make", text)))
-            .Should()
-            .BeNull();
+        (await WriteAsync(source, options => options.SetTag("Keys:Make", text))).Should().BeNull();
         (
             await WriteAsync(source + Sidecar.Extension, options =>
                 options
