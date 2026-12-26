@@ -733,6 +733,7 @@ internal sealed class ImportTask(
                     dateToWrite,
                     allTags,
                     meta,
+                    trace,
                     cancellationToken
                 )
                 .ConfigureAwait(false);
@@ -1121,6 +1122,7 @@ internal sealed class ImportTask(
         string createdDate,
         string[] tags,
         ExifToolJson? metadata,
+        FileTrace trace,
         CancellationToken cancellationToken
     )
     {
@@ -1153,6 +1155,7 @@ internal sealed class ImportTask(
                                 replace: options.Date is not null
                             ),
                         destFile,
+                        trace,
                         cancellationToken
                     )
                     .ConfigureAwait(false),
@@ -1172,6 +1175,7 @@ internal sealed class ImportTask(
                 await WriteMergingXmpAsync(
                         () => ApplyTagsAsync(tags, metadata, destFile, cancellationToken),
                         destFile,
+                        trace,
                         cancellationToken
                     )
                     .ConfigureAwait(false),
@@ -1204,16 +1208,24 @@ internal sealed class ImportTask(
     private async Task<string?> WriteMergingXmpAsync(
         Func<Task<string?>> write,
         string destFile,
+        FileTrace trace,
         CancellationToken cancellationToken
     )
     {
         string? failure = await write().ConfigureAwait(false);
-        return failure is null || !MediaUtilities.IsDuplicateXmp(failure)
-            ? failure
-            : await MediaUtilities
-                .MergeXmpAsync(ExifToolCommand, destFile, killToken, cancellationToken)
-                .ConfigureAwait(false)
-                ?? await write().ConfigureAwait(false);
+        if (failure is null || !MediaUtilities.IsDuplicateXmp(failure))
+        {
+            return failure;
+        }
+
+        (string? mergeFailure, bool hasLostValues) = await MediaUtilities
+            .MergeXmpAsync(ExifToolCommand, destFile, killToken, cancellationToken)
+            .ConfigureAwait(false);
+        if (hasLostValues)
+        {
+            _ = trace.Warnings.Add(ReportWarning.ConflictingMetadata);
+        }
+        return mergeFailure ?? await write().ConfigureAwait(false);
     }
 
     // The date and the tags go in one write, and the failure returns as for an ExifTool write.

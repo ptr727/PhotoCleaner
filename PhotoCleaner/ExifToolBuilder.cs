@@ -18,6 +18,8 @@ internal static class ExifTool
 
         public Options Duplicates() => Add("-duplicates");
 
+        public Options Structures() => Add("-struct");
+
         public Options ValuesOnly() => Add("-s3");
 
         public Options Tag(string tag) => Add($"-{tag}");

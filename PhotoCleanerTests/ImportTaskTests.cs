@@ -40,10 +40,12 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         string? path = null,
         FileInfo? dbFile = null,
         bool failUnwritable = false,
-        DateTime? date = null
+        DateTime? date = null,
+        FileInfo? report = null
     ) =>
         new()
         {
+            Report = report,
             Path = new DirectoryInfo(path ?? Path.GetTempPath()),
             Threads = threads,
             DryRun = dryRun,

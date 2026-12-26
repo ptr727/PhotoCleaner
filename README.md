@@ -509,7 +509,7 @@ before reading the file.
 
 ```json
 {
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "tool_version": "1.1.0",
   "command": "import",
   "options": { "path": "/photos/camera", "dryrun": false, "outpath": "/photos/library" },
@@ -574,6 +574,7 @@ a file more than once, and its one entry holds the final result.
 | `NameTaken` | Another file, or a sidecar without its file, held the name, so the output has a `_N` name. |
 | `MetadataUnreadable` | The metadata could not be read. |
 | `MetadataNotWritten` | The sidecar could not take the requested date or tags, so they are missing. |
+| `ConflictingMetadata` | The XMP packets of the file had different values for a property, and only one was kept. |
 | `StreamLeftOut` | A conversion left out a stream, such as camera data. |
 | `UnconfirmedLivePhoto` | A still has the video's name, and no shared `ContentIdentifier` confirms the pair. |
 | `LongLiveVideo` | The video is paired with a still, and is too long to be a Live Photo. |

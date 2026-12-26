@@ -55,6 +55,7 @@ internal enum ReportWarning
     NameTaken,
     MetadataUnreadable,
     MetadataNotWritten,
+    ConflictingMetadata,
     StreamLeftOut,
     UnconfirmedLivePhoto,
     LongLiveVideo,
@@ -168,7 +169,7 @@ internal sealed class RunReport(string command, CommandLine.Options options)
     internal const string ProcessCommand = "process";
 
     // The README says which changes raise the first number and which raise the second.
-    internal const string SchemaVersion = "1.1";
+    internal const string SchemaVersion = "1.2";
 
     // Keeps a name in any script readable, and the report is never placed in a web page.
     private static readonly ReportJsonContext s_jsonContext = new(

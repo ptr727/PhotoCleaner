@@ -70,6 +70,86 @@ public sealed class DuplicateXmpTests(TempDirectoryFixture fixture)
             .And.NotContain("Subject");
     }
 
+    // The first two merges lose a value under a name that no packet repeats, and the third mixes two structures.
+    [Theory]
+    [InlineData(
+        "<dc:title><rdf:Alt><rdf:li xml:lang='x-default'>One</rdf:li></rdf:Alt></dc:title>",
+        "<dc:title><rdf:Alt><rdf:li xml:lang='de'>Eins</rdf:li></rdf:Alt></dc:title>",
+        "XMP-dc:Title-de"
+    )]
+    [InlineData(
+        "<dc:creator><rdf:Seq><rdf:li>One</rdf:li></rdf:Seq></dc:creator>",
+        "<dc:creator><rdf:Seq><rdf:li>Two</rdf:li></rdf:Seq></dc:creator>",
+        "XMP-dc:Creator"
+    )]
+    [InlineData(
+        "<xmp:Thumbnails><rdf:Alt><rdf:li rdf:parseType='Resource'><xmpGImg:width>1</xmpGImg:width>"
+            + "</rdf:li></rdf:Alt></xmp:Thumbnails>",
+        "<xmp:Thumbnails><rdf:Alt><rdf:li rdf:parseType='Resource'><xmpGImg:height>2</xmpGImg:height>"
+            + "</rdf:li></rdf:Alt></xmp:Thumbnails>",
+        "XMP-xmp:Thumbnails"
+    )]
+    public async Task Import_MergeLosesAValue_NamesItInTheLogAndTheReport(
+        string first,
+        string second,
+        string property
+    )
+    {
+        string source = await CreateAsync(App + first, App + second);
+        string report = Path.Combine(_outDir, "report.json");
+
+        string dest = await ImportAsync(source, "New", report: report);
+
+        (await ReadAsync(dest, "XMP:Subject")).Should().Equal("New");
+        Warnings().Should().ContainSingle().Which.Should().Contain(property);
+        (await File.ReadAllTextAsync(report, TestContext.Current.CancellationToken))
+            .Should()
+            .Contain(nameof(ReportWarning.ConflictingMetadata));
+    }
+
+    [Fact]
+    public async Task Import_EmptyDateInTheLastPacket_KeepsTheOther()
+    {
+        const string Date = "<photoshop:DateCreated>2020-01-02</photoshop:DateCreated>";
+        string source = await CreateAsync(
+            App + Date,
+            App + "<photoshop:DateCreated></photoshop:DateCreated>"
+        );
+
+        string dest = await ImportAsync(source, "New");
+
+        (await ReadAsync(dest, "XMP-photoshop:DateCreated")).Should().Equal("2020:01:02");
+    }
+
+    // ExifTool alone names the first warning of a write, and the duplicate is the second one here.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Import_PacketsWithAnotherWarning_StillTakeTheTag(bool hasKeywords)
+    {
+        string source = await CreateAsync("<dc:subject><rdf:Bag/></dc:subject>" + App, App);
+        if (hasKeywords)
+        {
+            await TempDirectoryFixture.TagAsync(source, "-IPTC:Keywords=Old");
+        }
+
+        string dest = await ImportAsync(source, "New");
+
+        (await ReadAsync(dest, "XMP:Subject")).Should().Contain("New");
+        Warnings().Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("exit 0: Warning: [Minor] Duplicate XMP property: xmp:Rating - a.jpg", true)]
+    [InlineData("exit 1: Error: [minor] Duplicate XMP property: xmp:Rating - a.xmp", false)]
+    [InlineData(
+        "exit 1: Warning: [Minor] Duplicate XMP property: xmp:Rating - a.tif\nError: Bad IFD0",
+        false
+    )]
+    [InlineData("exit 0: 1 image files unchanged", false)]
+    public void IsDuplicateXmp_OnlyWithoutAnError(string output, bool expected) =>
+        MediaUtilities.IsDuplicateXmp(output).Should().Be(expected);
+
     [Theory]
     [InlineData("New", false)]
     [InlineData(null, true)]
@@ -155,6 +235,7 @@ public sealed class DuplicateXmpTests(TempDirectoryFixture fixture)
                 + " xmlns:dc=\"http://purl.org/dc/elements/1.1/\""
                 + " xmlns:exif=\"http://ns.adobe.com/exif/1.0/\""
                 + " xmlns:lr=\"http://ns.adobe.com/lightroom/1.0/\""
+                + " xmlns:xmpGImg=\"http://ns.adobe.com/xap/1.0/g/img/\""
                 + " xmlns:photoshop=\"http://ns.adobe.com/photoshop/1.0/\">"
                 + $"{properties}</rdf:Description></rdf:RDF></x:xmpmeta>"
         );
@@ -167,22 +248,34 @@ public sealed class DuplicateXmpTests(TempDirectoryFixture fixture)
         string source,
         string? tags,
         DateTime? date = null,
-        bool move = false
+        bool move = false,
+        string? report = null
     )
     {
         Log.Logger = new LoggerConfiguration().WriteTo.Sink(_sink).CreateLogger();
+        CommandLine.Options options = ImportTaskTests.CreateOptions(
+            _outDir,
+            tags: tags,
+            date: date,
+            move: move,
+            path: _srcDir,
+            report: report is null ? null : new FileInfo(report)
+        );
+        RunReport runReport = new(RunReport.ImportCommand, options);
         ImportTask task = new(
-            ImportTaskTests.CreateOptions(_outDir, tags: tags, date: date, move: move),
+            options,
             database: null,
             skipDatabase: null,
             trashDatabase: null,
-            new()
+            new(),
+            runReport
         );
         _ = await task.ExecuteAsync(
             [source],
             new DirectoryInfo(_srcDir),
             TestContext.Current.CancellationToken
         );
+        await runReport.WriteAsync(CancellationToken.None, TestContext.Current.CancellationToken);
         return Path.Combine(_outDir, "2024-06", "photo.jpg");
     }
 

@@ -417,7 +417,16 @@ internal static partial class MediaUtilities
                 .RunAsync(
                     ExifTool
                         .Builder.Create(exifTool)
-                        .Options(exifToolOptions => options(exifToolOptions.OverwriteOriginal()))
+                        .Options(exifToolOptions =>
+                        {
+                            _ = exifToolOptions.OverwriteOriginal();
+                            if (failUnchanged)
+                            {
+                                // A write names only its first warning otherwise.
+                                _ = exifToolOptions.Duplicates();
+                            }
+                            options(exifToolOptions);
+                        })
                         .TargetFile(filePath)
                         .Build(),
                     killToken,
@@ -451,13 +460,104 @@ internal static partial class MediaUtilities
         }
     }
 
-    internal static bool IsDuplicateXmp(string failure) =>
-        failure.Contains("Duplicate XMP property", StringComparison.Ordinal);
+    // A write with an error is left alone, since -m would let that error pass too.
+    internal static bool IsDuplicateXmp(string output) =>
+        output.Contains("Duplicate XMP property", StringComparison.Ordinal)
+        && !output.Contains("Error:", StringComparison.Ordinal);
 
     // Makes one XMP packet of all that the file holds, and returns the failure as for any ExifTool write.
-    // Only -m merges them, and it also lets a damaged EXIF or IPTC block lose data without a warning.
-    // So the merge is a write of its own that changes XMP alone, and the caller's write runs without it.
-    internal static async Task<string?> MergeXmpAsync(
+    // Only -m merges them, and it also lets damaged EXIF or IPTC lose data without a warning.
+    // So the merge is a write of its own that changes no EXIF or IPTC tag, and the caller's write runs without it.
+    internal static async Task<(string? Failure, bool HasLostValues)> MergeXmpAsync(
+        string exifTool,
+        string filePath,
+        CancellationToken killToken,
+        CancellationToken cancellationToken
+    )
+    {
+        Log.Information("Merging the XMP packets of '{FilePath}'", filePath);
+        Dictionary<string, string[][]> before = await ReadXmpCopiesAsync(
+                exifTool,
+                filePath,
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        string? failure = await WriteExifToolAsync(
+                exifTool,
+                filePath,
+                options =>
+                {
+                    _ = options.IgnoreMinorErrors().ForceXmpWrite();
+                    foreach ((string tag, string[][] copies) in before)
+                    {
+                        // The merge keeps the first list alone, and each tag in the others is one somebody gave.
+                        if (
+                            tag
+                            is "XMP-dc:Subject"
+                                or "XMP-lr:HierarchicalSubject"
+                                or "XMP-digiKam:TagsList"
+                        )
+                        {
+                            AddListValues(options, tag, copies.SelectMany(copy => copy));
+                        }
+                        // The merge keeps the first value, and of the dates a reader sees only this one from the last.
+                        else if (
+                            tag == "XMP-photoshop:DateCreated"
+                            && copies[^1] is [{ Length: > 0 } shown]
+                        )
+                        {
+                            _ = options.SetTag(tag, shown);
+                        }
+                    }
+                },
+                true,
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        if (failure is not null)
+        {
+            return (failure, false);
+        }
+
+        // ExifTool names no value it leaves out, so only a second read shows them.
+        Dictionary<string, string[][]> after = await ReadXmpCopiesAsync(
+                exifTool,
+                filePath,
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        string[] lost =
+        [
+            .. before
+                .Where(property =>
+                    property
+                        .Value.SelectMany(copy => copy)
+                        .Where(value => value.Length > 0)
+                        .Except(
+                            after.GetValueOrDefault(property.Key, []).SelectMany(copy => copy),
+                            StringComparer.Ordinal
+                        )
+                        .Any()
+                )
+                .Select(property => property.Key),
+        ];
+        if (lost.Length > 0)
+        {
+            Log.Warning(
+                "The XMP packets of '{FilePath}' have different values for {Properties}, and only one of each is kept",
+                filePath,
+                lost
+            );
+        }
+        return (null, lost.Length > 0);
+    }
+
+    // Returns the values of each copy of a tag, and those a reader sees come last.
+    // A structure is one value, since a merge can mix the fields of two.
+    private static async Task<Dictionary<string, string[][]>> ReadXmpCopiesAsync(
         string exifTool,
         string filePath,
         CancellationToken killToken,
@@ -469,7 +569,12 @@ internal static partial class MediaUtilities
                 ExifTool
                     .Builder.Create(exifTool)
                     .Options(options =>
-                        options.GroupNamesWithCopies().Duplicates().Json().Tag("XMP:all")
+                        options
+                            .GroupNamesWithCopies()
+                            .Duplicates()
+                            .Structures()
+                            .Json()
+                            .Tag("XMP:all")
                     )
                     .TargetFile(filePath)
                     .Build(),
@@ -479,88 +584,32 @@ internal static partial class MediaUtilities
             .ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(result.StandardOutput))
         {
-            return $"exit {result.ExitCode}: {result.StandardError.Trim()}";
-        }
-
-        List<(string Tag, string[][] Copies)> repeated = ReadRepeatedTags(result.StandardOutput);
-        string[] conflicts =
-        [
-            .. repeated
-                .Where(property =>
-                    !IsTagList(property.Tag)
-                    && property.Copies.Any(copy => !copy.SequenceEqual(property.Copies[^1]))
-                )
-                .Select(property => property.Tag),
-        ];
-        if (conflicts.Length > 0)
-        {
-            Log.Warning(
-                "'{FilePath}' has more than one value for {Properties}, and keeps only one of each",
-                filePath,
-                conflicts
+            throw new InvalidOperationException(
+                $"exiftool returned no XMP for '{filePath}' (exit {result.ExitCode}): "
+                    + result.StandardError.Trim()
             );
         }
-        else
-        {
-            Log.Information("Merging the XMP packets of '{FilePath}'", filePath);
-        }
 
-        return await WriteExifToolAsync(
-                exifTool,
-                filePath,
-                options =>
-                {
-                    _ = options.IgnoreMinorErrors().ForceXmpWrite();
-                    foreach ((string tag, string[][] copies) in repeated)
-                    {
-                        // The merge keeps the first list alone, and each tag in the others is one somebody gave.
-                        if (IsTagList(tag))
-                        {
-                            AddListValues(options, tag, copies.SelectMany(copy => copy));
-                        }
-                        // The merge keeps the first value, and of the dates a reader sees only this one from the last.
-                        else if (tag.EndsWith(":DateCreated", StringComparison.Ordinal))
-                        {
-                            _ = options.SetTag(tag, copies[^1][0]);
-                        }
-                    }
-                },
-                true,
-                killToken,
-                cancellationToken
+        using JsonDocument document = JsonDocument.Parse(result.StandardOutput);
+        return document
+            .RootElement[0]
+            .EnumerateObject()
+            .Select(property => (Parts: property.Name.Split(':'), property.Value))
+            // The toolkit names the program that wrote the packet, which is ExifTool after a write.
+            .Where(property => property.Parts.Length > 1 && property.Parts[0] != "XMP-x")
+            .GroupBy(
+                property => $"{property.Parts[0]}:{property.Parts[^1]}",
+                StringComparer.Ordinal
             )
-            .ConfigureAwait(false);
-    }
-
-    private static bool IsTagList(string tag) =>
-        tag is "XMP-dc:Subject" or "XMP-lr:HierarchicalSubject" or "XMP-digiKam:TagsList";
-
-    // Returns the values of each tag held more than once, and those a reader sees come last.
-    private static List<(string Tag, string[][] Copies)> ReadRepeatedTags(string json)
-    {
-        using JsonDocument document = JsonDocument.Parse(json);
-        return
-        [
-            .. document
-                .RootElement[0]
-                .EnumerateObject()
-                .Select(property => (Parts: property.Name.Split(':'), property.Value))
-                .Where(property => property.Parts.Length > 1)
-                .GroupBy(
-                    property => $"{property.Parts[0]}:{property.Parts[^1]}",
-                    StringComparer.Ordinal
-                )
-                .Where(copies => copies.Count() > 1)
-                .Select(copies =>
-                    (
-                        copies.Key,
-                        copies
-                            .OrderBy(copy => copy.Parts.Length == 2)
-                            .Select(copy => ReadValues(copy.Value))
-                            .ToArray()
-                    )
-                ),
-        ];
+            .ToDictionary(
+                copies => copies.Key,
+                copies =>
+                    copies
+                        .OrderBy(copy => copy.Parts.Length == 2)
+                        .Select(copy => ReadValues(copy.Value))
+                        .ToArray(),
+                StringComparer.Ordinal
+            );
     }
 
     private static string[] ReadValues(JsonElement value) =>

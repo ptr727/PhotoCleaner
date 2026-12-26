@@ -68,7 +68,7 @@ public sealed class RunReportTests(TempDirectoryFixture fixture)
 
     [Theory]
     [InlineData("\"files\": []", "\"files\": [{}]")]
-    [InlineData("\"schema_version\": \"1.1\"", "\"schema_version\": \"9.0\"")]
+    [InlineData("\"schema_version\": \"1.2\"", "\"schema_version\": \"9.0\"")]
     [InlineData("\"command\": \"import\"", "\"command\": \"import\", \"extra\": 1")]
     public async Task Schema_ChangedReport_IsRefused(string text, string replacement)
     {
