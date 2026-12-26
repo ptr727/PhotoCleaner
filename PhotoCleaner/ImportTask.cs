@@ -713,29 +713,35 @@ internal sealed class ImportTask(
         {
             if (!options.Move && writesMedia)
             {
-                // ExifTool tells RAW types apart by extension, so the whole copy takes its own back for the writes.
-                // The name is claimed, since a leftover copy can push two files onto the same next free one.
-                using NameClaim staged = ClaimFreeName(
-                    MediaUtilities.StagedFileName(finalDest),
-                    null,
-                    false,
-                    file,
-                    claimed
-                );
-                staged.Place(current, staged.MediaFile);
-                current = staged.MediaFile;
+                current = StageForWrites(current, finalDest, detectedExtension, file, claimed);
             }
 
-            string? failedWrite = await WriteMetadataAsync(
+            Task<string?> WriteToAsync(string path) =>
+                WriteMetadataAsync(
                     file,
-                    current,
+                    path,
                     detectedExtension,
                     dateToWrite,
                     allTags,
                     meta,
                     cancellationToken
+                );
+            string? failedWrite =
+                options.Move
+                && writesMedia
+                && (
+                    MediaUtilities.IsMkv(detectedExtension)
+                    || !MediaUtilities.IsWritableAs(current, detectedExtension)
                 )
-                .ConfigureAwait(false);
+                    ? await WriteThroughCopyAsync(
+                            file,
+                            current,
+                            detectedExtension,
+                            WriteToAsync,
+                            claimed
+                        )
+                        .ConfigureAwait(false)
+                    : await WriteToAsync(current).ConfigureAwait(false);
 
             // A moved file can be the only copy, so it stays and keeps the source time.
             if (failedWrite is null || options.Move)
@@ -837,6 +843,84 @@ internal sealed class ImportTask(
             }
 
             throw;
+        }
+    }
+
+    // Returns the hidden name the whole copy holds while its metadata is written.
+    // ExifTool picks the format to write by the extension, so the copy takes the one of its content.
+    // The name is claimed, since a leftover copy can push two files onto the same next free one.
+    private string StageForWrites(
+        string copy,
+        string destFile,
+        string detectedExtension,
+        string file,
+        List<(string Key, Claim Claim)> claimed
+    )
+    {
+        using NameClaim staged = ClaimFreeName(
+            MediaUtilities.StagedFileName(Path.ChangeExtension(destFile, detectedExtension)),
+            null,
+            false,
+            file,
+            claimed
+        );
+        staged.Place(copy, staged.MediaFile);
+        return staged.MediaFile;
+    }
+
+    // Returns the name of the write that failed, as WriteMetadataAsync does.
+    // A moved file can be the only copy, so it keeps its name until the written copy replaces it.
+    private async Task<string?> WriteThroughCopyAsync(
+        string sourceFile,
+        string destFile,
+        string detectedExtension,
+        Func<string, Task<string?>> writeAsync,
+        List<(string Key, Claim Claim)> claimed
+    )
+    {
+        string? copy = null;
+        bool isCleared = false;
+        try
+        {
+            copy = await CopyToTemporaryAsync(destFile, destFile, killToken).ConfigureAwait(false);
+            copy = StageForWrites(copy, destFile, detectedExtension, sourceFile, claimed);
+            string? failedWrite = await writeAsync(copy).ConfigureAwait(false);
+            if (failedWrite is null)
+            {
+                // Windows neither replaces nor flushes a read-only file, and the copy has the mark too.
+                if (
+                    OperatingSystem.IsWindows()
+                    && File.GetAttributes(destFile).HasFlag(FileAttributes.ReadOnly)
+                )
+                {
+                    MediaUtilities.SetReadOnly(destFile, false);
+                    isCleared = true;
+                    MediaUtilities.SetReadOnly(copy, false);
+                }
+                await MediaUtilities
+                    .FlushAndRenameAsync(copy, destFile, killToken)
+                    .ConfigureAwait(false);
+                // Another process can hold the name from here on.
+                copy = null;
+            }
+            return failedWrite;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            const string What = "metadata";
+            _ = ReportWrite(ex.Message, What, sourceFile, destFile);
+            return What;
+        }
+        finally
+        {
+            if (copy is not null)
+            {
+                MediaUtilities.RemoveTemporaryFile(copy);
+            }
+            if (isCleared && File.Exists(destFile))
+            {
+                MediaUtilities.SetReadOnly(destFile, true);
+            }
         }
     }
 
@@ -1193,6 +1277,7 @@ internal sealed class ImportTask(
     }
 
     // The date and the tags go in one write, and the failure returns as for an ExifTool write.
+    // The write is made in place, so the file is always a copy.
     private async Task<string?> WriteMkvMetadataAsync(
         string sourceFile,
         string destFile,
@@ -1211,28 +1296,18 @@ internal sealed class ImportTask(
             : createdDate.Length == 0 ? "tags"
             : "created date and tags";
         string? failure = null;
-        string? tempFile = null;
         try
         {
-            // The write is made in place, and a moved file can be the only copy.
-            if (options.Move)
-            {
-                tempFile = await CopyToTemporaryAsync(destFile, destFile, killToken)
-                    .ConfigureAwait(false);
-            }
-
             // The edit is made in place, and a copy of a read-only source is read-only too.
-            // A moved file is left alone, since another user can own it.
-            string edited = tempFile ?? destFile;
-            bool isReadOnly = File.GetAttributes(edited).HasFlag(FileAttributes.ReadOnly);
+            bool isReadOnly = File.GetAttributes(destFile).HasFlag(FileAttributes.ReadOnly);
             if (isReadOnly)
             {
-                MediaUtilities.SetReadOnly(edited, false);
+                MediaUtilities.SetReadOnly(destFile, false);
             }
 
             await MkvMetadata
                 .WriteAsync(
-                    edited,
+                    destFile,
                     createdDate,
                     tags,
                     null,
@@ -1242,20 +1317,6 @@ internal sealed class ImportTask(
                     cancellationToken
                 )
                 .ConfigureAwait(false);
-
-            if (tempFile is not null)
-            {
-                // Windows replaces no read-only file.
-                if (isReadOnly && OperatingSystem.IsWindows())
-                {
-                    MediaUtilities.SetReadOnly(destFile, false);
-                }
-                await MediaUtilities
-                    .FlushAndRenameAsync(tempFile, destFile, killToken)
-                    .ConfigureAwait(false);
-                // Another process can hold the name from here on.
-                tempFile = null;
-            }
 
             if (isReadOnly)
             {
@@ -1273,13 +1334,6 @@ internal sealed class ImportTask(
             )
         {
             failure = ex.Message;
-        }
-        finally
-        {
-            if (tempFile is not null)
-            {
-                MediaUtilities.RemoveTemporaryFile(tempFile);
-            }
         }
 
         return ReportWrite(failure, what, sourceFile, destFile) ? null : what;
