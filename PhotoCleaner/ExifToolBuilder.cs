@@ -36,6 +36,9 @@ internal static class ExifTool
 
         public Options CopyAllTags() => Add("-all:all");
 
+        // Copies within the written file, from the values it held before this run.
+        public Options CopyTag(string source, string target) => Add($"-{target}<{source}");
+
         // An empty value clears the tag.
         public Options SetTag(string tag, string value) => Add($"-{tag}={value}");
 

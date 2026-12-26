@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using CliWrap.Buffered;
 
@@ -50,6 +51,9 @@ internal static partial class MediaUtilities
         ".mov",
         ".mp4",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    // The limit of the IPTC standard for one keyword, which the README states too.
+    private const int MaximumIptcKeywordBytes = 64;
 
     // A name without a group clears the tag in every group ExifTool can write.
     private static readonly string[] s_clearDateTags =
@@ -524,11 +528,7 @@ internal static partial class MediaUtilities
         string[]? subject = HeldValues(metadata?.XMPSubject);
         string[]? hierarchy = HeldValues(metadata?.XMPHierarchicalSubject);
         string[]? tagsList = HeldValues(metadata?.XMPTagsList);
-        bool hasDigest = metadata?.IPTCDigest is not null;
-        bool readsIptcFirst =
-            hasDigest
-            && metadata!.CurrentIPTCDigest is not null
-            && metadata.IPTCDigest != metadata.CurrentIPTCDigest;
+        bool readsIptcFirst = metadata?.IsIptcDigestStale == true;
         string[]? iptcKeywords = HeldValues(metadata?.IPTCKeywords);
         string[] keywords = iptcKeywords
             ?? HeldValues(metadata?.QuickTimeKeywords)
@@ -536,7 +536,9 @@ internal static partial class MediaUtilities
             ?? HeldValues(metadata?.XMPKeywords)
             ?? [];
         string[] olderTags =
-            readsIptcFirst && iptcKeywords is not null ? keywords : subject ?? keywords;
+            readsIptcFirst && iptcKeywords is not null
+                ? [.. iptcKeywords.Select(keyword => RecoverCutKeyword(keyword, subject))]
+                : subject ?? keywords;
 
         // A first XMP:Subject hides the keywords stored elsewhere, so it takes them along.
         AddSubjects(options, subject is null || isNewSidecar ? [.. olderTags, .. tags] : tags);
@@ -554,12 +556,54 @@ internal static partial class MediaUtilities
         {
             AddListValues(options, "XMP:TagsList", isNewSidecar ? [.. tagsList, .. tags] : tags);
         }
-        else if (hasDigest && hierarchy is null)
+        else if (readsIptcFirst && hierarchy is null)
         {
-            // Any IPTC change makes a stored digest stale, and IPTC:Keywords is read first from then on.
-            // IPTC cannot hold every character, so TagsList goes in front of it instead.
+            // The stale digest stays, since the other IPTC fields can be newer than their XMP copies too.
+            // It hides XMP:Subject, and IPTC cannot hold every tag, so TagsList goes in front of both.
             AddListValues(options, "XMP:TagsList", [.. olderTags, .. tags]);
         }
+        // PhotoPrism reads its keywords from IPTC alone, and a sidecar holds no IPTC.
+        if (iptcKeywords is not null && !isNewSidecar)
+        {
+            bool isUtf8 = metadata!.IPTCCodedCharacterSet == "UTF8";
+            AddListValues(options, "IPTC:Keywords", tags.Where(tag => FitsIptc(tag, isUtf8)));
+        }
+    }
+
+    // ExifTool cuts a longer keyword, and writes a question mark for a character IPTC cannot hold.
+    // Either one would be a tag nobody gave.
+    private static bool FitsIptc(string tag, bool isUtf8) =>
+        (isUtf8 || Ascii.IsValid(tag))
+        && Encoding.UTF8.GetByteCount(tag) <= MaximumIptcKeywordBytes;
+
+    // A keyword cut to the limit still has its whole text in XMP:Subject.
+    private static string RecoverCutKeyword(string keyword, string[]? subjects) =>
+        Encoding.UTF8.GetByteCount(keyword) == MaximumIptcKeywordBytes
+            ? subjects?.FirstOrDefault(subject =>
+                subject.StartsWith(keyword, StringComparison.Ordinal)
+            )
+                ?? keyword
+            : keyword;
+
+    // Any IPTC change makes a stored digest stale, and a reader then prefers IPTC to XMP.
+    // ExifTool's own "new" value does not match in a TIFF or DNG, where it pads the block afterwards.
+    // So this is a write of its own, and it changes nothing once the file holds no IPTC.
+    internal static Task<string?> RefreshIptcDigestAsync(
+        string exifTool,
+        string filePath,
+        CancellationToken killToken,
+        CancellationToken cancellationToken
+    )
+    {
+        Log.Debug("exiftool: Refreshing the IPTC digest of '{FilePath}'", filePath);
+        return WriteExifToolAsync(
+            exifTool,
+            filePath,
+            options => options.OverwriteOriginal().CopyTag("CurrentIPTCDigest", "IPTCDigest"),
+            false,
+            killToken,
+            cancellationToken
+        );
     }
 
     // ExifTool reports an empty list as one empty value, and a reader passes over it.
