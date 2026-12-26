@@ -459,7 +459,8 @@ only once it is whole and has its date and tags. So the next run starts again fr
 Only a kill between the two renames that end a conversion leaves that original as a `.bak` file.
 A kill in the moment before a file gets its name can leave an empty file under that name. Later runs
 keep the empty file, give their own file the next free name, and name the empty file in a warning.
-`process` also counts it as an invalid file on each run. Delete it once no other run is active.
+`process` also counts it as an invalid file on each run. Delete it if it is still empty once no
+other run is active. Another run can have moved a finished photo there by then.
 A kill of `import --db` right after a copy got its name can leave the copy out of the database. When
 the source needs no date or tags written, the next run compares it with the library files that hold
 its name. It skips the source when one is an exact copy. A source that needs them is added again
@@ -467,11 +468,12 @@ with a `_1` suffix.
 `import` and `process` can leave an unfinished file whose name ends in `.temp`, or in `.temp_` and a
 number. A sidecar can stay beside it, with `.xmp` after that name. `import` can also leave a file
 whose name starts with `.photocleaner-`. Every command skips these files and none deletes them,
-since another run could still be writing one. Delete them once no other run is active. With `--move` the date and the tags are written after the move, so a kill can
-leave the file without them. A source on another volume is deleted only once its whole copy has its
-final name. When that source cannot be deleted, both files stay, the file is counted as failed, and
-the log names the source. Delete that source by hand before the next run. Otherwise a run with `--db`
-skips it without an error, and a run without `--db` adds it to the library again.
+since another run could still be writing one. Delete them once no other run is active. With `--move`
+the date and the tags are written after the move, so a kill can leave the file without them. A
+source on another volume is deleted only once its whole copy has its final name. When that source
+cannot be deleted, both files stay, the file is counted as failed, and the log names the source.
+Delete that source by hand before the next run. Otherwise a run with `--db` skips it without an
+error, and a run without `--db` adds it to the library again.
 
 A killed `exiftool` can leave a file ending in `_exiftool_tmp` beside the photo. Every later write to
 that photo name then fails while that file is there. The log names the file at each write it blocks.
