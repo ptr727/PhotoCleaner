@@ -94,12 +94,6 @@ public sealed class UnicodeNameTests(TempDirectoryFixture fixture)
         string copy = Path.Combine(_outDir, "1995-07", $"{name}.jpg");
         (await ReadAsync(copy))!.XMPSubject.Should().Equal("New");
         File.GetAttributes(copy).Should().HaveFlag(FileAttributes.ReadOnly);
-
-        // Windows deletes no read-only file, so the cleanup needs them writable.
-        foreach (string file in new[] { source, copy }.Where(File.Exists))
-        {
-            File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
-        }
     }
 
     [Theory]

@@ -268,12 +268,6 @@ public sealed class ImportMkvTests(TempDirectoryFixture fixture)
         string copy = Path.Combine(_outDir, "2003-04", "clip.mkv");
         (await ReadTagAsync(copy, "Matroska:Keywords")).Should().Be("trip");
         File.GetAttributes(copy).Should().HaveFlag(FileAttributes.ReadOnly);
-
-        // Windows deletes no read-only file, so the cleanup needs them writable.
-        foreach (string file in new[] { source, copy }.Where(File.Exists))
-        {
-            File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
-        }
     }
 
     [Fact]

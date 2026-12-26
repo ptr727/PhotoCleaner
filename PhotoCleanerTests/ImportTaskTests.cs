@@ -2329,7 +2329,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
         finally
         {
-            Directory.Delete(dir, recursive: true);
+            TempDirectoryFixture.DeleteWorkDir(dir);
         }
     }
 
