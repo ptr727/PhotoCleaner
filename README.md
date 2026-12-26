@@ -110,7 +110,8 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   such failure, so the next run imports it again. A copy that cannot be removed stays with no
   `--db` row, and the log names it.
   A moved file stays at its destination without
-  the failed write. After a failed date, tag, or mtime write it still gets its `--db` row, so a
+  the failed write. An MKV, or a file whose extension does not match its content, then takes
+  neither the date nor the tags. After a failed date, tag, or mtime write it still gets its `--db` row, so a
   later copy of the same file is skipped. A `--db` that cannot be written stops the run before
   any file is copied or moved.
   The opt-in `--imagehash` also skips a file whose image data hash is already in the database.
@@ -768,7 +769,7 @@ A file can store an IPTC digest, a checksum of its IPTC fields. It decides which
 
 A slash in a tag, as in `--tags "Trips/Beach"`, makes a tag below another one in Immich. `HierarchicalSubject` uses a bar for that, so the tag is written there as `Trips|Beach`.
 
-A JPEG can hold two XMP packets that set the same properties, as some phones and photo libraries write. ExifTool changes no XMP in such a file, so `import` merges the packets before it writes a date or tags. The tags of every packet stay. Where another property has different values, only one stays, and a warning names the property.
+A JPEG can hold two XMP packets that set the same properties, as some phones and photo libraries write. ExifTool changes no XMP in such a file, so `import` merges the packets before it writes a date or tags. The tags of every packet in `XMP:Subject`, `XMP:HierarchicalSubject`, and `XMP:TagsList` stay. Where another property has different values, only one stays, and a warning names the property.
 
 ### XMP Sidecars
 

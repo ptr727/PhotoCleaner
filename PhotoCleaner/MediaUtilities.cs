@@ -487,8 +487,9 @@ internal static partial class MediaUtilities
     // Makes one XMP packet of all that the file holds, and returns the failure as for any ExifTool write.
     // Only -m merges them, and it also lets damaged EXIF or IPTC lose data without a warning.
     // So the merge is a write of its own that changes no EXIF or IPTC tag, and the caller's write runs without it.
+    // Returns the names of the properties that lost a value too.
     // The metadata was read before, so it gets the merged tag lists, which decide where a new tag goes.
-    internal static async Task<(string? Failure, bool HasLostValues)> MergeXmpAsync(
+    internal static async Task<(string? Failure, string[] Lost)> MergeXmpAsync(
         string exifTool,
         string filePath,
         ExifToolJson? metadata,
@@ -523,9 +524,11 @@ internal static partial class MediaUtilities
                             AddListValues(options, tag, copies.SelectMany(copy => copy));
                         }
                         // The merge keeps the first value, and of the dates a reader sees only this one from the last.
+                        // The read of the run can show another one, and the photo is filed by that.
                         else if (
                             tag == "XMP-photoshop:DateCreated"
-                            && copies[^1] is [{ Length: > 0 } shown]
+                            && (HeldValues([metadata?.XMPDateCreated ?? ""]) ?? copies[^1])
+                                is [{ Length: > 0 } shown]
                         )
                         {
                             _ = options.SetTag(tag, shown);
@@ -539,7 +542,7 @@ internal static partial class MediaUtilities
             .ConfigureAwait(false);
         if (failure is not null)
         {
-            return (failure, false);
+            return (failure, []);
         }
 
         // ExifTool names no value it leaves out, so only a second read shows them.
@@ -559,30 +562,23 @@ internal static partial class MediaUtilities
             metadata.XMPTagsList = after.GetValueOrDefault("XMP-digiKam:TagsList")?[^1];
         }
 
-        string[] lost =
-        [
-            .. before
-                .Where(property =>
-                    property
-                        .Value.SelectMany(copy => copy)
-                        .Where(value => value.Length > 0)
-                        .Except(
-                            after.GetValueOrDefault(property.Key, []).SelectMany(copy => copy),
-                            StringComparer.Ordinal
-                        )
-                        .Any()
-                )
-                .Select(property => property.Key),
-        ];
-        if (lost.Length > 0)
-        {
-            Log.Warning(
-                "The XMP packets of '{FilePath}' have different values for {Properties}, and only one of each is kept",
-                filePath,
-                lost
-            );
-        }
-        return (null, lost.Length > 0);
+        return (
+            null,
+            [
+                .. before
+                    .Where(property =>
+                        property
+                            .Value.SelectMany(copy => copy)
+                            .Where(value => value.Length > 0)
+                            .Except(
+                                after.GetValueOrDefault(property.Key, []).SelectMany(copy => copy),
+                                StringComparer.Ordinal
+                            )
+                            .Any()
+                    )
+                    .Select(property => property.Key),
+            ]
+        );
     }
 
     // Returns the values of each copy of a tag, and those a reader sees come last.

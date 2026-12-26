@@ -65,9 +65,45 @@ public sealed class DuplicateXmpTests(TempDirectoryFixture fixture)
             .Should()
             .ContainSingle()
             .Which.Should()
-            .Contain("XMP-xmp:CreatorTool")
+            .Contain(source)
+            .And.Contain("XMP-xmp:CreatorTool")
             .And.Contain("XMP-exif:DateTimeOriginal")
             .And.NotContain("Subject");
+    }
+
+    // IPTC after the packets numbers both XMP copies, and the metadata read then shows the first.
+    [Fact]
+    public async Task Import_PacketsBeforeAnIptcDate_KeepsTheDateTheRunRead()
+    {
+        string source = await CreateAsync(
+            App + "<photoshop:DateCreated>2020-01-02</photoshop:DateCreated>",
+            App + "<photoshop:DateCreated>2021-01-02</photoshop:DateCreated>"
+        );
+        await TempDirectoryFixture.TagAsync(source, "-IPTC:DateCreated=2019:01:02");
+        ExifToolJson? read = await MediaUtilities.GetExifToolJsonAsync(
+            source,
+            CancellationToken.None,
+            TestContext.Current.CancellationToken
+        );
+        read!.XMPDateCreated.Should().Be("2020:01:02");
+
+        string dest = await ImportAsync(source, "New");
+
+        (await ReadAsync(dest, "XMP-photoshop:DateCreated")).Should().Equal("2020:01:02");
+    }
+
+    // The user asked for one date, so no older one is lost.
+    [Fact]
+    public async Task Import_DateForPacketsWithDifferentDates_DoesNotWarn()
+    {
+        string source = await CreateAsync(
+            App + Dates("2020-01-02T03:04:05"),
+            App + Dates("2021-06-07T08:09:10")
+        );
+
+        _ = await ImportAsync(source, null, new DateTime(2024, 6, 1));
+
+        Warnings().Should().BeEmpty();
     }
 
     // The first two merges lose a value under a name that no packet repeats, and the third mixes two structures.
