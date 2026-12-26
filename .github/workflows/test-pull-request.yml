@@ -59,7 +59,7 @@ jobs:
 
   validate:
     name: Validate sources job
-    uses: ptr727/ProjectTemplate/.github/workflows/validate-task.yml@438acec4d44fe46177a2c70e74e2eb7794fd1f41 # 2.0.1940
+    uses: ptr727/ProjectTemplate/.github/workflows/validate-task.yml@0755e72aa61ef9622b2e1d635325136ab2bc68e2 # 2.0.1956
     permissions:
       contents: read
       pull-requests: read
@@ -73,7 +73,7 @@ jobs:
     name: Smoke build job
     needs: [changes]
     if: needs.changes.outputs.docker == 'true' || needs.changes.outputs.dotnet-publish == 'true'
-    uses: ptr727/ProjectTemplate/.github/workflows/build-release-task.yml@438acec4d44fe46177a2c70e74e2eb7794fd1f41 # 2.0.1940
+    uses: ptr727/ProjectTemplate/.github/workflows/build-release-task.yml@0755e72aa61ef9622b2e1d635325136ab2bc68e2 # 2.0.1956
     permissions:
       contents: read
     secrets:
@@ -115,11 +115,23 @@ jobs:
       - name: Check workflow results step
         run: |
           set -Eeuo pipefail
-          for result in "changes:${{ needs.changes.result }}" "validate:${{ needs.validate.result }}" "smoke-build:${{ needs.smoke-build.result }}" "test-platforms:${{ needs.test-platforms.result }}"; do
+          for result in "changes:${{ needs.changes.result }}" "validate:${{ needs.validate.result }}"; do
             name="${result%%:*}"
             value="${result#*:}"
-            if [[ "$value" != "success" && "$value" != "skipped" ]]; then
+            if [[ "$value" != "success" ]]; then
               echo "::error::Job '$name' did not succeed ($value)."
               exit 1
             fi
           done
+          smoke="${{ needs.smoke-build.result }}"
+          if [[ "$smoke" != "success" && "$smoke" != "skipped" ]]; then
+            echo "::error::Job 'smoke-build' did not succeed ($smoke)."
+            exit 1
+          fi
+          platforms="${{ needs.test-platforms.result }}"
+          if [[ "$platforms" == "skipped" && "$GITHUB_EVENT_NAME" != "workflow_dispatch" && "$GITHUB_BASE_REF" != "main" ]]; then
+            echo "Job 'test-platforms' runs only on the way to main, so it is skipped here."
+          elif [[ "$platforms" != "success" ]]; then
+            echo "::error::Job 'test-platforms' did not succeed ($platforms)."
+            exit 1
+          fi
