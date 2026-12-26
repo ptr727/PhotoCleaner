@@ -418,13 +418,14 @@ internal static class MediaUtilities
             hasDigest
             && metadata!.CurrentIPTCDigest is not null
             && metadata.IPTCDigest != metadata.CurrentIPTCDigest;
-        string[] keywords = metadata?.IPTCKeywords
-            ?? metadata?.QuickTimeKeywords
-            ?? metadata?.RIFFKeywords
-            ?? metadata?.XMPKeywords
+        string[]? iptcKeywords = HeldValues(metadata?.IPTCKeywords);
+        string[] keywords = iptcKeywords
+            ?? HeldValues(metadata?.QuickTimeKeywords)
+            ?? HeldValues(metadata?.RIFFKeywords)
+            ?? HeldValues(metadata?.XMPKeywords)
             ?? [];
         string[] olderTags =
-            readsIptcFirst && metadata!.IPTCKeywords is not null ? keywords : subject ?? keywords;
+            readsIptcFirst && iptcKeywords is not null ? keywords : subject ?? keywords;
 
         // A first XMP:Subject hides the keywords stored elsewhere, so it takes them along.
         AddSubjects(options, subject is null || isNewSidecar ? [.. olderTags, .. tags] : tags);

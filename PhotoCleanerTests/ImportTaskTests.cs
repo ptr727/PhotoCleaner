@@ -2331,6 +2331,8 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
     [InlineData("a.mp4", "1965:07:14 00:00:00", "-XMP:DateTimeOriginal=1965:07:14 00:00:00")]
     [InlineData("a.mov", "1890:07:14 10:00:00+02:00", "-XMP:CreateDate=1890:07:14 10:00:00+02:00")]
     [InlineData("a.mp4", "1965:07:14 10:00:00Z", "-XMP:CreateDate=1965:07:14 10:00:00Z")]
+    [InlineData("a.mp4", "1970:01:01 00:00:00", "-XMP:CreateDate=1970:01:01 00:00:00")]
+    [InlineData("a.mp4", "1970:01:01 00:00:01", "-QuickTime:CreateDate=1970:01:01 00:00:01")]
     public void CreateDateOptions_KeepsTheInstant(string file, string date, string expected) =>
         CreateDateCommandLine(file, date)
             .Should()
@@ -2353,12 +2355,27 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         string date
     ) => CreateDateCommandLine(file, date).Should().NotContain("CreationDate");
 
+    // A date left in any of these would read back 66 years late.
+    [Fact]
+    public void CreateDateOptions_ReplacedOldVideoDate_ClearsEveryQuickTimeDate()
+    {
+        string commandLine = CreateDateCommandLine("a.mp4", "1965:07:14 00:00:00", replace: true);
+
+        foreach (
+            string tag in new[] { "CreateDate", "ModifyDate", "TrackCreateDate", "MediaCreateDate" }
+        )
+        {
+            commandLine.Should().Contain($"\"-QuickTime:{tag}=0000:00:00 00:00:00\"");
+        }
+        commandLine.Should().NotContain("-QuickTime:CreateDate=1965");
+    }
+
     // Padded with spaces, so an assertion can match one whole argument.
-    private static string CreateDateCommandLine(string file, string date)
+    private static string CreateDateCommandLine(string file, string date, bool replace = false)
     {
         Command command = ExifTool
             .Builder.Create("exiftool")
-            .Options(MediaUtilities.CreateDateOptions(date, file))
+            .Options(MediaUtilities.CreateDateOptions(date, file, replace: replace))
             .TargetFile(file)
             .Build();
         return $" {command.Arguments} ";

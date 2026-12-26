@@ -328,6 +328,7 @@ Options:
   - It wins over the date in the file name and over any date the file holds. The log names the date
     it replaces. A creation date held in another tag, such as an XMP or IPTC one, is cleared.
   - In an MP4, MOV, or 3GP file it also sets the modified date and the creation date of each track.
+    A date up to 1970-01-01 is an exception, see below.
     The modified dates of an image, the modified dates of a video's tracks, and all GPS times stay.
   - In an MKV it also removes the older dates, see [MKV Dates and Tags](#mkv-dates-and-tags).
   - The output directory uses the given date.
@@ -335,8 +336,8 @@ Options:
   - For a type that is neither MKV nor in that write list, the date goes into an
     [XMP sidecar](#xmp-sidecars), as with `--datepath`.
   - With `--db`, a file imported before is skipped, so its date does not change.
-  - An MP4, MOV, or 3GP file gets a date up to 1970-01-01 in XMP, and its QuickTime UTC dates stay
-    empty. The same holds for one that `--datepath` or `process` dates. ExifTool and FFmpeg read an
+  - An MP4, MOV, or 3GP file gets a date up to 1970-01-01 in XMP. The QuickTime UTC dates
+    that a later date would set are cleared. The same holds for one that `--datepath` or `process` dates. ExifTool and FFmpeg read an
     older QuickTime date wrongly. One from 1965 reads as 2031.
 - `--failunwritable`: optional (`import` only). A file fails when its
   [XMP sidecar](#xmp-sidecars) cannot take a `--tagpath`, `--tags`, `--datepath`, or `--date` write
@@ -771,7 +772,7 @@ Some types cannot hold a date or tags that `import` can write, such as AVI, WMV,
 - A conversion to MP4 or PNG merges the sidecar into the output. Its date and tags replace those of the source. Its other fields are added where ExifTool can write them. The backup keeps the rest, so `--skipbackup` loses them.
 - A conversion to MKV writes the date and tags into the output. The sidecar also goes along as `clip.mkv.xmp`, since an MKV cannot hold the other fields.
 - A conversion fails when the sidecar is damaged, and both files stay as they are.
-- A file that is renamed or deleted takes its sidecar along. The sidecar of a backup is `clip.avi.bak.xmp`, and `undo` brings it back.
+- A file of a [supported type](#supported-file-types) that is renamed or deleted takes its sidecar along. The sidecar of a backup is `clip.avi.bak.xmp`, and `undo` brings it back.
 - An output never takes a name that only a sidecar holds. It gets the next free name instead.
 - A sidecar beside a file that needs no conversion stays as it is.
 

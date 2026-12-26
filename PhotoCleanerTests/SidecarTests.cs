@@ -322,6 +322,26 @@ public sealed class SidecarTests(TempDirectoryFixture fixture)
         arguments.Should().NotContain("TagsList").And.NotContain("HierarchicalSubject");
     }
 
+    [Fact]
+    public void AddTags_EmptyKeywordField_DoesNotHideTheNextOne() =>
+        TagArguments(new() { IPTCKeywords = [""], QuickTimeKeywords = ["Old"] })
+            .Should()
+            .Contain("Subject+=Old");
+
+    [Fact]
+    public void AddTags_StaleDigestOfEmptyKeywords_KeepsTheSubjects() =>
+        TagArguments(
+                new()
+                {
+                    XMPSubject = ["SubjectOld"],
+                    IPTCKeywords = [""],
+                    IPTCDigest = "a",
+                    CurrentIPTCDigest = "b",
+                }
+            )
+            .Should()
+            .Contain("TagsList+=SubjectOld");
+
     [Theory]
     [InlineData(null, "TagsList+=SubjectOld")]
     [InlineData("b", "TagsList+=IptcOld")]

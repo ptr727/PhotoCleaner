@@ -366,6 +366,28 @@ public sealed class ProcessSidecarTests(TempDirectoryFixture fixture)
             .Equal("a.jpg.bak");
     }
 
+    // Only .xmp and .XMP are looked up, so any other spelling must not vanish from the list.
+    [Theory]
+    [InlineData(".XMP", false)]
+    [InlineData(".Xmp", true)]
+    public async Task Enumerate_SidecarSpelling_IsListedWhenNoLookupFindsIt(
+        string extension,
+        bool isListed
+    )
+    {
+        Assert.SkipWhen(
+            MediaUtilities.PathComparer.Equals("a", "A"),
+            "Needs a case sensitive volume"
+        );
+        File.Copy(
+            fixture.SourceFile(TempDirectoryFixture.SmallJpegFile),
+            Path.Combine(_dir, "a.jpg")
+        );
+        await File.WriteAllTextAsync(Path.Combine(_dir, "a.jpg" + extension), "xmp", Token);
+
+        FileEnumerator.Enumerate(new(_dir), 1, Token).files.Should().HaveCount(isListed ? 2 : 1);
+    }
+
     private async Task<string> AddAsync(string media, string name)
     {
         string path = Path.Combine(_dir, name);
