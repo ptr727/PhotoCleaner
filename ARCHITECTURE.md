@@ -1472,7 +1472,7 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 ### Undo Architecture (UndoTask.cs)
 
 - **Backup naming**: `X.bak` (first), `X.bak1`, `X.bak2`, ... (subsequent runs of `process`). A name is taken when a file or its sidecar holds it in any case. The sidecar of a backup is `X.bak.xmp`.
-- **`FileEnumerator.Enumerate()`** runs before `Execute()` and lists all files, `.bak*` files included. It leaves out unfinished import copies, and the sidecars of media files and of their backups.
+- **`FileEnumerator.Enumerate()`** runs before `Execute()` and lists all files, `.bak*` files included. It leaves out unfinished import copies, and the sidecars of media files and of their backups, but lists a second sidecar in another case.
 - **Records only** in `UndoTask.Execute()`:
   - *Read*: every `.bak` or `.bakN` whose base is supported media, in base then number order, and the `.out` marker named after each one. A marker's output is its file name resolved beside the backup, so a moved or copied tree still matches. An empty, vanished, or unreadable backup, or an unreadable marker, fails only itself. An empty marker records no output.
   - *Reverse outputs*: a marker's output is deleted when it exists, one marker names it, and no backup holds its name. An empty output is kept with a warning, since a conversion never makes one and another run can be about to replace it. When the output is gone, every backup holding its name is an original. Two markers, or a backup holding the name of an output that still exists, are ambiguous. Then the group is left as it is and counted Failed, so the record survives for a hand fix.

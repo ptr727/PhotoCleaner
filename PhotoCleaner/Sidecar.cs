@@ -34,16 +34,19 @@ internal static class Sidecar
             && !IsSecond(path, NameFor(mediaFile));
     }
 
-    // The folder lists the names on disk, since a volume that ignores case finds one file under both.
     private static bool IsSecond(string path, string first) =>
         !string.Equals(path, first, StringComparison.Ordinal)
         && File.Exists(first)
-        && MediaUtilities
-            .EnumerateFilesIgnoringCase(first)
+        && IsListed(first);
+
+    // The folder lists the spelling on disk, and a volume that ignores case finds a file under any.
+    private static bool IsListed(string path) =>
+        MediaUtilities
+            .EnumerateFilesIgnoringCase(path)
             .Any(file =>
                 string.Equals(
                     Path.GetFileName(file),
-                    Path.GetFileName(first),
+                    Path.GetFileName(path),
                     StringComparison.Ordinal
                 )
             );
@@ -90,15 +93,7 @@ internal static class Sidecar
     private static bool IsOwnName(string mediaFile, string targetFile) =>
         string.Equals(mediaFile, targetFile, StringComparison.OrdinalIgnoreCase)
         && File.Exists(targetFile)
-        && !MediaUtilities
-            .EnumerateFilesIgnoringCase(targetFile)
-            .Any(file =>
-                string.Equals(
-                    Path.GetFileName(file),
-                    Path.GetFileName(targetFile),
-                    StringComparison.Ordinal
-                )
-            );
+        && !IsListed(targetFile);
 
     // The sidecar goes first, and back again when its file cannot follow.
     private static void Move(
