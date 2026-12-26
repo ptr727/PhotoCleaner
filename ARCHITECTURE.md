@@ -615,9 +615,10 @@ flowchart TD
   flush["Set the original mtime on stem.temp, then MediaUtilities.FlushToDisk()"]
   bak["ProcessTask.BackupFile(): rename the original to name.bak"]
   outName["ProcessRunState.ReserveFreeName(): stem.mp4, stem.mkv or stem.png, or stem_N with it"]
+  claim["Sidecar.TryMoveToFreeName(): claim the output name with an empty file"]
   sb{"--skipbackup?"}
   marker["Write name.bak.out holding the output name"]
-  mv["ProcessTask.MoveToFreeName(): claim the output name, then move stem.temp there"]
+  mv["Move stem.temp over the empty file"]
   left["ProcessTask.RollBackConversion(): move name.bak back, remove the marker, then rethrow"]
   leftEnd(["Exception to the per-file catch, counted Failed"])
   commit(["Output in place, continue in Process Video Commit"])
@@ -646,7 +647,10 @@ flowchart TD
   lost -->|"yes"| lostEnd
   lost -->|"no"| meta
   meta -->|"a write fails"| metaEnd
-  meta --> flush --> bak --> outName --> sb
+  meta --> flush --> bak --> outName --> claim
+  claim -->|"another process has the name"| outName
+  claim -->|"claimed"| sb
+  claim -->|"exception"| left
   flush -->|"exception"| metaEnd
   sb -->|"no"| marker --> mv
   sb -->|"yes"| mv
@@ -657,7 +661,7 @@ flowchart TD
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
-The original stays under its own name until the output is whole, has its metadata, and is flushed. So a kill before that leaves the original for the next run, which converts again. That run keeps the old stem.temp, since another run could still be writing it. The original is then renamed aside in both modes before the output takes a name. Under `--skipbackup` no marker records the pairing. A failure between those two renames puts the original back under its own name. A kill between them leaves the original as name.bak and the finished output as stem.temp, and the next run takes neither. It can also leave the empty file of the claim, which the next run counts as invalid and names in a warning.
+The original stays under its own name until the output is whole, has its metadata, and is flushed. So a kill before that leaves the original for the next run, which converts again. That run keeps the old stem.temp, since another run could still be writing it. The original is then renamed aside in both modes before the output takes a name. Under `--skipbackup` no marker records the pairing. A failure between those two renames puts the original back under its own name. A kill between them leaves the original as name.bak and the finished output as stem.temp, and the next run takes neither. It can also leave the empty file of the claim, which the next run counts as invalid and names in a warning. The marker is written only while the claim holds the name, since undo deletes the file a marker names. So at that moment the marker cannot name a file of another process. Where the named file is still empty, undo leaves it.
 
 #### Process Video Commit
 
@@ -1120,7 +1124,9 @@ flowchart TD
   P8 --> P14["ProcessTask.WriteConvertedMetadataAsync(): copy tags and set the date and camera on the temp, or write the date and camera to an MKV"]
   P14 -->|"fails or throws"| P9
   P14 --> P10["ProcessTask.BackupFile(): rename the original to .bak or .bakN"]
-  P10 --> P11{"--skipbackup?"}
+  P10 --> P10a["Sidecar.TryMoveToFreeName(): claim the output name with an empty file"]
+  P10a -->|"throws"| P15
+  P10a --> P11{"--skipbackup?"}
   P11 -->|"no"| P12["ProcessTask.ConvertVideoAsync(): write backup.out holding the absolute output path"]
   P11 -->|"yes"| P13
   P12 --> P13["ProcessTask.ConvertVideoAsync(): rename temp to name.mp4, name.mkv, name.png for a GIF still, or name_N"]
@@ -1442,7 +1448,7 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 - **A lost name**: When another process holds the name, the run takes the next free one. The lost name stays reserved in the run, so each try moves on. `import` warns, and the report holds `NameTaken`.
 - **A failure or a stop**: `NameClaim.Dispose()` deletes the empty files that no file moved over. It checks that they are still empty, since a rename on a network share can land and still report a failure.
 - **After a kill**: The empty file stays. No later run deletes or replaces it, since nothing proves that its writer is gone. `MediaUtilities.IsHeldBy()` names it in a warning, so the user can delete it.
-- **Without a claim**: A backup name belongs to its own file, and a rename for letter case alone can find itself under the new name.
+- **Without a claim**: A backup name belongs to its own file. A volume that ignores case finds the file itself under a new name that differs only in letter case.
 - **Temporary names**: The `.temp` and `.photocleaner-` names are claimed too. `NameClaim.CreateTemporary()` creates the `.temp` file of `process` and the report, and the data is written into it. For `import` the copy itself creates the file, and it fails where the name exists. A copy onto an empty file would not do, since on macOS `File.Copy` deletes that file first. Without a claim, one process could remove or take the unfinished file of another.
 
 ### Run Report
