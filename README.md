@@ -759,10 +759,10 @@ A photo or video can hold its tags in several fields, and Immich shows only one 
 - `IPTC:Keywords` gets them when the file has that field, for apps that read IPTC alone, such as PhotoPrism. A tag that it cannot hold is left out there. That is one over 64 bytes, or one with characters beyond ASCII in a file whose IPTC is not marked as UTF-8.
 - A file without `XMP:Subject` also gets its older keywords copied there, from `IPTC:Keywords`, the QuickTime `Keywords` of a video, `RIFF:Keywords`, or `XMP-pdf:Keywords`. A new `XMP:Subject` would hide them otherwise.
 
-A file can store an IPTC digest, a checksum of its IPTC fields. Where it matches, XMP and IPTC are in step, and Immich prefers `XMP:Subject`. Where it does not, another program changed IPTC last, and Immich prefers `IPTC:Keywords`. `import` follows the rule ExifTool has for this:
+A file can store an IPTC digest, a checksum of its IPTC fields. It decides which tags Immich shows for a file with neither `XMP:TagsList` nor `XMP:HierarchicalSubject`, since Immich reads those two first. Where the digest matches, XMP and IPTC are in step, and Immich prefers `XMP:Subject`. Where it does not, another program changed IPTC last, and Immich prefers `IPTC:Keywords`. `import` follows the rule ExifTool has for this:
 
-- A digest that matched before still matches after a date or tag write. `--date` clears an IPTC date, which would make the digest stale otherwise.
-- A digest that was stale before stays as it is, so a caption that is newer in IPTC keeps showing. Such a file also gets a new `XMP:TagsList` with the older and new tags, unless it has that field or `XMP:HierarchicalSubject`.
+- A digest that matched before still matches after a date or tag write. `--date` clears an IPTC date, which would make the digest stale otherwise. Where the date was the only IPTC field, no IPTC is left to match, and Immich reads `XMP:Subject`.
+- A digest that was stale before stays as it is, so a caption that is newer in IPTC keeps showing. When `import` adds tags to such a file, it also creates an `XMP:TagsList`, unless the file has one of the two fields above. The list holds the new tags beside the file's `IPTC:Keywords`, or beside its `XMP:Subject` where it has no `IPTC:Keywords`.
 
 A slash in a tag, as in `--tags "Trips/Beach"`, makes a tag below another one in Immich. `HierarchicalSubject` uses a bar for that, so the tag is written there as `Trips|Beach`.
 

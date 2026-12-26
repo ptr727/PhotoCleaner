@@ -1730,6 +1730,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
     [Theory]
     [InlineData(TempDirectoryFixture.SmallJpegFile, "-IPTC:City=Somewhere")]
     [InlineData(TempDirectoryFixture.SmallJpegFile, "-IPTC:TimeCreated=10:11:12+02:00")]
+    [InlineData(TempDirectoryFixture.TiffFile, "-IPTC:City=Somewhere")]
     [InlineData(TempDirectoryFixture.DngV14File, "-IPTC:City=Somewhere")]
     [InlineData(TempDirectoryFixture.DngV14File, "-IPTC:TimeCreated=10:11:12+02:00")]
     public async Task ExecuteAsync_DateAlone_KeepsTheShownTags(string name, string iptc)
@@ -1813,6 +1814,7 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
 
     [Theory]
     [InlineData(TempDirectoryFixture.SmallJpegFile, "Caf\u00e9", "Old,Caf\u00e9", true)]
+    [InlineData(TempDirectoryFixture.TiffFile, "Caf\u00e9", "Old,Caf\u00e9", true)]
     [InlineData(TempDirectoryFixture.DngV14File, "Caf\u00e9", "Old,Caf\u00e9", true)]
     [InlineData(TempDirectoryFixture.SmallJpegFile, "Caf\u00e9,New", "Old,New", false)]
     [InlineData(

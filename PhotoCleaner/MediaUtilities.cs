@@ -52,7 +52,7 @@ internal static partial class MediaUtilities
         ".mp4",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    // The limit of the IPTC standard for one keyword.
+    // The limit of the IPTC standard for one keyword, which the README states too.
     private const int MaximumIptcKeywordBytes = 64;
 
     // A name without a group clears the tag in every group ExifTool can write.
