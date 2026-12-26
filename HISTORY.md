@@ -79,6 +79,7 @@ Utility to prepare photos and videos for import into photo managers.
 - A converted video keeps the right moment and the local time when its source date has a time zone offset.
 - Ctrl+C and SIGTERM stop a run cleanly, and closing the terminal now runs the same cleanup:
   - Each running tool is asked to stop once, and is killed if it has not ended after five seconds. Before, a tool could get the signal twice, or keep running after PhotoCleaner ended.
+  - The processes a tool started end with it, also when PhotoCleaner crashes on a busy computer.
   - A stopped `verify` removes its Immich container.
   - When something else kills a tool that is working on a file, the run goes on, and logs a warning or fails that file.
   - `import` gives a copied file its library name only once it is whole and has its date and tags. Before, a kill could leave a truncated file, or one without them, under that name.

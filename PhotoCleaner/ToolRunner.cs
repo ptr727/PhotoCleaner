@@ -8,6 +8,8 @@ namespace PhotoCleaner;
 // Every child tool starts here, so one place decides how a tool is started and stopped.
 internal static class ToolRunner
 {
+    private const int SigKill = 9;
+
     // The stop token interrupts the tool and the kill token ends it.
     // A requested stop throws, even when the tool still exits cleanly, so no caller reads half of its output.
     internal static async Task<BufferedCommandResult> RunAsync(
@@ -18,12 +20,18 @@ internal static class ToolRunner
     {
         StringBuilder output = new();
         StringBuilder error = new();
-        CommandResult result = await command
+        using CommandTask<CommandResult> run = command
             .WithStandardOutputPipe(PipeTarget.ToStringBuilder(output))
             .WithStandardErrorPipe(PipeTarget.ToStringBuilder(error))
             .WithValidation(CommandResultValidation.None)
-            .ExecuteAsync(ConfigureStartInfo, null, killToken, cancellationToken)
-            .ConfigureAwait(false);
+            .ExecuteAsync(ConfigureStartInfo, null, killToken, cancellationToken);
+
+        // Registered last, so it runs before the kill of CliWrap.
+        // That one lists every process on the system first, which can take seconds on a busy host.
+        await using CancellationTokenRegistration groupKill = killToken.Register(() =>
+            KillGroup(run.ProcessId)
+        );
+        CommandResult result = await run.ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         killToken.ThrowIfCancellationRequested();
         return new BufferedCommandResult(
@@ -73,6 +81,15 @@ internal static class ToolRunner
                 command.TargetFilePath,
                 result.StandardOutput.Trim()
             );
+        }
+    }
+
+    // A tool leads the session it starts in, so one signal ends it together with its children.
+    private static void KillGroup(int processId)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            _ = Lifetime.Kill(-processId, SigKill);
         }
     }
 
