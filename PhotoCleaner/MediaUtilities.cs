@@ -388,6 +388,7 @@ internal static partial class MediaUtilities
 
     // Returns ExifTool's exit code and output for a failed write, or null for a successful one.
     // Only import passes failUnchanged, so process keeps an unchanged write as a success.
+    // OverwriteOriginal skips the _original backup of ExifTool, and no caller adds it.
     internal static async Task<string?> WriteExifToolAsync(
         string exifTool,
         string filePath,

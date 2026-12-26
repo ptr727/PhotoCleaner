@@ -1539,7 +1539,6 @@ internal sealed class ImportTask(
             );
     }
 
-    // -overwrite_original skips ExifTool's _original backup.
     private Task<string?> ApplyTagsAsync(
         string[] tags,
         ExifToolJson? metadata,
