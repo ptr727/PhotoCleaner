@@ -777,7 +777,7 @@ Some types cannot hold a date or tags that `import` can write, such as AVI, WMV,
 - A damaged sidecar is carried along as it is, with a warning, and its date and tags are not used.
 - A file that `import` skips leaves its sidecar where it is.
 - A name in the library is also taken when only a sidecar has it, so a new file never takes over the sidecar of another.
-- No command lists or counts a sidecar as a file of its own. One without its media file is listed as an unsupported type.
+- No command lists or counts a sidecar as a file of its own. One without its media file is listed as an unsupported type. So is a `clip.avi.XMP` beside a `clip.avi.xmp`, which is the one used.
 
 `process` keeps a sidecar with its file:
 
@@ -893,7 +893,8 @@ directories to `outpath/date/filename`:
    iterates `--outpath` and deletes empty child subdirectories deepest-first. The target
    root itself is never deleted.
 
-Run with `--dryrun` to preview the planned operations without touching the file system.
+Run with `--dryrun` to preview the planned operations without touching the file system. It tries each write
+to an existing sidecar without saving it, so a damaged one is reported as the real import reports it.
 
 ## Trash Flow
 

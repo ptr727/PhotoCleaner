@@ -269,6 +269,25 @@ public sealed class SidecarTests(TempDirectoryFixture fixture)
             );
     }
 
+    // ExifTool drops the invalid month, so the write changes nothing.
+    [Fact]
+    public async Task TestExifToolWriteAsync_WriteThatChangesNothing_KeepsTheSidecar()
+    {
+        string sidecar = Path.Combine(_srcDir, "clip.avi.xmp");
+        await TempDirectoryFixture.TagAsync(sidecar, "-XMP:Subject=Old");
+        string before = await File.ReadAllTextAsync(sidecar, Token);
+
+        _ = await MediaUtilities.TestExifToolWriteAsync(
+            "exiftool",
+            sidecar,
+            MediaUtilities.CreateDateOptions("2023:13:01 00:00:00", sidecar),
+            CancellationToken.None,
+            Token
+        );
+
+        (await File.ReadAllTextAsync(sidecar, Token)).Should().Be(before);
+    }
+
     [Fact]
     public async Task Import_LibrarySidecarWithoutItsFile_IsNeverTakenOver()
     {
@@ -420,6 +439,45 @@ public sealed class SidecarTests(TempDirectoryFixture fixture)
         string path = Path.Combine(_srcDir, name);
         File.Copy(fixture.SourceFile(sourceFile), path);
         return path;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Enumerate_CapitalSidecar_IsListedOnlyBesideAnother(bool hasOther)
+    {
+        string source = Add(TempDirectoryFixture.AviFile, "clip.avi");
+        string capital = source + ".XMP";
+        await File.WriteAllTextAsync(capital, "capital", Token);
+        if (hasOther)
+        {
+            Assert.SkipUnless(
+                TempDirectoryFixture.IsFileSystemCaseSensitive(_srcDir),
+                "The volume ignores case, so it holds one of the two at most"
+            );
+            await File.WriteAllTextAsync(source + ".xmp", "lowercase", Token);
+        }
+
+        (IReadOnlyList<string> files, _) = FileEnumerator.Enumerate(new(_srcDir), 1, Token);
+
+        files.Should().BeEquivalentTo(hasOther ? [source, capital] : [source]);
+    }
+
+    [Fact]
+    public async Task Enumerate_FilesThatDifferOnlyInCase_KeepTheirOwnSidecars()
+    {
+        Assert.SkipUnless(
+            TempDirectoryFixture.IsFileSystemCaseSensitive(_srcDir),
+            "The volume ignores case, so it holds one of the two at most"
+        );
+        string lower = Add(TempDirectoryFixture.AviFile, "clip.avi");
+        string upper = Add(TempDirectoryFixture.AviFile, "CLIP.avi");
+        await File.WriteAllTextAsync(lower + ".xmp", "lowercase", Token);
+        await File.WriteAllTextAsync(upper + ".XMP", "capital", Token);
+
+        (IReadOnlyList<string> files, _) = FileEnumerator.Enumerate(new(_srcDir), 1, Token);
+
+        files.Should().BeEquivalentTo(lower, upper);
     }
 
     private string[] LibraryFiles() =>

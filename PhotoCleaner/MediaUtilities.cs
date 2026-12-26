@@ -388,6 +388,7 @@ internal static partial class MediaUtilities
 
     // Returns ExifTool's exit code and output for a failed write, or null for a successful one.
     // Only import passes failUnchanged, so process keeps an unchanged write as a success.
+    // OverwriteOriginal skips the _original backup of ExifTool, and no caller adds it.
     internal static async Task<string?> WriteExifToolAsync(
         string exifTool,
         string filePath,
@@ -413,7 +414,11 @@ internal static partial class MediaUtilities
 
             BufferedCommandResult result = await ToolRunner
                 .RunAsync(
-                    ExifTool.Builder.Create(exifTool).Options(options).TargetFile(filePath).Build(),
+                    ExifTool
+                        .Builder.Create(exifTool)
+                        .Options(exifToolOptions => options(exifToolOptions.OverwriteOriginal()))
+                        .TargetFile(filePath)
+                        .Build(),
                     killToken,
                     cancellationToken
                 )
@@ -437,6 +442,34 @@ internal static partial class MediaUtilities
             }
             WarnExifToolLeftover(filePath);
         }
+    }
+
+    // Returns why ExifTool cannot write to the file, or null when it can, and changes nothing on disk.
+    // The options never hold -overwrite_original, since ExifTool then deletes a file that no option changes.
+    internal static async Task<string?> TestExifToolWriteAsync(
+        string exifTool,
+        string filePath,
+        Action<ExifTool.Options> options,
+        CancellationToken killToken,
+        CancellationToken cancellationToken
+    )
+    {
+        BufferedCommandResult result = await ToolRunner
+            .RunAsync(
+                ExifTool
+                    .Builder.Create(exifTool)
+                    .Options(exifToolOptions => options(exifToolOptions.WriteToStandardOutput()))
+                    .TargetFile(filePath)
+                    .Build(),
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+
+        // Standard output holds the written file here, so only standard error can name a failure.
+        return IsWriteFailure(result.ExitCode, string.Empty, result.StandardError)
+            ? $"exit {result.ExitCode}: {result.StandardError.Trim()}"
+            : null;
     }
 
     internal static void SetReadOnly(string path, bool readOnly)
@@ -599,7 +632,7 @@ internal static partial class MediaUtilities
         return WriteExifToolAsync(
             exifTool,
             filePath,
-            options => options.OverwriteOriginal().CopyTag("CurrentIPTCDigest", "IPTCDigest"),
+            options => options.CopyTag("CurrentIPTCDigest", "IPTCDigest"),
             false,
             killToken,
             cancellationToken
@@ -725,7 +758,6 @@ internal static partial class MediaUtilities
 
         return options =>
         {
-            _ = options.OverwriteOriginal();
             foreach (string tag in clearTags)
             {
                 _ = options.SetTag(tag, string.Empty);

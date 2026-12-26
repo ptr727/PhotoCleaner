@@ -8,6 +8,8 @@ namespace PhotoCleaner;
 // Every child tool starts here, so one place decides how a tool is started and stopped.
 internal static class ToolRunner
 {
+    private const int SigKill = 9;
+
     // The stop token interrupts the tool and the kill token ends it.
     // A requested stop throws, even when the tool still exits cleanly, so no caller reads half of its output.
     internal static async Task<BufferedCommandResult> RunAsync(
@@ -18,12 +20,26 @@ internal static class ToolRunner
     {
         StringBuilder output = new();
         StringBuilder error = new();
-        CommandResult result = await command
+
+        // CliWrap kills a tree by listing every process on the system, and one tool after another.
+        // On a busy host that outlasts the exception handler, and can leave a stopped process behind.
+        // One signal ends everything in the session that a tool leads.
+        bool leadsGroup = !OperatingSystem.IsWindows();
+        killToken.ThrowIfCancellationRequested();
+        using CommandTask<CommandResult> run = command
             .WithStandardOutputPipe(PipeTarget.ToStringBuilder(output))
             .WithStandardErrorPipe(PipeTarget.ToStringBuilder(error))
             .WithValidation(CommandResultValidation.None)
-            .ExecuteAsync(ConfigureStartInfo, null, killToken, cancellationToken)
-            .ConfigureAwait(false);
+            .ExecuteAsync(
+                ConfigureStartInfo,
+                null,
+                leadsGroup ? CancellationToken.None : killToken,
+                cancellationToken
+            );
+        await using CancellationTokenRegistration groupKill = leadsGroup
+            ? killToken.Register(() => _ = Lifetime.Kill(-run.ProcessId, SigKill))
+            : default;
+        CommandResult result = await run.ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         killToken.ThrowIfCancellationRequested();
         return new BufferedCommandResult(
