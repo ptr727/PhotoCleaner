@@ -2069,9 +2069,9 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 .Order(StringComparer.Ordinal),
         ];
 
-    internal static Task<int> RunCommandAsync(string workDir) =>
+    internal static Task<int> RunCommandAsync(string workDir, bool skipBackup = false) =>
         new ProcessCommand(
-            CreateOptions(path: workDir),
+            CreateOptions(path: workDir, skipBackup: skipBackup),
             CancellationToken.None,
             TestContext.Current.CancellationToken
         ).ExecuteAsync();

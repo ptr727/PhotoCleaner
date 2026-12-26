@@ -734,8 +734,6 @@ internal sealed class ProcessTask(
 
     private async Task<ProcessOutcome?> ConvertVideoAsync(ExifToolJson metadata)
     {
-        // Output to temp file
-        string tempFile = Path.ChangeExtension(fileInfo.FullName, ".temp");
         // Left null for a remux by mkvmerge.
         Action<FfMpeg.OutputOptions>? ffmpegOutputOptions = null;
         // Left null for a still image, which takes one frame alone.
@@ -900,14 +898,19 @@ internal sealed class ProcessTask(
 
         DateTime sourceLastWriteTimeUtc = fileInfo.LastWriteTimeUtc;
 
-        // Delete temp output if it exists
-        if (File.Exists(tempFile))
-        {
-            File.Delete(tempFile);
-        }
+        string requestedTempFile = Path.ChangeExtension(fileInfo.FullName, ".temp");
+        string tempFile = NameClaim.CreateTemporary(requestedTempFile);
         string tempSidecar = Sidecar.NameFor(tempFile);
-        MediaUtilities.RemoveTemporaryFile(tempSidecar);
+        if (!string.Equals(tempFile, requestedTempFile, StringComparison.Ordinal))
+        {
+            Log.Warning(
+                "Leaving '{FilePath}', which another run is writing or a stopped run left behind. "
+                    + "Delete it once no other run is active",
+                requestedTempFile
+            );
+        }
 
+        bool isPlaced = false;
         try
         {
             if (ffmpegOutputOptions is null)
@@ -1008,6 +1011,7 @@ internal sealed class ProcessTask(
                         File.WriteAllText(backupFile + UndoTask.MarkerExtension, target);
                     }
                 });
+                isPlaced = true;
                 trace.SetConverted(outputFile);
             }
             catch
@@ -1031,9 +1035,12 @@ internal sealed class ProcessTask(
         }
         finally
         {
-            // Clean up temp file if conversion did not complete (rename did not happen)
-            MediaUtilities.RemoveTemporaryFile(tempFile);
-            MediaUtilities.RemoveTemporaryFile(tempSidecar);
+            // Another process can hold the temporary names once the output has moved away.
+            if (!isPlaced)
+            {
+                MediaUtilities.RemoveTemporaryFile(tempFile);
+                MediaUtilities.RemoveTemporaryFile(tempSidecar);
+            }
         }
     }
 

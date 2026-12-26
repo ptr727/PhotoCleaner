@@ -32,6 +32,28 @@ internal sealed class NameClaim : IDisposable
         }
     }
 
+    // Creates an empty file for a caller that writes into it, and deletes it unless it moved away.
+    // Another process can hold the first name, or a killed run left it, so neither is ever reused.
+    // The number goes last, since ExifTool finds the source of a conversion by the name before the extension.
+    internal static string CreateTemporary(string requestedFile)
+    {
+        string file = requestedFile;
+        for (int number = 1; ; number++)
+        {
+            // A sidecar left under the name would follow the new file.
+            if (Sidecar.Find(file) is null)
+            {
+                using NameClaim? claim = TryTake(file, false);
+                if (claim is not null)
+                {
+                    claim.Keep();
+                    return file;
+                }
+            }
+            file = $"{requestedFile}_{number}";
+        }
+    }
+
     // The finished file has to be on the volume of the name, since File.Move copies between volumes.
     internal void Place(string finishedFile, string claimedName)
     {

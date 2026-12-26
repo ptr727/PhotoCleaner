@@ -214,6 +214,70 @@ public sealed class NameClaimTests(TempDirectoryFixture media)
         }
     }
 
+    // The other file can be the output that another run is still writing.
+    [Theory]
+    [InlineData("clip.temp")]
+    [InlineData("clip.temp.xmp")]
+    public async Task Process_TemporaryNameTaken_KeepsItAndConverts(string taken)
+    {
+        SkipWithoutMedia();
+        File.Copy(media.SourceFile(TempDirectoryFixture.AviFile), At("clip.avi"));
+        await TempDirectoryFixture.TagAsync(At("clip.avi") + ".xmp", "-XMP:Subject=Kept");
+        await File.WriteAllTextAsync(At(taken), Other, Token);
+        CapturingSink sink = Capture();
+
+        (await ProcessTaskTests.RunCommandAsync(_dir)).Should().Be(ExitCode.Success);
+
+        Names()
+            .Should()
+            .BeEquivalentTo(
+                taken,
+                "clip.mp4",
+                "clip.avi.bak",
+                "clip.avi.bak.out",
+                "clip.avi.bak.xmp"
+            );
+        (await File.ReadAllTextAsync(At(taken), Token)).Should().Be(Other);
+        sink.Events.Should()
+            .ContainSingle(logEvent =>
+                logEvent.Level == LogEventLevel.Warning
+                && logEvent.MessageTemplate.Text.StartsWith(
+                    "Leaving '{FilePath}', which another run",
+                    StringComparison.Ordinal
+                )
+            );
+    }
+
+    [Fact]
+    public async Task Process_TemporaryNameTakenAfterTheMove_KeepsTheOtherFile()
+    {
+        SkipWithoutMedia();
+        File.Copy(media.SourceFile(TempDirectoryFixture.AviFile), At("clip.avi"));
+        Log.Logger = new LoggerConfiguration()
+            .WriteTo.Sink(
+                new CallbackSink(logEvent =>
+                {
+                    if (
+                        logEvent.MessageTemplate.Text.StartsWith(
+                            "Deleting original after conversion",
+                            StringComparison.Ordinal
+                        )
+                    )
+                    {
+                        File.WriteAllText(At("clip.temp"), Other);
+                    }
+                })
+            )
+            .CreateLogger();
+
+        (await ProcessTaskTests.RunCommandAsync(_dir, skipBackup: true))
+            .Should()
+            .Be(ExitCode.Success);
+
+        Names().Should().BeEquivalentTo("clip.mp4", "clip.temp");
+        (await File.ReadAllTextAsync(At("clip.temp"), Token)).Should().Be(Other);
+    }
+
     [Fact]
     public async Task Process_CaseVariantNameTakenBeforeTheMove_TakesTheNextNumber()
     {

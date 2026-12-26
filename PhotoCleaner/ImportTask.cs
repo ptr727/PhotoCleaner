@@ -823,16 +823,7 @@ internal sealed class ImportTask(
     )
     {
         // Claimed as well, or the cleanup below could remove the copy of another process.
-        string tempFile;
-        bool isClaimed;
-        do
-        {
-            tempFile = MediaUtilities.GetUniqueFileName(destFile + ".temp");
-            using NameClaim? claim = NameClaim.TryTake(tempFile, false);
-            isClaimed = claim is not null;
-            claim?.Keep();
-        } while (!isClaimed);
-
+        string tempFile = NameClaim.CreateTemporary(destFile + ".temp");
         try
         {
             // File.Copy clones the file where the volume can, which a copy through streams never does.
@@ -1198,6 +1189,8 @@ internal sealed class ImportTask(
                 await MediaUtilities
                     .FlushAndRenameAsync(tempFile, destFile, killToken)
                     .ConfigureAwait(false);
+                // Another process can hold the name from here on.
+                tempFile = null;
             }
 
             if (isReadOnly)

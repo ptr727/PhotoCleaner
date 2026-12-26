@@ -574,7 +574,7 @@ The short clip rule needs no still and runs before any pairing. A deleted video 
 
 With `--report` a dry run also probes a re-encode source, so the report names the streams a live run would leave out. With `--datepath` too, it infers a missing date from the path, so the report names the date a live run would write.
 
-The temporary output is the source path with its extension changed to .temp. A finally block deletes that file whenever it still exists at the end. A single-frame or short GIF becomes a PNG rather than an MP4. As an MP4 it would meet the short clip rule in Process Live Photos in its next pass. A GIF that ffprobe gives no duration, such as a GIF87a still, counts as a still too.
+The temporary output is stem.temp, the source path with its extension changed. `NameClaim.CreateTemporary()` creates it as an empty file. Where another file has that name, it takes stem.temp_1, and a warning names the other file. The stem stays, since ExifTool finds the source by it. A finally block deletes the temporary output unless it became the output. A single-frame or short GIF becomes a PNG rather than an MP4. As an MP4 it would meet the short clip rule in Process Live Photos in its next pass. A GIF that ffprobe gives no duration, such as a GIF87a still, counts as a still too.
 
 A .mts, .m2ts, .m2t, or .mkv source is remuxed, and its codecs choose the container. MP4 is used when the table in MediaStreams takes every stream. Otherwise mkvmerge writes MKV, and a source that is already MKV stays. A data stream fits neither container, so it takes no part in the choice. Both remux tools can leave a stream out and still report success, so the output is probed again.
 
@@ -602,7 +602,7 @@ flowchart TD
   dry{"--dryrun?"}
   dryEnd(["Return Modified, counted Modified, nothing converted"])
   src["ProcessTask.ProbeStreamsAsync(): list the streams of a re-encode source, none for a still"]
-  tmp["Delete any existing stem.temp beside the file"]
+  tmp["NameClaim.CreateTemporary(): create stem.temp, or stem.temp_N where that is taken"]
   ff["FFmpeg or mkvmerge writes stem.temp"]
   lost{"Not a still, and fewer streams of any type?"}
   lostEnd(["Failure, stem.temp removed, original untouched, counted Failed"])
@@ -654,7 +654,7 @@ flowchart TD
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
-The original stays under its own name until the output is whole, has its metadata, and is flushed. So a kill before that leaves the original for the next run, which deletes stem.temp and converts again. The original is then renamed aside in both modes before the output takes a name. Under `--skipbackup` no marker records the pairing. A failure between those two renames puts the original back under its own name. A kill between them leaves the original as name.bak and the finished output as stem.temp, and the next run takes neither.
+The original stays under its own name until the output is whole, has its metadata, and is flushed. So a kill before that leaves the original for the next run, which converts again. That run keeps the old stem.temp, since another run could still be writing it. The original is then renamed aside in both modes before the output takes a name. Under `--skipbackup` no marker records the pairing. A failure between those two renames puts the original back under its own name. A kill between them leaves the original as name.bak and the finished output as stem.temp, and the next run takes neither.
 
 #### Process Video Commit
 
@@ -879,7 +879,7 @@ flowchart TD
   sideQ -->|"yes"| sideW["ImportTask.StageSidecarAsync(): copy the sidecar and write its values under a staged name"]
   sideW -->|"written, or a warning"| mvQ
   sideW -->|"write failed, --failunwritable"| failed
-  mvQ -->|"yes"| move["Place any sidecar, then ImportTask.MoveIntoPlaceAsync(): claim and rename, or between volumes copy, flush, claim, rename, and delete the source"]
+  mvQ -->|"yes"| move["ImportTask.MoveIntoPlaceAsync(): claim, place any sidecar, and rename. Between volumes, release the claim, copy, flush, claim again, place, and delete the source"]
   mvQ -->|"no"| copy["ImportTask.CopyToTemporaryAsync(): copy to name.ext.temp"]
   move -->|"IOException or access denied"| ioCatch["Log failed to copy or move"]
   copy -->|"IOException or access denied"| ioCatch
@@ -1434,12 +1434,13 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 ### Output Name Claims
 
 - **Two steps**: `ProcessRunState.ReserveFreeName()` and `ImportTask.ReserveDestination()` keep a name inside one run. `NameClaim.TryTake()` then holds it on disk against every other process, by creating an empty file that must not exist yet. The finished file moves over that empty file at once.
-- **When**: A file is claimed for only once it is whole and flushed. So the empty file is there for a moment, and a program that watches the folder can still see it.
+- **When**: A new file is whole and flushed before its name is claimed. A file that is only renamed is finished already. So the empty file is there for a moment, and a program that watches the folder can still see it. A move between volumes claims the name for a try at the rename, and gives it back before the copy.
 - **With a sidecar**: The names of the file and its sidecar are claimed together, or neither is.
 - **A lost name**: When another process holds the name, the run takes the next free one. The lost name stays reserved in the run, so each try moves on. `import` warns, and the report holds `NameTaken`.
 - **A failure or a stop**: `NameClaim.Dispose()` deletes the empty files that no file moved over. It checks that they are still empty, since a rename on a network share can land and still report a failure.
 - **After a kill**: The empty file stays. No later run deletes or replaces it, since nothing proves that its writer is gone. `MediaUtilities.IsHeldBy()` names it in a warning, so the user can delete it.
-- **Without a claim**: A backup name belongs to its own file, and a rename for letter case alone can find itself under the new name. The `.temp` and `.photocleaner-` names of `import` are claimed too, and the copy is written into the empty file. Otherwise the cleanup of one process could remove the copy of another.
+- **Without a claim**: A backup name belongs to its own file, and a rename for letter case alone can find itself under the new name.
+- **Temporary names**: The `.temp` and `.photocleaner-` names are claimed too. `NameClaim.CreateTemporary()` creates a `.temp` file for `import`, `process`, and the report, and the data is written into it. Otherwise one process could remove or take the unfinished file of another.
 
 ### Run Report
 
