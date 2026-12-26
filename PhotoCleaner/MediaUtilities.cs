@@ -1,9 +1,10 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using CliWrap.Buffered;
 
 namespace PhotoCleaner;
 
-internal static class MediaUtilities
+internal static partial class MediaUtilities
 {
     internal static FrozenSet<string> SupportedExtensions { get; } =
         new[]
@@ -83,6 +84,33 @@ internal static class MediaUtilities
 
     internal static bool ExistsIgnoringCase(string path) => FindFilesIgnoringCase(path).Count > 0;
 
+    internal static bool IsEmptyFile(string path) =>
+        new FileInfo(path) is { Exists: true, Length: 0 };
+
+    // Returns whether any of the files holds a wanted name.
+    // A killed run can leave an empty one, and nothing proves that its writer is gone, so the user decides.
+    internal static bool IsHeldBy(IEnumerable<string> holders)
+    {
+        bool isHeld = false;
+        foreach (string holder in holders)
+        {
+            isHeld = true;
+            if (IsEmptyFile(holder))
+            {
+                WarnEmptyFile(holder);
+            }
+        }
+        return isHeld;
+    }
+
+    // Another run can still move a finished photo onto the name, so the advice holds for an empty file alone.
+    internal static void WarnEmptyFile(string path) =>
+        Log.Warning(
+            "Leaving the empty file '{FilePath}', which a stopped run can leave behind. "
+                + "Delete it if it is still empty once no other run is active",
+            path
+        );
+
     // A case-sensitive volume can hold variants of one name, which an exact check would miss.
     internal static List<string> FindFilesIgnoringCase(string path) =>
         PathComparer.Equals("a", "A")
@@ -105,9 +133,8 @@ internal static class MediaUtilities
             : [];
     }
 
-    internal static string GetUniqueFileName(string filePath, Func<string, bool>? isTaken = null)
+    internal static string GetUniqueFileName(string filePath, Func<string, bool> isTaken)
     {
-        isTaken ??= File.Exists;
         if (!isTaken(filePath))
         {
             return filePath;
@@ -136,34 +163,62 @@ internal static class MediaUtilities
     internal static bool IsStagedFileName(string fileName) =>
         fileName.StartsWith(StagedPrefix, StringComparison.Ordinal);
 
-    // Returns false when the names are on different volumes, where File.Move would copy to the final name.
+    // Replaces the target, and returns false when the names are on different volumes.
+    // File.Move would copy to the final name there, and Directory.Move replaces nothing.
     // Only the rename itself can tell, since two mounts of one disk refuse it as well.
     internal static bool TryRename(string sourceFile, string destFile)
     {
         // EXDEV on Linux and macOS, and ERROR_NOT_SAME_DEVICE on Windows.
         const int crossDevice = 18;
-        const int notSameDevice = unchecked((int)0x80070011);
+        const int notSameDevice = 17;
+        const int replaceExisting = 1;
 
-        // Windows refuses two different roots with a general error code.
         if (
             OperatingSystem.IsWindows()
-            && !PathComparer.Equals(Path.GetPathRoot(sourceFile), Path.GetPathRoot(destFile))
+                ? MoveFileEx(ExtendedPath(sourceFile), ExtendedPath(destFile), replaceExisting)
+                : Rename(sourceFile, destFile) == 0
         )
         {
-            return false;
-        }
-
-        try
-        {
-            // Unlike File.Move, this never copies, and it takes a file as well as a directory.
-            Directory.Move(sourceFile, destFile);
             return true;
         }
-        catch (IOException ex) when (ex.HResult is crossDevice or notSameDevice)
-        {
-            return false;
-        }
+
+        int error = Marshal.GetLastPInvokeError();
+        return error == (OperatingSystem.IsWindows() ? notSameDevice : crossDevice)
+            ? false
+            : throw new IOException(
+                $"Failed to rename '{sourceFile}' to '{destFile}': {Marshal.GetPInvokeErrorMessage(error)}"
+            );
     }
+
+    // Windows refuses a path over 260 characters without this prefix, which .NET adds to its own calls.
+    private static string ExtendedPath(string path)
+    {
+        const string prefix = @"\\?\";
+        string fullPath = Path.GetFullPath(path);
+        return fullPath.StartsWith(prefix, StringComparison.Ordinal) ? fullPath
+            : fullPath.StartsWith(@"\\", StringComparison.Ordinal)
+                ? $@"{prefix}UNC\{fullPath.AsSpan(2)}"
+            : prefix + fullPath;
+    }
+
+    [LibraryImport(
+        "libc",
+        EntryPoint = "rename",
+        SetLastError = true,
+        StringMarshalling = StringMarshalling.Utf8
+    )]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int Rename(string sourceFile, string destFile);
+
+    [LibraryImport(
+        "kernel32",
+        EntryPoint = "MoveFileExW",
+        SetLastError = true,
+        StringMarshalling = StringMarshalling.Utf16
+    )]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool MoveFileEx(string sourceFile, string destFile, int flags);
 
     // For a file operation that takes no token, so a kill abandons it and the caller cleans up.
     internal static Task RunBlockingAsync(Action action, CancellationToken killToken) =>
@@ -493,12 +548,11 @@ internal static class MediaUtilities
     internal static async Task FlushAndRenameAsync(
         string tempFile,
         string destFile,
-        bool overwrite,
         CancellationToken killToken
     )
     {
         await RunBlockingAsync(() => FlushToDisk(tempFile), killToken).ConfigureAwait(false);
-        File.Move(tempFile, destFile, overwrite);
+        File.Move(tempFile, destFile, true);
     }
 
     // An ExifTool write failure prints an "Error:" line, normally with a non-zero exit.

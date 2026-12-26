@@ -12,6 +12,7 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `ToolRunner.cs`: The one place that starts a child tool, being exiftool, ffprobe, ffmpeg, mkvmerge, mkvextract, mkvpropedit, and docker
   - `FfMpegBuilder.cs`, `FfProbeBuilder.cs`, `ExifToolBuilder.cs`, `MkvMergeBuilder.cs`, `MkvExtractBuilder.cs`, `MkvPropEditBuilder.cs`: Fluent builders for the media tool command lines, escaping every argument
   - `MediaStreams.cs`: The `ffprobe` stream model, the table of codecs MP4 can hold, and the stream counts a conversion has to keep
+  - `NameClaim.cs`: Holds an output name on disk against other processes, and creates temporary files under names no other process uses
   - `Sidecar.cs`: Names, finds, and recognizes the XMP file beside a media file, and moves or deletes it with that file
   - `MkvMetadata.cs`: Merges the date, keywords, make, and model of an MKV into its tags, with `mkvextract` and `mkvpropedit`
   - `CommandLine.cs`: System.CommandLine implementation for CLI parsing (`process`, `undo`, `import`, `index`, `trash`, and `verify` subcommands)
@@ -54,6 +55,8 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `ProcessDispatcherTests.cs`: Grouping, order, rerun, and pass limit tests
   - `RunReportTests.cs`: The report of real `import` and `process` runs, each checked against the schema
   - `UndoTaskTests.cs`: Undo task tests
+  - `NameClaimTests.cs`: Names another program takes during `import`, `process`, and `undo`, and the files a killed run leaves
+  - `SidecarTests.cs`, `ProcessSidecarTests.cs`: XMP sidecars in `import`, and in `process` and `undo`
   - `ExifToolJsonTests.cs`: ExifToolJson unit tests (includes GetDate, IsDngVersionNewer)
   - `ImportTaskTests.cs`: Import task tests
   - `ImportMkvTests.cs`: The date and tags `import` writes into an MKV
@@ -201,7 +204,7 @@ flowchart TD
 
 An exception outside CommandRunner.RunAsync, such as one while building the options, reaches the catch in Program.RunAsync, is logged, and exits 1. An exception on another thread reaches Lifetime's unhandled exception handler. That handler prints it to standard error, ends the child tools, and flushes the log. The runtime then aborts.
 
-Lifetime handles SIGINT, SIGTERM, and SIGHUP, and Program sets ProcessTerminationTimeout to null to keep System.CommandLine's own handler off. A SIGHUP ignored at start, as `nohup` leaves it, stays ignored. A stop goes through these steps:
+Lifetime handles SIGINT, SIGTERM, and SIGHUP, and Program sets ProcessTerminationTimeout to null to keep System.CommandLine's own handler off. The runtime leaves a SIGHUP ignored at start alone, as `nohup` sets it. A stop goes through these steps:
 
 - The first signal cancels the stop token. Each child tool then gets one SIGINT, and the command's cleanup runs once the tools end.
 - Five seconds later, or on a second signal, the kill token kills any tool still running. Cleanup still runs.
@@ -446,7 +449,7 @@ flowchart TD
 
 #### Process Renames
 
-RenameMismatchedMimeExtensions runs first, then LowercaseExtension. Neither takes a backup, so undo cannot restore the old name. A failed File.Move throws to the per-file catch.
+RenameMismatchedMimeExtensions runs first, then LowercaseExtension. Neither takes a backup, so undo cannot restore the old name. A failed rename throws to the per-file catch, and a name that another process took first gives the next one.
 
 ```mermaid
 flowchart TD
@@ -464,8 +467,8 @@ flowchart TD
   pass(["Step passes, next step runs"])
   dryEnd(["Return Modified, counted Modified, nothing renamed"])
   taken{"ProcessTask.IsNameTaken(): target held in any case by another file or a sidecar of another, or reserved by another flow?"}
-  r1["ProcessTask.RenameFile(): move to the target name"]
-  r2["ProcessRunState.ReserveFreeName(): pick name_N, then move there"]
+  r1["Sidecar.TryMoveToFreeName(): claim the target name, then move there"]
+  r2["ProcessRunState.ReserveFreeName(): pick name_N, then Sidecar.TryMoveToFreeName(): claim it and move there"]
   queue["ProcessTask.ReProcess(): return Reprocess with the new name"]
   reproc(["Reprocess, counted Modified"])
 
@@ -574,7 +577,7 @@ The short clip rule needs no still and runs before any pairing. A deleted video 
 
 With `--report` a dry run also probes a re-encode source, so the report names the streams a live run would leave out. With `--datepath` too, it infers a missing date from the path, so the report names the date a live run would write.
 
-The temporary output is the source path with its extension changed to .temp. A finally block deletes that file whenever it still exists at the end. A single-frame or short GIF becomes a PNG rather than an MP4. As an MP4 it would meet the short clip rule in Process Live Photos in its next pass. A GIF that ffprobe gives no duration, such as a GIF87a still, counts as a still too.
+The temporary output is stem.temp, the source path with its extension changed. `NameClaim.CreateTemporary()` creates it as an empty file. Where a file or a sidecar has that name, it takes stem.temp_1, and a warning names each file in the way. The stem stays, since ExifTool finds the source by it. A finally block deletes the temporary output unless it became the output. A single-frame or short GIF becomes a PNG rather than an MP4. As an MP4 it would meet the short clip rule in Process Live Photos in its next pass. A GIF that ffprobe gives no duration, such as a GIF87a still, counts as a still too.
 
 A .mts, .m2ts, .m2t, or .mkv source is remuxed, and its codecs choose the container. MP4 is used when the table in MediaStreams takes every stream. Otherwise mkvmerge writes MKV, and a source that is already MKV stays. A data stream fits neither container, so it takes no part in the choice. Both remux tools can leave a stream out and still report success, so the output is probed again.
 
@@ -602,7 +605,7 @@ flowchart TD
   dry{"--dryrun?"}
   dryEnd(["Return Modified, counted Modified, nothing converted"])
   src["ProcessTask.ProbeStreamsAsync(): list the streams of a re-encode source, none for a still"]
-  tmp["Delete any existing stem.temp beside the file"]
+  tmp["NameClaim.CreateTemporary(): create stem.temp, or stem.temp_N where that is taken"]
   ff["FFmpeg or mkvmerge writes stem.temp"]
   lost{"Not a still, and fewer streams of any type?"}
   lostEnd(["Failure, stem.temp removed, original untouched, counted Failed"])
@@ -612,9 +615,10 @@ flowchart TD
   flush["Set the original mtime on stem.temp, then MediaUtilities.FlushToDisk()"]
   bak["ProcessTask.BackupFile(): rename the original to name.bak"]
   outName["ProcessRunState.ReserveFreeName(): stem.mp4, stem.mkv or stem.png, or stem_N with it"]
+  claim["Sidecar.TryMoveToFreeName(): claim the output name with an empty file"]
   sb{"--skipbackup?"}
   marker["Write name.bak.out holding the output name"]
-  mv["ProcessTask.RenameFile(): move stem.temp to the output name"]
+  mv["Move stem.temp over the empty file"]
   left["ProcessTask.RollBackConversion(): move name.bak back, remove the marker, then rethrow"]
   leftEnd(["Exception to the per-file catch, counted Failed"])
   commit(["Output in place, continue in Process Video Commit"])
@@ -643,7 +647,10 @@ flowchart TD
   lost -->|"yes"| lostEnd
   lost -->|"no"| meta
   meta -->|"a write fails"| metaEnd
-  meta --> flush --> bak --> outName --> sb
+  meta --> flush --> bak --> outName --> claim
+  claim -->|"another process has the name"| outName
+  claim -->|"claimed"| sb
+  claim -->|"exception"| left
   flush -->|"exception"| metaEnd
   sb -->|"no"| marker --> mv
   sb -->|"yes"| mv
@@ -654,7 +661,7 @@ flowchart TD
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
-The original stays under its own name until the output is whole, has its metadata, and is flushed. So a kill before that leaves the original for the next run, which deletes stem.temp and converts again. The original is then renamed aside in both modes before the output takes a name. Under `--skipbackup` no marker records the pairing. A failure between those two renames puts the original back under its own name. A kill between them leaves the original as name.bak and the finished output as stem.temp, and the next run takes neither.
+The original stays under its own name until the output is whole, has its metadata, and is flushed. So a kill before that leaves the original for the next run, which converts again. That run keeps the old stem.temp, since another run could still be writing it. The original is then renamed aside in both modes before the output takes a name. Under `--skipbackup` no marker records the pairing. A failure between those two renames puts the original back under its own name. A kill between them leaves the original as name.bak and the finished output as stem.temp, and the next run takes neither. It can also leave the empty file of the claim, which the next run counts as invalid and names in a warning. The marker is written only while the claim holds the name, since undo deletes the file a marker names. So at that moment the marker cannot name a file of another process. Where the named file is still empty, undo leaves it.
 
 #### Process Video Commit
 
@@ -662,7 +669,7 @@ The metadata goes on stem.temp before either file is renamed, so a failed write 
 
 `ProcessTask.MergeSidecarAsync()` copies the sidecar over what came from the original. When the sidecar holds tags, it first clears the tag fields of the output, since one left over could hide them. A sidecar date replaces every other date. For an MKV output the sidecar is copied to `stem.temp.xmp`, so it takes its final name with the output. A sidecar that ExifTool cannot read fails the conversion before it starts.
 
-`Sidecar.MoveWithFile()` does every rename in `process` and `undo`, the backup included. It moves the sidecar first, and back again when the file cannot follow. The case variant rename is an exception for an unsupported type. `FileEnumerator` lists the XMP file of such a type, so `ProcessCommand` renames the media file alone. The XMP file keeps its name unless it has a case variant too. `Sidecar.IsNameTaken()` counts a name as taken when only a sidecar holds it. `ProcessTask.FindOutputSidecar()` sets the path for the report after each pass.
+`Sidecar.TryMoveToFreeName()` does the renames in `process` and `undo`, and `Sidecar.MoveWithFile()` those to and from a backup name in `process`. Both move the sidecar first, and back again when the file cannot follow. The case variant rename is an exception for an unsupported type. `FileEnumerator` lists the XMP file of such a type, so `ProcessCommand` renames the media file alone. The XMP file keeps its name unless it has a case variant too. `Sidecar.IsNameTaken()` counts a name as taken when only a sidecar holds it. `ProcessTask.FindOutputSidecar()` sets the path for the report after each pass.
 
 ```mermaid
 flowchart TD
@@ -857,7 +864,7 @@ In a sidecar `XMP:DateTimeOriginal` comes first. `ExifToolJson.IsDateSet()` is t
 
 Before the transfer, `ImportTask.StageSidecarAsync()` builds the sidecar under a `.photocleaner-` name. It copies the source's sidecar when there is one, then writes the values that the media type cannot hold. Immich reads the sidecar first, so one that already holds a date or tags gets the new ones as well as the media file. A failed write fails the file under `--failunwritable`. Otherwise it is a warning, and an existing sidecar is carried as it was.
 
-`ImportTask.PlaceSidecarAsync()` renames the sidecar into place just before the media file. A kill in between then leaves a sidecar without its file, never a library file that lacks its values. `ReserveDestination` treats a name as taken when only a sidecar has it, so the next run does not adopt that one. A file that does not reach the library takes its sidecar with it, on every path out of `ImportFileAsync()`. Under `--move` the source's sidecar is deleted last.
+`ImportTask.PlaceSidecar()` renames the sidecar into place just before the media file. A kill in between then leaves a sidecar beside the empty file that holds the name, never a library file that lacks its values. `ReserveDestination` treats a name as taken when only a sidecar has it, so the next run does not adopt that one. A file that does not reach the library takes its sidecar with it, on every path out of `ImportFileAsync()`. Under `--move` the source's sidecar is deleted last.
 
 An MKV takes its date and tags in one `MkvMetadata` write. `mkvpropedit` replaces tags as a whole, so `mkvextract` reads them first and the new values are merged in. A replaced date also removes the segment date, in a second `mkvpropedit` call. One call for both can leave ExifTool unable to find the tags. `mkvpropedit` edits in place and a moved file can be the only copy, so `--move` edits a copy and renames it over the file.
 
@@ -865,9 +872,9 @@ For any other type, a `--date` write replaces the date the file holds. `MediaUti
 
 For those types the created-date write runs before the tag write. The mtime restore runs after every write. The database row describes the source path and its hashes, not the destination.
 
-A copy gets its library name last, so a kill before that leaves no unfinished file under it. It is first copied to `name.ext.temp`, an extension other tools ignore. Where a date or tags are to be written, the whole copy is then renamed to `.photocleaner-name.ext`. The run reserves that name, as it does a library name. ExifTool tells RAW types apart by extension, and writes a NEF named `.temp` as a plain TIFF. `FileEnumerator` skips the `.photocleaner-` names with a warning, so no command takes one for a finished file.
+A copy gets its library name last, so a kill before that leaves no unfinished file under it. It is first copied to `name.ext.temp`, an extension other tools ignore. Where a date or tags are to be written, the whole copy is then renamed to `.photocleaner-name.ext`. The run reserves and claims that name, as it does a library name. ExifTool tells RAW types apart by extension, and writes a NEF named `.temp` as a plain TIFF. `FileEnumerator` skips the `.photocleaner-` names with a warning, so no command takes one for a finished file.
 
-A move is one rename, since a temporary name could strand the only copy. `MediaUtilities.TryRename()` uses `Directory.Move`, which never copies. Only its refusal shows that the names are on different volumes, since two mounts of one disk refuse a rename as well. The file is then copied, flushed, and renamed, and the source is deleted last. Where the source cannot be deleted, the library file stays like any moved file, with its writes, its row, and its claims. The file is counted Failed, and an error names the source. Removing the library file instead could delete the only copy, if the source is lost in between. The metadata writes follow the move in both cases, so a kill can leave a moved file without them.
+A move is one rename, since a temporary name could strand the only copy. `MediaUtilities.TryRename()` calls the rename of the system, which replaces the claimed name and never copies. Only its refusal shows that the names are on different volumes, since two mounts of one disk refuse a rename as well. The file is then copied, flushed, and renamed, and the source is deleted last. Where the source cannot be deleted, the library file stays like any moved file, with its writes, its row, and its claims. The file is counted Failed, and an error names the source. Removing the library file instead could delete the only copy, if the source is lost in between. The metadata writes follow the move in both cases, so a kill can leave a moved file without them.
 
 `File.Copy` takes no token, so it runs on a pool thread and the kill token abandons it. It stays in use because it clones the file where the volume can. On Windows an abandoned copy holds its temporary file open, so that file can stay.
 
@@ -879,7 +886,7 @@ flowchart TD
   sideQ -->|"yes"| sideW["ImportTask.StageSidecarAsync(): copy the sidecar and write its values under a staged name"]
   sideW -->|"written, or a warning"| mvQ
   sideW -->|"write failed, --failunwritable"| failed
-  mvQ -->|"yes"| move["Place any sidecar, then ImportTask.MoveIntoPlaceAsync(): rename, or between volumes copy, flush, rename, and delete the source"]
+  mvQ -->|"yes"| move["ImportTask.MoveIntoPlaceAsync(): claim, place any sidecar, and rename. Between volumes, release the claim, copy, flush, claim again, place, and delete the source"]
   mvQ -->|"no"| copy["ImportTask.CopyToTemporaryAsync(): copy to name.ext.temp"]
   move -->|"IOException or access denied"| ioCatch["Log failed to copy or move"]
   copy -->|"IOException or access denied"| ioCatch
@@ -915,7 +922,7 @@ flowchart TD
   delQ -->|"no"| copyLeft["Log an error naming the copy, copy kept with no row, claims kept, S12"]:::suspect
   copyLeft --> failed
   mtime --> placeQ{"--move?"}
-  placeQ -->|"no"| place["Place any sidecar, then MediaUtilities.FlushAndRenameAsync(): flush, then rename to the library name"]
+  placeQ -->|"no"| place["Flush the copy, ImportTask.ClaimDestination(): claim the library name, then place any sidecar and rename the copy"]
   placeQ -->|"yes"| rowQ
   place -->|"exception"| rollback
   place --> rowQ{"ImportTask.WriteRowAsync(): --db given?"}
@@ -1117,7 +1124,9 @@ flowchart TD
   P8 --> P14["ProcessTask.WriteConvertedMetadataAsync(): copy tags and set the date and camera on the temp, or write the date and camera to an MKV"]
   P14 -->|"fails or throws"| P9
   P14 --> P10["ProcessTask.BackupFile(): rename the original to .bak or .bakN"]
-  P10 --> P11{"--skipbackup?"}
+  P10 --> P10a["Sidecar.TryMoveToFreeName(): claim the output name with an empty file"]
+  P10a -->|"throws"| P15
+  P10a --> P11{"--skipbackup?"}
   P11 -->|"no"| P12["ProcessTask.ConvertVideoAsync(): write backup.out holding the absolute output path"]
   P11 -->|"yes"| P13
   P12 --> P13["ProcessTask.ConvertVideoAsync(): rename temp to name.mp4, name.mkv, name.png for a GIF still, or name_N"]
@@ -1173,6 +1182,7 @@ Each output a marker names is reversed before any original is restored, so an or
 flowchart TD
   C1{"output exists?"}
   C1 -->|"no"| C2(["Logged, nothing to delete, every backup holding its name is restored as an original"])
+  C1 -->|"yes, but empty"| C8(["Warned, the empty file is left, every backup holding its name is restored as an original"])
   C1 -->|"yes"| C3{"one marker names it, and no backup holds its name?"}
   C3 -->|"no"| C4(["Counted Failed, warned, the output, its markers and every backup in the group are left"])
   C3 -->|"yes"| C5["UndoTask.TryDelete(): delete the converted output and any sidecar beside it"]
@@ -1191,9 +1201,10 @@ flowchart TD
   R1{"its group was left above?"}
   R1 -->|"yes"| R2(["Warned, backup and marker left as they are"])
   R1 -->|"no"| R3["MediaUtilities.GetUniqueFileName(): the base name, or the first name_N no file, sidecar, or other original's base holds"]
-  R3 -->|"name_N"| R4["UndoTask.Execute(): warn, naming the taken file and the free name"]
+  R3 -->|"name_N"| R4["UndoTask.TryRestore(): warn, naming the taken file and the free name"]
   R3 --> R5
-  R4 --> R5["UndoTask.TryRestore(): move the backup and its sidecar to that name"]
+  R4 --> R5["Sidecar.TryMoveToFreeName(): claim that name, then move the backup and its sidecar there"]
+  R5 -->|"another process took the name first"| R3
   R5 -->|"IO or access error"| R6(["Counted Failed, backup kept"])
   R5 -->|"ok"| R7{"backup has a marker?"}
   R7 -->|"no"| R8(["Counted Restored"])
@@ -1414,7 +1425,7 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 - **Stream Maps**: Each conversion to MP4 names its streams with `-map`. A re-encode takes `0:V?`, `0:a?`, and `0:s?`, and the PCM conversion takes `0:v?`, so it copies a cover picture.
 - **Still GIF**: A GIF with one frame, no duration at all, or one no longer than `--duration` skips the re-encode tier. Its first frame becomes a PNG. As an MP4 it would meet the short clip rule in the next pass and be deleted, the original with it under `--skipbackup`.
 - **Even Dimensions**: The re-encode tier pads with `pad=ceil(iw/2)*2:ceil(ih/2)*2`, because libx264 at `yuv420p` rejects an odd width or height. Nothing is scaled. A GIF keeps every pixel and gains one edge row or column. An odd-sized subsampled source, such as a `yuv420p` AVI, loses its last odd row or column to the pad color instead.
-- **Rename Collisions**: The extension case and MIME extension renames go through `RenameToFreeName`. A file already holding the target name is never deleted or backed up. The renamed file takes the next free `_N` name from `ProcessRunState.ReserveFreeName`, and a warning names both files. This holds with and without `--skipbackup`. A name is taken when a file, or the sidecar of another file, holds it in any case, as `MediaUtilities.FindFilesIgnoringCase()` finds. A case-only rename is not a collision with itself. A `_N` name belongs to another stem, whose own flow can want the same name. So `ReserveFreeName` also reserves the name inside the run until the file is in place. Nothing is reserved on disk against another process.
+- **Rename Collisions**: The extension case and MIME extension renames go through `RenameToFreeName`. A file already holding the target name is never deleted or backed up. The renamed file takes the next free `_N` name from `ProcessRunState.ReserveFreeName`, and a warning names both files. This holds with and without `--skipbackup`. A name is taken when a file, or the sidecar of another file, holds it in any case, as `MediaUtilities.FindFilesIgnoringCase()` finds. A case-only rename is not a collision with itself. A `_N` name belongs to another stem, whose own flow can want the same name. So `ReserveFreeName` also reserves the name inside the run until the file is in place. A `NameClaim` then holds it on disk against another process, as [Output Name Claims](#output-name-claims) describes.
 - **Backup Strategy**: Original files renamed to `.bak` extension after successful conversion, and `BackupFile()` returns the backup path. A `{backup}.out` companion file (e.g. `img.gif.bak.out`) beside the backup holds the full output path, which may carry a `GetUniqueFileName` counter suffix (e.g. `img_1.mp4`). It is the only record undo has of a converted output. An output that this run converted and then culls is deleted with its marker, with no backup of its own. A second conversion of it deletes the intermediate and points the original's marker at the new output. When `options.SkipBackup` is true, the original still moves to its `.bak` name first, so a same-name output such as a PCM `.mp4` keeps its name. No `.bak.out` is written, and the `.bak` is deleted once the output has its final name.
 - **Metadata Preservation**: After every conversion to MP4 or PNG, `exiftool -TagsFromFile %d%f<extension> -all:all -overwrite_original <output>` copies all source metadata to the output file. The format codes name the source beside the output, since ExifTool would misread a percent sign in its name. It runs on the `.temp` output while the source still has its own name. A failed copy or date write removes the `.temp` file and fails the file. So `--skipbackup` never deletes an original after a failed ExifTool write. Tags the MP4 cannot hold are skipped with exit 0, which counts as landed. `ffmpeg -map_metadata` is not used, it is unreliable for Apple QuickTime-specific tags (e.g. `ContentIdentifier` in the `mdta`/`keys` atom). `TagsFromFile` does not reliably set the output's create date across every format pairing. So a second ExifTool write follows it, with the date from the already-parsed `ExifToolJson`. On an MP4 it also sets `Keys:Make` and `Keys:Model` from the video stream, which the copy leaves out. Unless a sidecar holds tags, it also writes each MKV keyword as `XMP:Subject`, since the FFmpeg remux makes them `ItemList:Keyword`. `MkvMetadata.ReadKeywordsAsync()` reads them, since the JSON read shows one `KEYWORDS` tag alone. A sidecar date comes ahead of the one there. When neither holds a date, `--datepath` lets `ProcessTask.InferCreatedDate()` take one from the source's name or its folders below `--path` through `DateFromPath`. An MKV output skips both ExifTool calls, and `MkvMetadata` writes the same date as a `DATE_RECORDED` tag, with the make and model. It writes the tags that `Sidecar.GetTags()` finds as `KEYWORDS`. The segment date stays unset, since Immich would report it in UTC.
 - **Re-queue Pattern**: `ProcessDispatcher` runs a converted file again from the top, for validation
@@ -1428,6 +1439,17 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
   2. Basename minus `_hevc` suffix (`IMG_1234_HEVC.mov` -> `IMG_1234.heic`), the newer iPhone naming
 - **ContentIdentifier confirmation** (without `--db`): a candidate pair is only deleted when both files expose a `ContentIdentifier` tag that matches exactly. If either file lacks the tag, or the tags differ, the video is kept. There is no fallback to name-only deletion.
 - **Long videos** (>= `LiveVideoDuration` = 4.0s): always kept even with a matching companion, and a warning is logged
+
+### Output Name Claims
+
+- **Two steps**: `ProcessRunState.ReserveFreeName()` and `ImportTask.ReserveDestination()` keep a name inside one run. `NameClaim.TryTake()` then holds it on disk against every other process, by creating an empty file that must not exist yet. The finished file moves over that empty file at once.
+- **When**: A new file is whole and flushed before its name is claimed. A file that is only renamed is finished already. So the empty file is there for a moment, and a program that watches the folder can still see it. A move between volumes claims the name for a try at the rename, and gives it back before the copy.
+- **With a sidecar**: The names of the file and its sidecar are claimed together, or neither is.
+- **A lost name**: When another process holds the name, the run takes the next free one. The lost name stays reserved in the run, so each try moves on. `import` warns, and the report holds `NameTaken`.
+- **A failure or a stop**: `NameClaim.Dispose()` deletes the empty files that no file moved over. It checks that they are still empty, since a rename on a network share can land and still report a failure.
+- **After a kill**: The empty file stays. No later run deletes or replaces it, since nothing proves that its writer is gone. `MediaUtilities.IsHeldBy()` names it in a warning, so the user can delete it.
+- **Without a claim**: A backup name belongs to its own file. A volume that ignores case finds the file itself under a new name that differs only in letter case.
+- **Temporary names**: The `.temp` and `.photocleaner-` names are claimed too. `NameClaim.CreateTemporary()` creates the `.temp` file of `process` and the report, and the data is written into it. For `import` the copy itself creates the file, and it fails where the name exists. A copy onto an empty file would not do, since on macOS `File.Copy` deletes that file first. Without a claim, one process could remove or take the unfinished file of another.
 
 ### Run Report
 
@@ -1443,7 +1465,7 @@ See [`CODESTYLE.md`](./CODESTYLE.md) for build requirements, formatting commands
 - **`FileEnumerator.Enumerate()`** runs before `Execute()` and lists all files, `.bak*` files included. It leaves out unfinished import copies, and the sidecars of media files and of their backups.
 - **Records only** in `UndoTask.Execute()`:
   - *Read*: every `.bak` or `.bakN` whose base is supported media, in base then number order, and the `.out` marker named after each one. A marker's output is its file name resolved beside the backup, so a moved or copied tree still matches. An empty, vanished, or unreadable backup, or an unreadable marker, fails only itself. An empty marker records no output.
-  - *Reverse outputs*: a marker's output is deleted when it exists, one marker names it, and no backup holds its name. When the output is gone, every backup holding its name is an original. Two markers, or a backup holding the name of an output that still exists, are ambiguous. Then the group is left as it is and counted Failed, so the record survives for a hand fix.
+  - *Reverse outputs*: a marker's output is deleted when it exists, one marker names it, and no backup holds its name. An empty output is kept with a warning, since a conversion never makes one and another run can be about to replace it. When the output is gone, every backup holding its name is an original. Two markers, or a backup holding the name of an output that still exists, are ambiguous. Then the group is left as it is and counted Failed, so the record survives for a hand fix.
   - *Restore originals*: every other backup moves back to its base name. When a file or a stray sidecar holds that, it takes the next free `name_N`, with a warning. A free name never takes another original's base name. Its marker is deleted after the move. A sidecar moves back with its backup, and the one of a deleted output is deleted. Undo never deletes a backup, and never overwrites a current file.
 - **Internal static helpers** (testable via `InternalsVisibleTo`):
   - `IsBackupFile(path)`: matches `.bak\d*$`

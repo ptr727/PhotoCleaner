@@ -30,16 +30,12 @@ internal sealed partial class Lifetime
     {
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
-        List<PosixSignalRegistration> registrations =
+        _registrations =
         [
             PosixSignalRegistration.Create(PosixSignal.SIGINT, OnSignal),
             PosixSignalRegistration.Create(PosixSignal.SIGTERM, OnSignal),
+            PosixSignalRegistration.Create(PosixSignal.SIGHUP, OnSignal),
         ];
-        if (!IsHangupIgnored())
-        {
-            registrations.Add(PosixSignalRegistration.Create(PosixSignal.SIGHUP, OnSignal));
-        }
-        _registrations = [.. registrations];
     }
 
     // Below the 10 second container stop grace, with room for the container removal in VerifyTask and the log flush.
@@ -182,19 +178,6 @@ internal sealed partial class Lifetime
             PosixSignal.SIGTERM => 15,
             _ => throw new ArgumentOutOfRangeException(nameof(signal), signal, null),
         };
-
-    private static bool IsHangupIgnored()
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            return false;
-        }
-        const nint ignore = 1;
-        int hangup = SignalNumber(PosixSignal.SIGHUP);
-        nint previous = SetSignalHandler(hangup, ignore);
-        _ = SetSignalHandler(hangup, previous);
-        return previous == ignore;
-    }
 
     [LibraryImport("libc", EntryPoint = "signal")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

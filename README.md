@@ -457,16 +457,23 @@ that has reached the library stays there, and what was still to be written stays
 When PhotoCleaner itself is killed, no cleanup runs. A copied or converted file gets its final name
 only once it is whole and has its date and tags. So the next run starts again from the original.
 Only a kill between the two renames that end a conversion leaves that original as a `.bak` file.
+A kill in the moment before a file gets its name can leave an empty file under that name. Later runs
+keep the empty file, give their own file the next free name, and name the empty file in a warning.
+`process` also counts it as an invalid file on each run. Delete it if it is still empty once no
+other run is active. Another run can have moved a finished photo there by then.
 A kill of `import --db` right after a copy got its name can leave the copy out of the database. When
 the source needs no date or tags written, the next run compares it with the library files that hold
 its name. It skips the source when one is an exact copy. A source that needs them is added again
 with a `_1` suffix.
-`import` can leave a copy whose name ends in `.temp` or starts with `.photocleaner-`, and every
-command skips both. With `--move` the date and the tags are written after the move, so a kill can
-leave the file without them. A source on another volume is deleted only once its whole copy has its
-final name. When that source cannot be deleted, both files stay, the file is counted as failed, and
-the log names the source. Delete that source by hand before the next run. Otherwise a run with `--db`
-skips it without an error, and a run without `--db` adds it to the library again.
+`import` and `process` can leave an unfinished file whose name ends in `.temp`, or in `.temp_` and a
+number. A sidecar can stay beside it, with `.xmp` after that name. `import` can also leave a file
+whose name starts with `.photocleaner-`. Every command skips these files and none deletes them,
+since another run could still be writing one. Delete them once no other run is active. With `--move`
+the date and the tags are written after the move, so a kill can leave the file without them. A
+source on another volume is deleted only once its whole copy has its final name. When that source
+cannot be deleted, both files stay, the file is counted as failed, and the log names the source.
+Delete that source by hand before the next run. Otherwise a run with `--db` skips it without an
+error, and a run without `--db` adds it to the library again.
 
 A killed `exiftool` can leave a file ending in `_exiftool_tmp` beside the photo. Every later write to
 that photo name then fails while that file is there. The log names the file at each write it blocks.
@@ -810,8 +817,10 @@ It scans the given directories for backup files of supported media types and rev
    Another file can hold that name, such as the original from `X.bak` when `X.bak1` restores.
    A sidecar left without its file holds it too.
    The backup then takes the next free name (e.g. `clip_1.mov`) and undo logs a warning. Undo
-   never deletes an original's backup and never overwrites a file it has no record of. An empty
-   or unreadable backup is left in place and counted as failed, and the run carries on.
+   never deletes an original's backup and never overwrites a file it has no record of. An empty file
+   under the name of a converted output stays, with a warning. A stopped run left it, or another run
+   is about to replace it. An empty or unreadable backup is left in place and counted as failed, and
+   the run carries on.
 
 A backup of another file type, such as `notes.txt.bak` from another tool, is left alone. A
 conversion from a release that predates the `.out` marker has no record, so its `.mp4` output
@@ -868,7 +877,10 @@ directories to `outpath/date/filename`:
    copy/move, before mtime restore. Files at the root of `--path` receive no path tags.
 7. **Collision handling**: a taken name gets a `_1`, `_2`, ... suffix (e.g. `photo_1.jpg`),
    and a warning is logged. A name is taken when a file in the destination already has it,
-   or when another file in the same run took it first. Both checks ignore case. With `--db`, a source is skipped when the taken
+   or when another file in the same run took it first. Both checks ignore case. Each name is claimed
+   with an empty file just before the photo or video replaces it. So two runs at once never take the
+   same name. A program that watches the folder, such as a photo manager, can see that empty file for
+   a moment. With `--db`, a source is skipped when the taken
    name holds an exact copy of it. It must need no date or tags written into the file itself. When a sidecar goes with the source, that copy must have one too. The run
    then adds the missing row for that source.
 8. **Unsupported files**: non-media files are counted as ignored and left in place.

@@ -33,22 +33,73 @@ internal static class Sidecar
 
     // A name that only a sidecar holds is taken too, since the next file there would get its values.
     internal static bool IsNameTaken(string mediaFile) =>
-        MediaUtilities.ExistsIgnoringCase(mediaFile)
-        || MediaUtilities.ExistsIgnoringCase(NameFor(mediaFile));
+        MediaUtilities.IsHeldBy(MediaUtilities.FindFilesIgnoringCase(mediaFile))
+        || MediaUtilities.IsHeldBy(MediaUtilities.FindFilesIgnoringCase(NameFor(mediaFile)));
+
+    // For a target name that belongs to the file itself, as its backup name does.
+    internal static void MoveWithFile(string mediaFile, string targetFile) =>
+        Move(mediaFile, targetFile, Find(mediaFile), false);
+
+    // Returns false when another writer took the target name first.
+    // The action runs once the name belongs to this file, and a failure in it leaves the file where it is.
+    internal static bool TryMoveToFreeName(
+        string mediaFile,
+        string targetFile,
+        string? sidecar,
+        Action? onClaimed = null
+    )
+    {
+        if (IsOwnName(mediaFile, targetFile))
+        {
+            onClaimed?.Invoke();
+            Move(mediaFile, targetFile, sidecar, false);
+            return true;
+        }
+
+        using NameClaim? claim = NameClaim.TryTake(targetFile, sidecar is not null);
+        if (claim is null)
+        {
+            return false;
+        }
+
+        onClaimed?.Invoke();
+        Move(mediaFile, targetFile, sidecar, true);
+        claim.Keep();
+        return true;
+    }
+
+    // A volume that ignores case finds the file itself under a new spelling, so nothing can be claimed.
+    // The folder lists the spelling on disk, so the volume shows this and not the system.
+    private static bool IsOwnName(string mediaFile, string targetFile) =>
+        string.Equals(mediaFile, targetFile, StringComparison.OrdinalIgnoreCase)
+        && File.Exists(targetFile)
+        && !MediaUtilities
+            .EnumerateFilesIgnoringCase(targetFile)
+            .Any(file =>
+                string.Equals(
+                    Path.GetFileName(file),
+                    Path.GetFileName(targetFile),
+                    StringComparison.Ordinal
+                )
+            );
 
     // The sidecar goes first, and back again when its file cannot follow.
-    internal static void MoveWithFile(string mediaFile, string targetFile)
+    private static void Move(
+        string mediaFile,
+        string targetFile,
+        string? sidecar,
+        bool replacesPlaceholder
+    )
     {
-        string? sidecar = Find(mediaFile);
         string targetSidecar = NameFor(targetFile);
         if (sidecar is not null)
         {
-            File.Move(sidecar, targetSidecar, false);
+            File.Move(sidecar, targetSidecar, replacesPlaceholder);
         }
 
         try
         {
-            File.Move(mediaFile, targetFile, false);
+            File.Move(mediaFile, targetFile, replacesPlaceholder);
         }
         catch when (sidecar is not null)
         {

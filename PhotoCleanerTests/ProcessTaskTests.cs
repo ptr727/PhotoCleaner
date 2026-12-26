@@ -1452,7 +1452,10 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             Func<Task> act = () => CreateContext(filePath, skipBackup: skipBackup);
 
             // Assert
-            await act.Should().ThrowAsync<IOException>();
+            // Windows denies access to a folder, where the other systems report an existing file.
+            (await act.Should().ThrowAsync<Exception>())
+                .Which.Should()
+                .Match(ex => ex is IOException || ex is UnauthorizedAccessException);
             Directory.GetFiles(workDir).Should().Equal([filePath]);
         }
         finally
@@ -1891,7 +1894,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
         {
             string filePath = Path.Combine(workDir, "output.mp4");
 
-            string result = MediaUtilities.GetUniqueFileName(filePath);
+            string result = MediaUtilities.GetUniqueFileName(filePath, File.Exists);
 
             result.Should().Be(filePath);
         }
@@ -1910,7 +1913,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             string filePath = Path.Combine(workDir, "output.mp4");
             File.WriteAllBytes(filePath, []);
 
-            string result = MediaUtilities.GetUniqueFileName(filePath);
+            string result = MediaUtilities.GetUniqueFileName(filePath, File.Exists);
 
             result.Should().Be(Path.Combine(workDir, "output_1.mp4"));
         }
@@ -1930,7 +1933,7 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
             File.WriteAllBytes(filePath, []);
             File.WriteAllBytes(Path.Combine(workDir, "output_1.mp4"), []);
 
-            string result = MediaUtilities.GetUniqueFileName(filePath);
+            string result = MediaUtilities.GetUniqueFileName(filePath, File.Exists);
 
             result.Should().Be(Path.Combine(workDir, "output_2.mp4"));
         }
@@ -2069,9 +2072,9 @@ public sealed class ProcessTaskTests(TempDirectoryFixture fixture)
                 .Order(StringComparer.Ordinal),
         ];
 
-    internal static Task<int> RunCommandAsync(string workDir) =>
+    internal static Task<int> RunCommandAsync(string workDir, bool skipBackup = false) =>
         new ProcessCommand(
-            CreateOptions(path: workDir),
+            CreateOptions(path: workDir, skipBackup: skipBackup),
             CancellationToken.None,
             TestContext.Current.CancellationToken
         ).ExecuteAsync();
