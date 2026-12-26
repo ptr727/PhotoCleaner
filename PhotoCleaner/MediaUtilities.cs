@@ -393,6 +393,15 @@ internal static partial class MediaUtilities
         CancellationToken cancellationToken
     )
     {
+        // ExifTool replaces the file, and Windows replaces no read-only file.
+        bool isReadOnly =
+            OperatingSystem.IsWindows()
+            && File.Exists(filePath)
+            && File.GetAttributes(filePath).HasFlag(FileAttributes.ReadOnly);
+        if (isReadOnly)
+        {
+            SetReadOnly(filePath, false);
+        }
         try
         {
             BufferedCommandResult result = await ToolRunner
@@ -410,8 +419,29 @@ internal static partial class MediaUtilities
         }
         finally
         {
+            if (isReadOnly && File.Exists(filePath))
+            {
+                SetReadOnly(filePath, true);
+            }
             WarnExifToolLeftover(filePath);
         }
+    }
+
+    internal static void SetReadOnly(string path, bool readOnly)
+    {
+        FileAttributes attributes = File.GetAttributes(path);
+        // A dot name reads as Hidden on macOS, and writing that back would keep a renamed copy hidden.
+        if (
+            !OperatingSystem.IsWindows()
+            && Path.GetFileName(path).StartsWith('.', StringComparison.Ordinal)
+        )
+        {
+            attributes &= ~FileAttributes.Hidden;
+        }
+        File.SetAttributes(
+            path,
+            readOnly ? attributes | FileAttributes.ReadOnly : attributes & ~FileAttributes.ReadOnly
+        );
     }
 
     // While a file has this name, ExifTool refuses every write to the photo, since it writes there first.

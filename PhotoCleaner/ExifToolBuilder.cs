@@ -79,19 +79,32 @@ internal static class ExifTool
         // A character outside that page changes on the way, so the arguments go through standard input there.
         public Command Build() => Build(OperatingSystem.IsWindows());
 
-        // An argument file has no safe way to write a line break.
-        // The escape ExifTool offers for one also changes a dollar or at sign.
-        public Command Build(bool useArgumentFile) =>
-            useArgumentFile
-            && !_arguments.Any(argument => argument.AsSpan().ContainsAny('\r', '\n'))
-                ? WithArguments(["-charset", "filename=UTF8", "-@", "-"])
-                    .WithStandardInputPipe(
-                        PipeSource.FromString(
-                            string.Concat(_arguments.Select(ToArgumentFileLine)),
-                            Encoding.UTF8
-                        )
+        public Command Build(bool useArgumentFile)
+        {
+            if (!useArgumentFile)
+            {
+                return WithArguments(_arguments);
+            }
+
+            // An argument file has no safe way to write a line break.
+            // The escape ExifTool offers for one also changes a dollar or at sign.
+            // Arguments keep their order, so those up to the last line break stay on the command line.
+            int onCommandLine =
+                _arguments.FindLastIndex(argument => argument.AsSpan().ContainsAny('\r', '\n')) + 1;
+            return WithArguments([
+                    "-charset",
+                    "filename=UTF8",
+                    .. _arguments.Take(onCommandLine),
+                    "-@",
+                    "-",
+                ])
+                .WithStandardInputPipe(
+                    PipeSource.FromString(
+                        string.Concat(_arguments.Skip(onCommandLine).Select(ToArgumentFileLine)),
+                        Encoding.UTF8
                     )
-                : WithArguments(_arguments);
+                );
+        }
 
         public ITargetFile Options(Action<Options> options)
         {

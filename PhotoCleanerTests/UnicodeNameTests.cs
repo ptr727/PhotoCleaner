@@ -62,6 +62,48 @@ public sealed class UnicodeNameTests(TempDirectoryFixture fixture)
         metadata.XMPSubject.Should().Equal($"Old {text}", $"New {text}");
     }
 
+    // A line break keeps the arguments up to it on the command line, and the name goes after them.
+    [Fact]
+    public async Task Write_ValueWithLineBreak_StillFindsTheFile()
+    {
+        string photo = Path.Combine(_srcDir, $"{Japanese}.jpg");
+        File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), photo);
+
+        string? failure = await WriteAsync(photo, options =>
+            options
+                .OverwriteOriginal()
+                .AddTagValue("XMP:Subject", "one\ntwo")
+                .AddTagValue("XMP:Subject", Japanese)
+        );
+
+        failure.Should().BeNull();
+        (await ReadAsync(photo))!.XMPSubject.Should().Equal("one\ntwo", Japanese);
+    }
+
+    [Theory]
+    [InlineData("plain", false)]
+    [InlineData("plain", true)]
+    [InlineData(Accented, false)]
+    [InlineData(Japanese, false)]
+    public async Task Import_ReadOnlyPhoto_TakesTheTagsAndStaysReadOnly(string name, bool move)
+    {
+        string source = Path.Combine(_srcDir, $"{name}.jpg");
+        File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallJpegFile), source);
+        File.SetAttributes(source, File.GetAttributes(source) | FileAttributes.ReadOnly);
+
+        await ImportAsync(source, "New", move);
+
+        string copy = Path.Combine(_outDir, "1995-07", $"{name}.jpg");
+        (await ReadAsync(copy))!.XMPSubject.Should().Equal("New");
+        File.GetAttributes(copy).Should().HaveFlag(FileAttributes.ReadOnly);
+
+        // Windows deletes no read-only file, so the cleanup needs them writable.
+        foreach (string file in new[] { source, copy }.Where(File.Exists))
+        {
+            File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+        }
+    }
+
     [Theory]
     [InlineData(Japanese)]
     [InlineData(Emoji)]
@@ -166,10 +208,15 @@ public sealed class UnicodeNameTests(TempDirectoryFixture fixture)
     private static Task<ExifToolJson?> ReadAsync(string path) =>
         MediaUtilities.GetExifToolJsonAsync(path, CancellationToken.None, Token);
 
-    private async Task ImportAsync(string source, string tags)
+    private async Task ImportAsync(string source, string tags, bool move = false)
     {
         ImportTask task = new(
-            ImportTaskTests.CreateOptions(_outDir, tags: tags, date: new DateTime(1995, 7, 14)),
+            ImportTaskTests.CreateOptions(
+                _outDir,
+                tags: tags,
+                date: new DateTime(1995, 7, 14),
+                move: move
+            ),
             database: null,
             skipDatabase: null,
             trashDatabase: null,

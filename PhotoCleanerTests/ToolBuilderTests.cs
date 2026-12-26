@@ -468,15 +468,35 @@ public sealed class ToolBuilderTests
     [Theory]
     [InlineData("one\ntwo")]
     [InlineData("one\rtwo")]
-    public void ExifTool_ArgumentFile_LineBreakKeepsTheCommandLine(string value)
+    public async Task ExifTool_ArgumentFile_LineBreakKeepsOnlyItsPartOnTheCommandLine(string value)
     {
+        // Arrange
+        using MemoryStream input = new();
+
+        // Act
         Command command = ExifTool
             .Builder.Create("exiftool")
-            .Options(options => options.SetTag("XMP:Title", value))
+            .Options(options =>
+                options.OverwriteOriginal().SetTag("XMP:Title", value).SetTag("XMP:Label", "last")
+            )
             .TargetFile(SpacedPath)
             .Build(useArgumentFile: true);
+        await command.StandardInputPipe.CopyToAsync(input, TestContext.Current.CancellationToken);
 
-        command.Arguments.Should().Be(Raw($"-XMP:Title={value}", SpacedPath));
+        // Assert
+        command
+            .Arguments.Should()
+            .Be(
+                Raw(
+                    "-charset",
+                    "filename=UTF8",
+                    "-overwrite_original",
+                    $"-XMP:Title={value}",
+                    "-@",
+                    "-"
+                )
+            );
+        Encoding.UTF8.GetString(input.ToArray()).Should().Be($"-XMP:Label=last\n{SpacedPath}\n");
     }
 
     [Fact]
