@@ -20,17 +20,25 @@ internal static class ToolRunner
     {
         StringBuilder output = new();
         StringBuilder error = new();
+
+        // CliWrap kills a tree by listing every process on the system, and one tool after another.
+        // On a busy host that outlasts the exception handler, and can leave a stopped process behind.
+        // One signal ends everything in the session that a tool leads.
+        bool leadsGroup = !OperatingSystem.IsWindows();
+        killToken.ThrowIfCancellationRequested();
         using CommandTask<CommandResult> run = command
             .WithStandardOutputPipe(PipeTarget.ToStringBuilder(output))
             .WithStandardErrorPipe(PipeTarget.ToStringBuilder(error))
             .WithValidation(CommandResultValidation.None)
-            .ExecuteAsync(ConfigureStartInfo, null, killToken, cancellationToken);
-
-        // Registered last, so it runs before the kill of CliWrap.
-        // That one lists every process on the system first, which can take seconds on a busy host.
-        await using CancellationTokenRegistration groupKill = killToken.Register(() =>
-            KillGroup(run.ProcessId)
-        );
+            .ExecuteAsync(
+                ConfigureStartInfo,
+                null,
+                leadsGroup ? CancellationToken.None : killToken,
+                cancellationToken
+            );
+        await using CancellationTokenRegistration groupKill = leadsGroup
+            ? killToken.Register(() => _ = Lifetime.Kill(-run.ProcessId, SigKill))
+            : default;
         CommandResult result = await run.ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         killToken.ThrowIfCancellationRequested();
@@ -81,15 +89,6 @@ internal static class ToolRunner
                 command.TargetFilePath,
                 result.StandardOutput.Trim()
             );
-        }
-    }
-
-    // A tool leads the session it starts in, so one signal ends it together with its children.
-    private static void KillGroup(int processId)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            _ = Lifetime.Kill(-processId, SigKill);
         }
     }
 
