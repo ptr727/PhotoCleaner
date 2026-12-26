@@ -80,7 +80,7 @@ internal static partial class MediaUtilities
     internal static bool IsClearedDateTag(string name) =>
         s_clearDateTags.Contains(name, StringComparer.OrdinalIgnoreCase);
 
-    // ExifTool writes a file only when its extension stands for the format of its content.
+    // ExifTool refuses a file named for another format, or writes a RAW type as the wrong one.
     // The QuickTime types, HEIC included, share one, and only a different format costs a copy under --move.
     internal static bool IsWritableAs(string filePath, string contentExtension) =>
         string.Equals(

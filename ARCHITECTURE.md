@@ -879,7 +879,7 @@ The mtime restore runs after every write. The database row describes the source 
 
 A copy gets its library name last, so a kill before that leaves no unfinished file under it. It is first copied to `name.ext.temp`, an extension other tools ignore. Where a date or tags are to be written, the whole copy is then renamed to `.photocleaner-name.ext`, with the extension of its content. The run reserves and claims that name, as it does a library name. ExifTool picks the format to write by the extension. It refuses a HEIC named `.jpg`, and writes a NEF named `.temp` as a plain TIFF. `FileEnumerator` skips the `.photocleaner-` names with a warning, so no command takes one for a finished file.
 
-A move is one rename, since a temporary name could strand the only copy. `MediaUtilities.TryRename()` calls the rename of the system, which replaces the claimed name and never copies. Only its refusal shows that the names are on different volumes, since two mounts of one disk refuse a rename as well. The file is then copied, flushed, and renamed, and the source is deleted last. Where the source cannot be deleted, the library file stays like any moved file, with its writes, its row, and its claims. The file is counted Failed, and an error names the source. Removing the library file instead could delete the only copy, if the source is lost in between. The metadata writes follow the move in both cases, so a kill can leave a moved file without them. They are made in place, except where the extension stands for another format than the content. ExifTool refuses such a file, so `ImportTask.WriteThroughCopyAsync()` writes to a hidden copy and renames it over the file.
+A move is one rename, since a temporary name could strand the only copy. `MediaUtilities.TryRename()` calls the rename of the system, which replaces the claimed name and never copies. Only its refusal shows that the names are on different volumes, since two mounts of one disk refuse a rename as well. The file is then copied, flushed, and renamed, and the source is deleted last. Where the source cannot be deleted, the library file stays like any moved file, with its writes, its row, and its claims. The file is counted Failed, and an error names the source. Removing the library file instead could delete the only copy, if the source is lost in between. The metadata writes follow the move in both cases, so a kill can leave a moved file without them. Most are made in place. An MKV, and a file whose extension stands for another format than its content, go through `ImportTask.WriteThroughCopyAsync()`. It writes to a hidden copy and renames that over the file.
 
 `File.Copy` takes no token, so it runs on a pool thread and the kill token abandons it. It stays in use because it clones the file where the volume can. On Windows an abandoned copy holds its temporary file open, so that file can stay.
 
@@ -899,17 +899,17 @@ flowchart TD
   copy -->|"kill"| killed
   killed --> exitError
   ioCatch --> failed(["Counted Failed"])
-  move --> mkvQ{"Detected type MKV?"}
+  move --> nameQ{"A date or tags to write, to an MKV or under an extension of another format?"}
+  nameQ -->|"yes"| through["ImportTask.WriteThroughCopyAsync(): make the writes below on a hidden copy, then rename it over the file"]
+  through --> mkvQ{"Detected type MKV?"}
+  nameQ -->|"no"| mkvQ
   copy --> stage["With a date or tags to write, rename to MediaUtilities.StagedFileName, with the extension of the content"]
   stage --> mkvQ
-  mkvQ -->|"yes"| mkvW["ImportTask.WriteMkvMetadataAsync(): write any date and tags together, on a copy under --move"]
+  mkvQ -->|"yes"| mkvW["ImportTask.WriteMkvMetadataAsync(): write any date and tags together"]
   mkvW --> mkvOk{"ImportTask.ReportWrite(): MKV write succeeded, or nothing to write?"}
   mkvOk -->|"yes"| mtime
   mkvOk -->|"no"| writeMvQ
-  mkvQ -->|"no"| nameQ{"--move, a write to make, and an extension of another format?"}
-  nameQ -->|"yes"| through["ImportTask.WriteThroughCopyAsync(): make the writes below on a hidden copy, then rename it over the file"]
-  through --> dateQ
-  nameQ -->|"no"| dateQ{"Given or inferred date, and writable type?"}
+  mkvQ -->|"no"| dateQ{"Given or inferred date, and writable type?"}
   dateQ -->|"yes"| dateW["MediaUtilities.TrySetCreateDateAsync(): write the created date"]
   dateW --> dateOk{"ImportTask.ReportWrite(): created-date write succeeded, not reported unchanged?"}
   dateQ -->|"no"| tagQ{"Any tags to apply?"}

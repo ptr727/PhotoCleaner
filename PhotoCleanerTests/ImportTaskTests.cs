@@ -3330,7 +3330,12 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
                 new()
             )
             {
-                ExifToolCommand = ExifToolStub(srcDir, "Error: stub write failure", 1),
+                // Damages its target first, as a write that is cut off can.
+                ExifToolCommand = TempDirectoryFixture.WriteExifToolStub(
+                    srcDir,
+                    "for last in \"$@\"; do :; done\necho damaged >> \"$last\"\n"
+                        + "echo 'Error: stub write failure' >&2\nexit 1\n"
+                ),
             };
             (int organized, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
                 [file],
