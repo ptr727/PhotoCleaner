@@ -576,6 +576,33 @@ internal sealed class ImportTask(
         }
         if (options.DryRun)
         {
+            // ExifTool cannot write to some damaged sidecars, and only a trial shows which.
+            if (
+                sourceSidecar is not null
+                && writesSidecar
+                && await MediaUtilities
+                    .TestExifToolWriteAsync(
+                        ExifToolCommand,
+                        sourceSidecar,
+                        SidecarOptions(
+                            sourceSidecar,
+                            true,
+                            sidecarDate,
+                            sidecarTags,
+                            sidecarMeta,
+                            meta
+                        ),
+                        killToken,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false)
+                    is { } trialFailure
+                && !AcceptSkippedWrites(file, sidecarTags, sidecarDate, trialFailure, trace)
+            )
+            {
+                return new(ImportResult.Failed, ReportReason.UnwritableType);
+            }
+
             trace.Sidecar = hasSidecar ? sidecarDest : null;
             trace.Output = finalDest;
             return new(ImportResult.Imported, ReportReason.New);
@@ -618,13 +645,11 @@ internal sealed class ImportTask(
                     .ConfigureAwait(false);
                 if (sidecarFailure is not null)
                 {
-                    ReportSkippedWrites(file, sidecarTags, sidecarDate, sidecarFailure);
-                    if (options.FailUnwritable)
+                    if (!AcceptSkippedWrites(file, sidecarTags, sidecarDate, sidecarFailure, trace))
                     {
                         return new(ImportResult.Failed, ReportReason.UnwritableType);
                     }
 
-                    _ = trace.Warnings.Add(ReportWarning.MetadataNotWritten);
                     if (sourceSidecar is null)
                     {
                         MediaUtilities.RemoveTemporaryFile(trace.Sidecar);
@@ -970,39 +995,54 @@ internal sealed class ImportTask(
             return null;
         }
 
-        // The first tags in a sidecar hide those in the media file.
-        bool isFirstTags = !Sidecar.HoldsTags(sidecarMetadata);
+        Action<ExifTool.Options> writeValues = SidecarOptions(
+            stagedSidecar,
+            sourceSidecar is not null,
+            createdDate,
+            tags,
+            sidecarMetadata,
+            mediaMetadata
+        );
         return await MediaUtilities
             .WriteExifToolAsync(
                 ExifToolCommand,
                 stagedSidecar,
-                exifTool =>
-                {
-                    _ = exifTool.OverwriteOriginal();
-                    if (createdDate.Length > 0)
-                    {
-                        MediaUtilities.CreateDateOptions(
-                            createdDate,
-                            stagedSidecar,
-                            replace: sourceSidecar is not null
-                        )(exifTool);
-                    }
-                    if (tags.Length > 0)
-                    {
-                        MediaUtilities.AddTags(
-                            exifTool,
-                            tags,
-                            isFirstTags ? mediaMetadata : sidecarMetadata,
-                            isFirstTags
-                        );
-                    }
-                },
+                exifTool => writeValues(exifTool.OverwriteOriginal()),
                 true,
                 killToken,
                 cancellationToken
             )
             .ConfigureAwait(false);
     }
+
+    private static Action<ExifTool.Options> SidecarOptions(
+        string sidecar,
+        bool replacesDate,
+        string createdDate,
+        string[] tags,
+        ExifToolJson? sidecarMetadata,
+        ExifToolJson? mediaMetadata
+    ) =>
+        exifTool =>
+        {
+            if (createdDate.Length > 0)
+            {
+                MediaUtilities.CreateDateOptions(createdDate, sidecar, replace: replacesDate)(
+                    exifTool
+                );
+            }
+            if (tags.Length > 0)
+            {
+                // The first tags in a sidecar hide those in the media file.
+                bool isFirstTags = !Sidecar.HoldsTags(sidecarMetadata);
+                MediaUtilities.AddTags(
+                    exifTool,
+                    tags,
+                    isFirstTags ? mediaMetadata : sidecarMetadata,
+                    isFirstTags
+                );
+            }
+        };
 
     private static Task FlushAsync(string? path, CancellationToken killToken) =>
         path is null
@@ -1584,12 +1624,15 @@ internal sealed class ImportTask(
             : $"{tagList} and {date}";
     }
 
-    private void ReportSkippedWrites(
+    // Returns false when --failunwritable makes the loss a failure of the file.
+    private bool AcceptSkippedWrites(
         string file,
         string[] tags,
         string createdDate,
-        string failure
-    ) =>
+        string failure,
+        FileTrace trace
+    )
+    {
         Log.Write(
             options.FailUnwritable ? LogEventLevel.Error : LogEventLevel.Warning,
             options.FailUnwritable
@@ -1599,6 +1642,14 @@ internal sealed class ImportTask(
             DescribeValues(tags, createdDate),
             failure
         );
+        if (options.FailUnwritable)
+        {
+            return false;
+        }
+
+        _ = trace.Warnings.Add(ReportWarning.MetadataNotWritten);
+        return true;
+    }
 
     // A copy is removed, so the untouched source imports cleanly on the next run.
     // Returns false when the copy stays, and a copy gone with its folder counts as removed.

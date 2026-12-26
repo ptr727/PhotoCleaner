@@ -817,7 +817,7 @@ A claim waiter blocks until the owner finishes, then loops if the owner freed th
 
 #### Import Destination
 
-The folder date comes from `--date`, else the inferred path date, else the parsed metadata date, else `DateTime.MinValue`. The date of a sidecar beside the source comes ahead of the one in the media file. A dry run ends here, before any file or database write.
+The folder date comes from `--date`, else the inferred path date, else the parsed metadata date, else `DateTime.MinValue`. The date of a sidecar beside the source comes ahead of the one in the media file. A dry run ends here, before any file or database write. Where values go to a sidecar the source already has, `MediaUtilities.TestExifToolWriteAsync()` first tries the write with standard output as its target. ExifTool can write to some files that it cannot read as XMP, so only a trial shows which damaged sidecar fails.
 
 ```mermaid
 flowchart TD
@@ -848,7 +848,9 @@ flowchart TD
   libRow --> libSkipped(["Counted Skipped"])
   libQ -->|"no"| unique["ImportTask.ReserveDestination(): add _1, _2 when the name exists in any case or a file in this run holds it"]
   unique --> dryQ{"--dryrun?"}
-  dryQ -->|"yes"| dryImported(["Counted Imported, nothing written"])
+  dryQ -->|"yes"| dryTrial{"Values go to a sidecar of the source, and MediaUtilities.TestExifToolWriteAsync() fails, with --failunwritable?"}
+  dryTrial -->|"yes"| dryFailed(["Counted Failed, nothing written"])
+  dryTrial -->|"no"| dryImported(["Counted Imported, nothing written"])
   dryQ -->|"no"| next(["Continues in Import Copy and Writes"])
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```

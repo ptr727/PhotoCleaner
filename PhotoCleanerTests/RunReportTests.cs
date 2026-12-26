@@ -302,6 +302,46 @@ public sealed class RunReportTests(TempDirectoryFixture fixture)
         Text(entry, "sha1").Should().Be(await Sha1Async(source));
     }
 
+    // ExifTool reads neither of the last two as XMP, but can still write to them.
+    [Theory]
+    [InlineData("<broken", false, "Imported New", "MetadataNotWritten")]
+    [InlineData("<broken", true, "Failed UnwritableType", null)]
+    [InlineData("", true, "Imported New", null)]
+    [InlineData("<?xml version='1.0'?><a><b/></a>", true, "Imported New", null)]
+    public async Task Import_DamagedSidecar_DryRunReportsWhatTheImportDoes(
+        string content,
+        bool failUnwritable,
+        string verdict,
+        string? warning
+    )
+    {
+        string source = Add(TempDirectoryFixture.AviFile, "clip.avi");
+        await File.WriteAllTextAsync(source + ".xmp", content, Token);
+        string[] options = ["--date=1995", "--tags", "trip"];
+        if (failUnwritable)
+        {
+            options = [.. options, "--failunwritable"];
+        }
+
+        (int dryExitCode, JsonElement dryReport) = await ImportAsync([.. options, "--dryrun"]);
+
+        JsonElement dry = Entry(dryReport, "clip.avi");
+        Verdict(dry).Should().Be(verdict);
+        Warnings(dry).Should().Equal(warning is null ? [] : [warning]);
+        Directory.GetFiles(Media).Should().BeEquivalentTo([source, source + ".xmp"]);
+        (await File.ReadAllTextAsync(source + ".xmp", Token)).Should().Be(content);
+        Directory.Exists(Library).Should().BeFalse();
+
+        (int exitCode, JsonElement report) = await ImportAsync(options);
+
+        JsonElement real = Entry(report, "clip.avi");
+        dryExitCode.Should().Be(exitCode);
+        Verdict(dry).Should().Be(Verdict(real));
+        Warnings(dry).Should().Equal(Warnings(real));
+        Text(dry, "output").Should().Be(Text(real, "output"));
+        Text(dry, "sidecar").Should().Be(Text(real, "sidecar"));
+    }
+
     [Fact]
     public async Task Import_BlockedLibraryFolder_ReportsTheFailedTransfer()
     {

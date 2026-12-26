@@ -439,6 +439,33 @@ internal static partial class MediaUtilities
         }
     }
 
+    // Returns why ExifTool cannot write to the file, or null when it can, and changes nothing on disk.
+    internal static async Task<string?> TestExifToolWriteAsync(
+        string exifTool,
+        string filePath,
+        Action<ExifTool.Options> options,
+        CancellationToken killToken,
+        CancellationToken cancellationToken
+    )
+    {
+        BufferedCommandResult result = await ToolRunner
+            .RunAsync(
+                ExifTool
+                    .Builder.Create(exifTool)
+                    .Options(exifToolOptions => options(exifToolOptions.WriteToStandardOutput()))
+                    .TargetFile(filePath)
+                    .Build(),
+                killToken,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+
+        // Standard output holds the written file here, so only standard error can name a failure.
+        return IsWriteFailure(result.ExitCode, string.Empty, result.StandardError)
+            ? $"exit {result.ExitCode}: {result.StandardError.Trim()}"
+            : null;
+    }
+
     internal static void SetReadOnly(string path, bool readOnly)
     {
         FileAttributes attributes = File.GetAttributes(path);

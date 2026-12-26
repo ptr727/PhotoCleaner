@@ -893,7 +893,8 @@ directories to `outpath/date/filename`:
    iterates `--outpath` and deletes empty child subdirectories deepest-first. The target
    root itself is never deleted.
 
-Run with `--dryrun` to preview the planned operations without touching the file system.
+Run with `--dryrun` to preview the planned operations without touching the file system. It tries each write
+to an existing sidecar without saving it, so a damaged one is reported as the real import reports it.
 
 ## Trash Flow
 
