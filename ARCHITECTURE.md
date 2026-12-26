@@ -871,7 +871,7 @@ An MKV takes its date and tags in one `MkvMetadata` write. `mkvpropedit` replace
 
 For any other type, a `--date` write replaces the date the file holds. `MediaUtilities.CreateDateOptions()` first clears the tags in `s_clearDateTags`, with their offsets and sub-seconds, in every group ExifTool can write. Otherwise an XMP, IPTC, or Apple `CreationDate` tag could keep the old date, and a reader may prefer that tag. In a video, `ModifyDate`, `TrackCreateDate`, and `MediaCreateDate` are set to the new date, or cleared for a date up to 1970-01-01. The modified dates of an image, the `TrackModifyDate` and `MediaModifyDate` of a video, and the GPS times stay. Import picks the tags by the detected type, since ExifTool writes image tags to a video named `.heic` without an error. A `--datepath` write clears nothing apart from the QuickTime dates of an old video date, since it runs only where no date parses.
 
-For those types the created-date write runs before the tag write, and `MediaUtilities.RefreshIptcDigestAsync()` runs after both. Either write can change the IPTC block, and a reader prefers IPTC to XMP while the stored digest does not match it. ExifTool pads the block of a TIFF or DNG after it computes a `new` digest. The refresh is therefore a write of its own, and it copies `CurrentIPTCDigest`. A digest that was stale before a `--date` write without tags stays stale, since the newer keywords are then still in IPTC alone.
+For those types the created-date write runs before the tag write, and `MediaUtilities.RefreshIptcDigestAsync()` runs after both. Either write can change the IPTC block, and a reader prefers IPTC to XMP while the stored digest does not match it. ExifTool pads the block of a TIFF or DNG after it computes a `new` digest. The refresh is therefore a write of its own, and it copies `CurrentIPTCDigest`. A digest that was stale before stays stale, as ExifTool's own MWG writes leave it. Refreshing it would hide every IPTC value that is newer than its XMP copy. `AddTags()` puts a `TagsList` in front of the hidden `XMP:Subject` there.
 
 The mtime restore runs after every write. The database row describes the source path and its hashes, not the destination.
 
@@ -915,7 +915,7 @@ flowchart TD
   tagOk -->|"no"| writeMvQ
   writeMvQ -->|"no"| rollback["ImportTask.RemoveCopy(): undo the copy"]
   writeMvQ -->|"yes, keep the moved file"| mtime
-  tagQ -->|"no"| digestQ{"Stored IPTC digest, and either tags written or a matching digest before --date?"}
+  tagQ -->|"no"| digestQ{"A date or tags written, and the stored IPTC digest matched before?"}
   tagOk -->|"yes"| digestQ
   digestQ -->|"yes"| digestW["MediaUtilities.RefreshIptcDigestAsync(): match the digest to the IPTC block"]
   digestW --> digestOk{"ImportTask.ReportWrite(): digest write succeeded?"}

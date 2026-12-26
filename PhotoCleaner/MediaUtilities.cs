@@ -518,7 +518,6 @@ internal static partial class MediaUtilities
     // Immich shows one tag field alone, so each field that can hide XMP:Subject gets the tags too.
     // The order it uses is TagsList, HierarchicalSubject, then the keywords by the MWG rules.
     // A new sidecar holds none of the older tags yet, so it takes a copy of them.
-    // The caller refreshes a stored IPTC digest afterwards, which makes a reader prefer XMP:Subject.
     internal static void AddTags(
         ExifTool.Options options,
         string[] tags,
@@ -536,17 +535,13 @@ internal static partial class MediaUtilities
             ?? HeldValues(metadata?.RIFFKeywords)
             ?? HeldValues(metadata?.XMPKeywords)
             ?? [];
-        // IPTC changed after XMP where the digest is stale, so its keywords join the subjects.
         string[] olderTags =
             readsIptcFirst && iptcKeywords is not null
-                ? [.. iptcKeywords, .. subject ?? []]
+                ? [.. iptcKeywords.Select(keyword => RecoverCutKeyword(keyword, subject))]
                 : subject ?? keywords;
 
         // A first XMP:Subject hides the keywords stored elsewhere, so it takes them along.
-        AddSubjects(
-            options,
-            subject is null || isNewSidecar || readsIptcFirst ? [.. olderTags, .. tags] : tags
-        );
+        AddSubjects(options, subject is null || isNewSidecar ? [.. olderTags, .. tags] : tags);
 
         if (hierarchy is not null)
         {
@@ -560,6 +555,12 @@ internal static partial class MediaUtilities
         if (tagsList is not null)
         {
             AddListValues(options, "XMP:TagsList", isNewSidecar ? [.. tagsList, .. tags] : tags);
+        }
+        else if (readsIptcFirst && hierarchy is null)
+        {
+            // The stale digest stays, since the other IPTC fields can be newer than their XMP copies too.
+            // It hides XMP:Subject, and IPTC cannot hold every tag, so TagsList goes in front of both.
+            AddListValues(options, "XMP:TagsList", [.. olderTags, .. tags]);
         }
         // PhotoPrism reads its keywords from IPTC alone, and a sidecar holds no IPTC.
         if (iptcKeywords is not null && !isNewSidecar)
@@ -575,9 +576,18 @@ internal static partial class MediaUtilities
         (isUtf8 || Ascii.IsValid(tag))
         && Encoding.UTF8.GetByteCount(tag) <= MaximumIptcKeywordBytes;
 
+    // A keyword cut to the limit still has its whole text in XMP:Subject.
+    private static string RecoverCutKeyword(string keyword, string[]? subjects) =>
+        Encoding.UTF8.GetByteCount(keyword) == MaximumIptcKeywordBytes
+            ? subjects?.FirstOrDefault(subject =>
+                subject.StartsWith(keyword, StringComparison.Ordinal)
+            )
+                ?? keyword
+            : keyword;
+
     // Any IPTC change makes a stored digest stale, and a reader then prefers IPTC to XMP.
     // ExifTool's own "new" value does not match in a TIFF or DNG, where it pads the block afterwards.
-    // So this is a write of its own, and it changes nothing in a file without both digests.
+    // So this is a write of its own, and it changes nothing once the file holds no IPTC.
     internal static Task<string?> RefreshIptcDigestAsync(
         string exifTool,
         string filePath,

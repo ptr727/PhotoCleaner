@@ -1624,9 +1624,9 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         "-IPTCDigest=00000000000000000000000000000000"
     )]
     [InlineData(
-        "Old,Other,New,A/B",
+        "Old,New,A/B",
         "-IPTC:Keywords=Old",
-        "-XMP:Subject=Other",
+        "-XMP:Subject=Stale",
         "-IPTCDigest=00000000000000000000000000000000"
     )]
     [InlineData(
@@ -1662,13 +1662,22 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             (await GetShownTagsAsync(dest)).Should().Equal(expected.Split(','));
             string[] subjects = await GetXmpSubjectAsync(dest);
             subjects.Should().Contain(["New", "A/B"]).And.OnlyHaveUniqueItems();
+            const string Stale = "00000000000000000000000000000000";
+            bool wasStale = existing.Contains($"-IPTCDigest={Stale}");
             bool hadTagsList = existing.Any(tag =>
                 tag.StartsWith("-XMP:TagsList", StringComparison.Ordinal)
             );
-            ((await ReadTagAsync(dest, "XMP:TagsList")).Length > 0).Should().Be(hadTagsList);
+            ((await ReadTagAsync(dest, "XMP:TagsList")).Length > 0)
+                .Should()
+                .Be(hadTagsList || wasStale);
             (await ReadTagAsync(dest, "IPTCDigest"))
                 .Should()
-                .BeOneOf(string.Empty, await ReadTagAsync(dest, "CurrentIPTCDigest"));
+                .Be(
+                    wasStale ? Stale
+                    : existing.Contains("-IPTCDigest=new")
+                        ? await ReadTagAsync(dest, "CurrentIPTCDigest")
+                    : string.Empty
+                );
         }
         finally
         {
@@ -1758,9 +1767,14 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
     }
 
-    // A refreshed digest would hide the newer IPTC keywords, which a date alone moves nowhere.
-    [Fact]
-    public async Task ExecuteAsync_DateAlone_LeavesAStaleDigestStale()
+    // A refreshed digest would hide the newer IPTC values.
+    [Theory]
+    [InlineData(null, "Newer")]
+    [InlineData("New", "Newer,New")]
+    public async Task ExecuteAsync_StaleDigest_KeepsTheNewerIptcValues(
+        string? tags,
+        string expected
+    )
     {
         string srcDir = TempDir();
         string outDir = TempDir();
@@ -1771,7 +1785,9 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
             await TempDirectoryFixture.TagAsync(
                 jpg,
                 "-IPTC:Keywords=Newer",
+                "-IPTC:Caption-Abstract=Newer caption",
                 "-IPTC:DateCreated=2001:02:03",
+                "-XMP:Description=Old caption",
                 "-XMP:Subject=Old",
                 "-IPTCDigest=00000000000000000000000000000000"
             );
@@ -1781,11 +1797,12 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
                 jpg,
                 srcDir,
                 outDir,
-                null,
+                tags,
                 new DateTime(2024, 6, 15)
             );
 
-            (await GetShownTagsAsync(dest)).Should().Equal("Newer");
+            (await GetShownTagsAsync(dest)).Should().Equal(expected.Split(','));
+            (await ReadTagAsync(dest, "MWG:Description")).Should().Be("Newer caption");
         }
         finally
         {

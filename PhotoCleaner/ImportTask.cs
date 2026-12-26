@@ -1140,12 +1140,10 @@ internal sealed class ImportTask(
             return "tags";
         }
 
-        // A date alone moves no keywords to XMP, so a digest that was stale before has to stay so.
-        bool refreshesDigest =
-            metadata?.HasIptcDigest == true
-            && (tags.Length > 0 || (options.Date is not null && !metadata.IsIptcDigestStale));
+        // Refreshing a digest that was stale before would hide IPTC values newer than their XMP copies.
         return
-            refreshesDigest
+            (createdDate.Length > 0 || tags.Length > 0)
+            && metadata?.IsIptcDigestCurrent == true
             && !ReportWrite(
                 await MediaUtilities
                     .RefreshIptcDigestAsync(ExifToolCommand, destFile, killToken, cancellationToken)
