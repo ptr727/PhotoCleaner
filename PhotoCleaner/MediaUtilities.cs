@@ -80,6 +80,25 @@ internal static partial class MediaUtilities
     internal static bool IsClearedDateTag(string name) =>
         s_clearDateTags.Contains(name, StringComparer.OrdinalIgnoreCase);
 
+    // ExifTool refuses a file named for another format, or writes a RAW type as the wrong one.
+    // The QuickTime types, HEIC included, share one, and only a different format costs a copy under --move.
+    internal static bool IsWritableAs(string filePath, string contentExtension) =>
+        string.Equals(
+            WrittenFormat(Path.GetExtension(filePath)),
+            WrittenFormat(contentExtension),
+            StringComparison.OrdinalIgnoreCase
+        );
+
+    private static string WrittenFormat(string extension) =>
+        extension.ToLowerInvariant() switch
+        {
+            ".jpeg" => ".jpg",
+            ".tiff" => ".tif",
+            ".heic" or ".heif" => ".mov",
+            _ when s_quicktimeExtensions.Contains(extension) => ".mov",
+            _ => extension,
+        };
+
     // Follows each platform's default file system, where Windows and macOS ignore case.
     internal static StringComparer PathComparer { get; } =
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()

@@ -879,7 +879,8 @@ directories to `outpath/date/filename`:
 5. **Copy or move**: by default files are copied and the source is preserved. Pass `--move`
    to remove the source file after a successful copy. The library name has a lowercase extension,
    so `IMG_0001.JPG` lands as `IMG_0001.jpg`. The rest of the source name is kept, and only the
-   last extension changes. Existing library files are not renamed.
+   last extension changes. Existing library files are not renamed. An extension that does not match
+   the content stays, and the file still takes its date and tags. `process` corrects the extension.
 6. **Tagging**: `--tagpath` splits the source sub-directory path relative to `--path` into
    tokens and writes each as an `XMP:Subject` tag. Other [tag fields](#tag-fields) can get it too. An MKV takes keywords instead. `--tags` applies explicit comma-separated
    tags to every file. A type that holds no tags gets them in an [XMP sidecar](#xmp-sidecars). Both can be combined, and tags are merged and deduplicated. Applied after

@@ -411,6 +411,20 @@ public sealed class TempDirectoryFixture : IAsyncLifetime
     internal static Task TagAsync(string path, params string[] arguments) =>
         RunExiftoolAsync(["-overwrite_original", .. arguments, path]);
 
+    // A red image of 64 pixels each way from heif-enc, since FFmpeg writes no HEIC.
+    // ExifTool writes no image tags to a video that only has the brand of one.
+    internal static byte[] HeicImage { get; } =
+        Convert.FromBase64String(
+            "AAAAHGZ0eXBoZWljAAAAAG1pZjFoZWljbWlhZgAAAVZtZXRhAAAAAAAAACFoZGxyAAAAAAAAAABw"
+                + "aWN0AAAAAAAAAAAAAAAAAAAAACJpbG9jAAAAAERAAAEAAQAAAAABegABAAAAAAAAAB0AAAAjaWlu"
+                + "ZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAA5waXRtAAAAAAABAAAA1mlwcnAAAAC3aXBj"
+                + "bwAAAHhodmNDAQNwAAAAkAAAAAAAHvAA/P34+AAADwNgAAEAGEABDAH//wNwAAADAJAAAAMAAAMA"
+                + "HroCQGEAAQArQgEBA3AAAAMAkAAAAwAAAwAeoCCBBZbqSSmubgIaDAgAAAMAyAAAAwAIQGIAAQAH"
+                + "RAHBcrAiQAAAABNjb2xybmNseAABAA0ABoAAAAAUaXNwZQAAAAAAAABAAAAAQAAAABBwaXhpAAAA"
+                + "AAMICAgAAAAXaXBtYQAAAAAAAAABAAEEgQIDBAAAACVtZGF0AAAAGSgBrxOA5qhw0//+JpR//Trn"
+                + "h+nl0tJ5v3w="
+        );
+
     // Only a video container takes a ContentIdentifier here, so a tagged video becomes the still.
     // The major brand at offset 8 is what makes ExifTool report HEIC.
     internal static async Task SetHeicBrandAsync(string path)
