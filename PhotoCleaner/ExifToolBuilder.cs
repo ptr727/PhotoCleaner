@@ -14,7 +14,9 @@ internal static class ExifTool
         // Names each copy of a tag that a file holds more than once, and the one a reader sees has no copy number.
         public Options GroupNamesWithCopies() => Add("-groupNames1:4");
 
-        public Options Json() => Add("-json");
+        // Without quotes a tag that is exactly True or False comes back in lowercase.
+        // ExifTool quotes the values of a list from 13.00, and an older version ignores what it does not know.
+        public Options Json() => Add("-json").Api("StructFormat=JSONQ");
 
         public Options Duplicates() => Add("-duplicates");
 
