@@ -5483,6 +5483,31 @@ public sealed class ImportCopyAndMoveTests : IDisposable
         return sourceDeleted;
     }
 
+    [Fact]
+    public async Task MoveIntoPlaceAsync_NameTakenDuringTheCopy_ReturnsTheNameTheFileGot()
+    {
+        string source = OtherVolumeSource();
+        await File.WriteAllTextAsync(source, "media", TestContext.Current.CancellationToken);
+        string next = Path.Combine(_workDir, "next.mp4");
+        int claims = 0;
+
+        (string destFile, bool sourceDeleted) = await ImportTask.MoveIntoPlaceAsync(
+            source,
+            Dest,
+            new FileTrace(source),
+            name => NameClaim.TryTake(++claims == 1 ? name : next, false)!,
+            CancellationToken.None
+        );
+
+        claims.Should().Be(2);
+        destFile.Should().Be(next);
+        sourceDeleted.Should().BeTrue();
+        (await File.ReadAllTextAsync(next, TestContext.Current.CancellationToken))
+            .Should()
+            .Be("media");
+        File.Exists(Dest).Should().BeFalse();
+    }
+
     private string OtherVolumeSource()
     {
         _otherDir = CreateOtherVolumeDir(_workDir);

@@ -41,7 +41,8 @@ internal sealed class NameClaim : IDisposable
         for (int number = 1; ; number++)
         {
             // A sidecar left under the name would follow the new file.
-            if (Sidecar.Find(file) is null)
+            string? sidecar = Sidecar.Find(file);
+            if (sidecar is null)
             {
                 using NameClaim? claim = TryTake(file, false);
                 if (claim is not null)
@@ -49,6 +50,14 @@ internal sealed class NameClaim : IDisposable
                     claim.Keep();
                     return file;
                 }
+            }
+            foreach (string? holder in new[] { file, sidecar }.Where(File.Exists))
+            {
+                Log.Warning(
+                    "Leaving '{FilePath}', which another run is writing or a stopped run left behind. "
+                        + "Delete it once no other run is active",
+                    holder
+                );
             }
             file = $"{requestedFile}_{number}";
         }

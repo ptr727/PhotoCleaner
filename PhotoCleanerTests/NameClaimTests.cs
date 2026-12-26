@@ -238,14 +238,7 @@ public sealed class NameClaimTests(TempDirectoryFixture media)
                 "clip.avi.bak.xmp"
             );
         (await File.ReadAllTextAsync(At(taken), Token)).Should().Be(Other);
-        sink.Events.Should()
-            .ContainSingle(logEvent =>
-                logEvent.Level == LogEventLevel.Warning
-                && logEvent.MessageTemplate.Text.StartsWith(
-                    "Leaving '{FilePath}', which another run",
-                    StringComparison.Ordinal
-                )
-            );
+        WarnedFiles(sink, "Leaving '{FilePath}', which another run").Should().Equal(At(taken));
     }
 
     [Fact]
@@ -406,13 +399,13 @@ public sealed class NameClaimTests(TempDirectoryFixture media)
     }
 
     private static IEnumerable<string?> EmptyFileWarnings(CapturingSink sink) =>
+        WarnedFiles(sink, "Leaving the empty file ");
+
+    private static IEnumerable<string?> WarnedFiles(CapturingSink sink, string message) =>
         sink
             .Events.Where(logEvent =>
                 logEvent.Level == LogEventLevel.Warning
-                && logEvent.MessageTemplate.Text.StartsWith(
-                    "Leaving the empty file ",
-                    StringComparison.Ordinal
-                )
+                && logEvent.MessageTemplate.Text.StartsWith(message, StringComparison.Ordinal)
             )
             .Select(logEvent => (logEvent.Properties["FilePath"] as ScalarValue)?.Value as string);
 

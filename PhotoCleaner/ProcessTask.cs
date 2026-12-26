@@ -898,18 +898,10 @@ internal sealed class ProcessTask(
 
         DateTime sourceLastWriteTimeUtc = fileInfo.LastWriteTimeUtc;
 
-        string requestedTempFile = Path.ChangeExtension(fileInfo.FullName, ".temp");
-        string tempFile = NameClaim.CreateTemporary(requestedTempFile);
+        string tempFile = NameClaim.CreateTemporary(
+            Path.ChangeExtension(fileInfo.FullName, ".temp")
+        );
         string tempSidecar = Sidecar.NameFor(tempFile);
-        if (!string.Equals(tempFile, requestedTempFile, StringComparison.Ordinal))
-        {
-            Log.Warning(
-                "Leaving '{FilePath}', which another run is writing or a stopped run left behind. "
-                    + "Delete it once no other run is active",
-                requestedTempFile
-            );
-        }
-
         bool isPlaced = false;
         try
         {

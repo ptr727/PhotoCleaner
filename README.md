@@ -465,9 +465,9 @@ the source needs no date or tags written, the next run compares it with the libr
 its name. It skips the source when one is an exact copy. A source that needs them is added again
 with a `_1` suffix.
 `import` and `process` can leave an unfinished file whose name ends in `.temp`, or in `.temp_` and a
-number. `import` can also leave one whose name starts with `.photocleaner-`. Every command skips
-these files and none deletes them, since another run could still be writing one. Delete them once no
-other run is active. With `--move` the date and the tags are written after the move, so a kill can
+number. A sidecar can stay beside it, with `.xmp` after that name. `import` can also leave a file
+whose name starts with `.photocleaner-`. Every command skips these files and none deletes them,
+since another run could still be writing one. Delete them once no other run is active. With `--move` the date and the tags are written after the move, so a kill can
 leave the file without them. A source on another volume is deleted only once its whole copy has its
 final name. When that source cannot be deleted, both files stay, the file is counted as failed, and
 the log names the source. Delete that source by hand before the next run. Otherwise a run with `--db`
