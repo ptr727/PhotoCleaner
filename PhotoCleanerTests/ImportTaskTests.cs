@@ -40,10 +40,12 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         string? path = null,
         FileInfo? dbFile = null,
         bool failUnwritable = false,
-        DateTime? date = null
+        DateTime? date = null,
+        FileInfo? report = null
     ) =>
         new()
         {
+            Report = report,
             Path = new DirectoryInfo(path ?? Path.GetTempPath()),
             Threads = threads,
             DryRun = dryRun,
@@ -3302,6 +3304,62 @@ public sealed class ImportTaskTests(TempDirectoryFixture fixture)
         }
         finally
         {
+            TempDirectoryFixture.DeleteWorkDir(srcDir);
+            TempDirectoryFixture.DeleteWorkDir(outDir);
+        }
+    }
+
+    // The date lands on the copy, which is dropped with it when the tags then fail.
+    [Fact]
+    public async Task ExecuteAsync_TagWriteFailsAfterTheDateOnMove_NamesAllMetadata()
+    {
+        string srcDir = TempDir();
+        string outDir = TempDir();
+        CapturingSink sink = new();
+        ILogger savedLogger = Log.Logger;
+        try
+        {
+            string file = Path.Combine(srcDir, "photo.jpg");
+            File.Copy(fixture.SourceFile(TempDirectoryFixture.SmallPngFile), file);
+            string stub = TempDirectoryFixture.WriteExifToolStub(
+                srcDir,
+                "case \"$*\" in *Subject*) echo 'Error: stub write failure' >&2; exit 1;; esac\n"
+                    + "exec exiftool \"$@\"\n"
+            );
+            Log.Logger = new LoggerConfiguration().WriteTo.Sink(sink).CreateLogger();
+
+            ImportTask task = new(
+                CreateOptions(outDir, tags: "New", date: new DateTime(2024, 6, 15), move: true),
+                database: null,
+                skipDatabase: null,
+                trashDatabase: null,
+                new()
+            )
+            {
+                ExifToolCommand = stub,
+            };
+            (_, _, _, _, _, _, int failed, _) = await task.ExecuteAsync(
+                [file],
+                new DirectoryInfo(srcDir),
+                TestContext.Current.CancellationToken
+            );
+
+            failed.Should().Be(1);
+            sink.Events.Select(logEvent => logEvent.RenderMessage())
+                .Should()
+                .ContainSingle(message => message.Contains("after the failed"))
+                .Which.Should()
+                .Contain("failed \"metadata\" write");
+            ExifToolJson? kept = await MediaUtilities.GetExifToolJsonAsync(
+                Path.Combine(outDir, "2024-06", "photo.jpg"),
+                CancellationToken.None,
+                TestContext.Current.CancellationToken
+            );
+            kept!.GetDate().Should().NotBe(new DateTime(2024, 6, 15));
+        }
+        finally
+        {
+            Log.Logger = savedLogger;
             TempDirectoryFixture.DeleteWorkDir(srcDir);
             TempDirectoryFixture.DeleteWorkDir(outDir);
         }

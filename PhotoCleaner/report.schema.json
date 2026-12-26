@@ -16,7 +16,7 @@
       "description": "Version of this schema. A change that can break a reader raises the first number, and an addition raises the second.",
       "type": "string",
       "enum": [
-        "1.1"
+        "1.2"
       ]
     },
     "tool_version": {
@@ -291,6 +291,7 @@
               "NameTaken",
               "MetadataUnreadable",
               "MetadataNotWritten",
+              "ConflictingMetadata",
               "StreamLeftOut",
               "UnconfirmedLivePhoto",
               "LongLiveVideo",

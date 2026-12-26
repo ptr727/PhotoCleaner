@@ -724,6 +724,7 @@ internal sealed class ImportTask(
                     dateToWrite,
                     allTags,
                     meta,
+                    trace,
                     cancellationToken
                 );
             string? failedWrite =
@@ -868,7 +869,7 @@ internal sealed class ImportTask(
         return staged.MediaFile;
     }
 
-    // Returns the name of the write that failed, as WriteMetadataAsync does.
+    // Returns what is missing when a write failed, which is every value, since they share the copy.
     // A moved file can be the only copy, so it keeps its name until the written copy replaces it.
     private async Task<string?> WriteThroughCopyAsync(
         string sourceFile,
@@ -878,36 +879,37 @@ internal sealed class ImportTask(
         List<(string Key, Claim Claim)> claimed
     )
     {
+        const string What = "metadata";
         string? copy = null;
         bool isCleared = false;
         try
         {
             copy = await CopyToTemporaryAsync(destFile, destFile, killToken).ConfigureAwait(false);
             copy = StageForWrites(copy, destFile, detectedExtension, sourceFile, claimed);
-            string? failedWrite = await writeAsync(copy).ConfigureAwait(false);
-            if (failedWrite is null)
+            if (await writeAsync(copy).ConfigureAwait(false) is not null)
             {
-                // Windows neither replaces nor flushes a read-only file, and the copy has the mark too.
-                if (
-                    OperatingSystem.IsWindows()
-                    && File.GetAttributes(destFile).HasFlag(FileAttributes.ReadOnly)
-                )
-                {
-                    MediaUtilities.SetReadOnly(destFile, false);
-                    isCleared = true;
-                    MediaUtilities.SetReadOnly(copy, false);
-                }
-                await MediaUtilities
-                    .FlushAndRenameAsync(copy, destFile, killToken)
-                    .ConfigureAwait(false);
-                // Another process can hold the name from here on.
-                copy = null;
+                return What;
             }
-            return failedWrite;
+
+            // Windows neither replaces nor flushes a read-only file, and the copy has the mark too.
+            if (
+                OperatingSystem.IsWindows()
+                && File.GetAttributes(destFile).HasFlag(FileAttributes.ReadOnly)
+            )
+            {
+                MediaUtilities.SetReadOnly(destFile, false);
+                isCleared = true;
+                MediaUtilities.SetReadOnly(copy, false);
+            }
+            await MediaUtilities
+                .FlushAndRenameAsync(copy, destFile, killToken)
+                .ConfigureAwait(false);
+            // Another process can hold the name from here on.
+            copy = null;
+            return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            const string What = "metadata";
             _ = ReportWrite(ex.Message, What, sourceFile, destFile);
             return What;
         }
@@ -1205,6 +1207,7 @@ internal sealed class ImportTask(
         string createdDate,
         string[] tags,
         ExifToolJson? metadata,
+        FileTrace trace,
         CancellationToken cancellationToken
     )
     {
@@ -1224,16 +1227,23 @@ internal sealed class ImportTask(
         if (
             !string.IsNullOrEmpty(createdDate)
             && !ReportWrite(
-                await MediaUtilities
-                    .TrySetCreateDateAsync(
-                        createdDate,
+                await WriteMergingXmpAsync(
+                        () =>
+                            MediaUtilities.TrySetCreateDateAsync(
+                                createdDate,
+                                destFile,
+                                ExifToolCommand,
+                                true,
+                                killToken,
+                                cancellationToken,
+                                detectedExtension,
+                                replace: options.Date is not null
+                            ),
+                        sourceFile,
                         destFile,
-                        ExifToolCommand,
-                        true,
-                        killToken,
-                        cancellationToken,
-                        detectedExtension,
-                        replace: options.Date is not null
+                        metadata,
+                        trace,
+                        cancellationToken
                     )
                     .ConfigureAwait(false),
                 "created date",
@@ -1249,7 +1259,14 @@ internal sealed class ImportTask(
         if (
             tags.Length > 0
             && !ReportWrite(
-                await ApplyTagsAsync(tags, metadata, destFile, cancellationToken)
+                await WriteMergingXmpAsync(
+                        () => ApplyTagsAsync(tags, metadata, destFile, cancellationToken),
+                        sourceFile,
+                        destFile,
+                        metadata,
+                        trace,
+                        cancellationToken
+                    )
                     .ConfigureAwait(false),
                 "tags",
                 sourceFile,
@@ -1274,6 +1291,42 @@ internal sealed class ImportTask(
             )
             ? "IPTC digest"
             : null;
+    }
+
+    // ExifTool writes no XMP to a file that sets a property twice, as one with two XMP packets can.
+    private async Task<string?> WriteMergingXmpAsync(
+        Func<Task<string?>> write,
+        string sourceFile,
+        string destFile,
+        ExifToolJson? metadata,
+        FileTrace trace,
+        CancellationToken cancellationToken
+    )
+    {
+        string? failure = await write().ConfigureAwait(false);
+        if (failure is null || !MediaUtilities.IsDuplicateXmp(failure))
+        {
+            return failure;
+        }
+
+        (string? mergeFailure, string[] lost) = await MediaUtilities
+            .MergeXmpAsync(ExifToolCommand, destFile, metadata, killToken, cancellationToken)
+            .ConfigureAwait(false);
+        if (options.Date is not null)
+        {
+            // The date write that follows replaces these.
+            lost = [.. lost.Where(name => !MediaUtilities.IsClearedDateTag(name.Split(':')[^1]))];
+        }
+        if (lost.Length > 0)
+        {
+            Log.Warning(
+                "The XMP packets of '{SourcePath}' have different values for {Properties}, and merging them keeps only one of each",
+                sourceFile,
+                lost
+            );
+            _ = trace.Warnings.Add(ReportWarning.ConflictingMetadata);
+        }
+        return mergeFailure ?? await write().ConfigureAwait(false);
     }
 
     // The date and the tags go in one write, and the failure returns as for an ExifTool write.
