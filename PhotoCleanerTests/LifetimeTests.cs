@@ -209,7 +209,20 @@ public sealed class LifetimeTests : IDisposable
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
-    public async Task Lifetime_ExceptionDuringKill_WaitsForTheKillToFinish(int signals)
+    public async Task Lifetime_ExceptionDuringKill_WaitsForTheKillToFinish(int signals) =>
+        (await AbortDuringKillAsync(signals)).Should().Contain(StartupHook.KillFinished);
+
+    [Fact]
+    public async Task Lifetime_KillFailsAfterAnException_IsPrinted()
+    {
+        string log = await AbortDuringKillAsync(signals: 0);
+
+        log.Should().Contain(StartupHook.KillFinished);
+        log.Should().Contain("Killing the tools failed").And.Contain(StartupHook.KillFailure);
+    }
+
+    // Runs on every platform, since the hook makes the signals inside the app.
+    private async Task<string> AbortDuringKillAsync(int signals)
     {
         ProcessStartInfo start = new("dotnet", [AppPath, "--version"])
         {
@@ -224,7 +237,7 @@ public sealed class LifetimeTests : IDisposable
 
         app.ExitCode.Should().NotBe(ExitCode.Success);
         log.Should().Contain(StartupHook.Message);
-        log.Should().Contain(StartupHook.KillFinished);
+        return log;
     }
 
     [Fact]

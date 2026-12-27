@@ -152,8 +152,12 @@ internal sealed partial class Lifetime
         try
         {
             // The stopped run can continue on the cancelling thread, and it waits in Exit for this one.
-            _ = _kill.CancelAsync();
-            _ = _killDone.Wait(TimeSpan.FromSeconds(3));
+            Task kill = _kill.CancelAsync();
+            if (_killDone.Wait(TimeSpan.FromSeconds(3)))
+            {
+                // Throws what a kill threw, and returns at once when another caller started it.
+                _ = kill.Wait(TimeSpan.FromSeconds(3));
+            }
         }
         catch (Exception exception)
         {

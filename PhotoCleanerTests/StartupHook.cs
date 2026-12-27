@@ -7,6 +7,7 @@ internal static class StartupHook
 {
     internal const string ThrowDuringKillVariable = "PHOTOCLEANER_TEST_THROW_DURING_KILL";
     internal const string KillFinished = "Kill finished before the abort";
+    internal const string KillFailure = "Thrown by the kill";
     internal const string ThrowAfterVariable = "PHOTOCLEANER_TEST_THROW_AFTER";
     internal const string Message = "Thrown by the startup hook";
 
@@ -42,6 +43,7 @@ internal static class StartupHook
         thread.Start();
     }
 
+    // With no signal the exception itself starts the kill, and that kill fails.
     // Never returns, so the app's own Main does not start.
     private static void ThrowDuringKill(int signals)
     {
@@ -53,6 +55,10 @@ internal static class StartupHook
             killStarted.Set();
             Thread.Sleep(1000);
             killFinished.Set();
+            if (signals == 0)
+            {
+                throw new InvalidOperationException(KillFailure);
+            }
         });
 
         // Added after the handler under test, so it runs once that one has returned.
@@ -62,7 +68,10 @@ internal static class StartupHook
         {
             lifetime.OnSignal(new PosixSignalContext(PosixSignal.SIGINT));
         }
-        killStarted.Wait();
+        if (signals > 0)
+        {
+            killStarted.Wait();
+        }
         Thread thread = new(() => throw new InvalidOperationException(Message));
         thread.Start();
         Thread.Sleep(Timeout.Infinite);
