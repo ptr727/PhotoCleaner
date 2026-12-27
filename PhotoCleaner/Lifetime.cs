@@ -15,6 +15,7 @@ internal sealed partial class Lifetime
     private readonly CancellationTokenSource _stop = new();
     private readonly CancellationTokenSource _kill = new();
     private readonly ManualResetEventSlim _cleanupDone = new();
+    private readonly ManualResetEventSlim _killDone = new();
     private readonly PosixSignalRegistration[] _registrations;
     private int _stopCount;
     private int _killArmed;
@@ -28,6 +29,8 @@ internal sealed partial class Lifetime
     )]
     internal Lifetime()
     {
+        // Callbacks run last-registered first, so this one runs after the kill of every tool.
+        _ = _kill.Token.Register(_killDone.Set);
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
         _registrations =
@@ -77,7 +80,7 @@ internal sealed partial class Lifetime
         "CA1031:Do not catch general exception types",
         Justification = "An exception escaping a signal handler ends the process."
     )]
-    private void OnSignal(PosixSignalContext context)
+    internal void OnSignal(PosixSignalContext context)
     {
         try
         {
@@ -149,7 +152,8 @@ internal sealed partial class Lifetime
         try
         {
             // The stopped run can continue on the cancelling thread, and it waits in Exit for this one.
-            _ = _kill.CancelAsync().Wait(TimeSpan.FromSeconds(3));
+            _ = _kill.CancelAsync();
+            _ = _killDone.Wait(TimeSpan.FromSeconds(3));
         }
         catch (Exception exception)
         {

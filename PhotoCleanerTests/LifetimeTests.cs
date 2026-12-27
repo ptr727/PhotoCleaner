@@ -205,6 +205,28 @@ public sealed class LifetimeTests : IDisposable
         (await EndsAsync(child)).Should().BeTrue("the handler kills the whole tool tree");
     }
 
+    // One signal starts the kill from the timer at the kill bound, and the second starts it at once.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Lifetime_ExceptionDuringKill_WaitsForTheKillToFinish(int signals)
+    {
+        ProcessStartInfo start = new("dotnet", [AppPath, "--version"])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        start.Environment["DOTNET_STARTUP_HOOKS"] = typeof(StartupHook).Assembly.Location;
+        start.Environment[StartupHook.ThrowDuringKillVariable] = $"{signals}";
+
+        using Process app = Process.Start(start)!;
+        string log = await ReadToExitAsync(app);
+
+        app.ExitCode.Should().NotBe(ExitCode.Success);
+        log.Should().Contain(StartupHook.Message);
+        log.Should().Contain(StartupHook.KillFinished);
+    }
+
     [Fact]
     public async Task Main_FailureBeforeTheLogger_IsPrinted()
     {

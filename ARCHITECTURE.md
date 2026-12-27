@@ -69,7 +69,7 @@ PhotoCleaner is a .NET 11 console application that processes media files in prep
   - `LivePhotoCatalogTests.cs`: Live Photo pairing through the catalog and the catalog columns, needs ExifTool and FFmpeg
   - `CatalogSchemaTests.cs`: In-place schema upgrade and metadata mapping tests, need no external tools
   - `LifetimeTests.cs`: Signals the built app while a stub tool runs, and as PID 1 in the locally built image
-  - `StartupHook.cs`: Throws on a thread of the built app, for the unhandled exception test in `LifetimeTests.cs`
+  - `StartupHook.cs`: Throws on a thread of the built app, for the unhandled exception tests in `LifetimeTests.cs`
   - `ToolRunnerTests.cs`: How a child tool's exit reads with and without a stop
   - `ToolBuilderTests.cs`: The exact argument string each tool builder yields
   - `UnicodeNameTests.cs`: File names and tags outside the Windows code page in `import` and `process`, and the ExifTool argument file
@@ -203,7 +203,7 @@ flowchart TD
   classDef suspect stroke:#c00,stroke-width:2px,stroke-dasharray:5 3
 ```
 
-An exception outside CommandRunner.RunAsync, such as one while building the options, reaches the catch in Program.RunAsync, is logged, and exits 1. An exception on another thread reaches Lifetime's unhandled exception handler. That handler prints it to standard error, ends the child tools, and flushes the log. The runtime then aborts.
+An exception outside CommandRunner.RunAsync, such as one while building the options, reaches the catch in Program.RunAsync, is logged, and exits 1. An exception on another thread reaches Lifetime's unhandled exception handler. That handler prints it to standard error and ends the child tools. It waits up to 3 seconds for that, also where a stop already started it, and then flushes the log. The runtime then aborts.
 
 Lifetime handles SIGINT, SIGTERM, and SIGHUP, and Program sets ProcessTerminationTimeout to null to keep System.CommandLine's own handler off. The runtime leaves a SIGHUP ignored at start alone, as `nohup` sets it. A stop goes through these steps:
 
