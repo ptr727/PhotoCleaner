@@ -255,7 +255,7 @@ internal static partial class MediaUtilities
     private static string? s_imageHashFailure;
     private static readonly SemaphoreSlim s_imageHashProbe = new(1, 1);
 
-    // Fails with a clear message instead of cataloguing every file as having no image hash.
+    // Fails with a clear message instead of cataloging every file as having no image hash.
     internal static async Task EnsureImageHashSupportAsync(
         CancellationToken killToken,
         CancellationToken cancellationToken

@@ -117,7 +117,7 @@ image data costs extra I/O.
 - A null `content_identifier` or `image_hash` with `metadata_read = 1` means the tag is absent,
   which is normal for a format with no image hash.
 - ExifTool 12.63 or newer is required, the release that introduced `ImageDataHash`. An older
-  version fails the run with a message instead of cataloguing nothing.
+  version fails the run with a message instead of cataloging nothing.
 - Import dedup and the trash match use the image hash only with the opt-in `--imagehash`. Default runs match by whole-file hash.
 - An empty image hash is stored as null and never matches, so a format ExifTool cannot hash keeps whole-file matching.
 - A read-only open cannot upgrade a database in the old shape. Only the hash lookups work there.
