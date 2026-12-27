@@ -1285,7 +1285,7 @@ immich-go upload from-folder --server=https://your.immich.server \
 
 ## Questions or Issues
 
-Ask questions and report bugs in [GitHub Issues][issues-link].
+Report a bug in [GitHub Issues][issues-link]. This repository takes bug reports only. See [`CONTRIBUTING.md`][contributing] for what a report needs.
 
 ## Development Environment Setup
 
@@ -1413,6 +1413,7 @@ Licensed under the [MIT License][license]\
 
 <!-- Repo -->
 
+[contributing]: ./CONTRIBUTING.md
 [guide]: ./GUIDE.md
 [history]: ./HISTORY.md
 [license]: ./LICENSE
