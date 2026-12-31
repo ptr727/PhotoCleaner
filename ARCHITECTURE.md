@@ -210,6 +210,7 @@ Lifetime handles SIGINT, SIGTERM, and SIGHUP, and Program sets ProcessTerminatio
 - The first signal cancels the stop token. Each child tool then gets one SIGINT, and the command's cleanup runs once the tools end.
 - Five seconds later, or on a second signal, the kill token kills any tool still running. Cleanup still runs.
 - A third signal takes its default action and ends the process at once.
+- Outside Windows, a SIGHUP requests the stop but is not counted, so a closing terminal does not kill the tools.
 - Lifetime.Exit re-sends the first signal, so the process dies by it and a calling shell's loop stops. Where it cannot die by it, as PID 1 or on Windows, it exits 128 plus the signal number.
 
 As PID 1, as the container image's entrypoint runs it, the kernel drops a signal's default action. The third signal then does nothing, and only SIGKILL ends the process at once. The five seconds stay below the ten that `docker stop` waits before it sends one.
