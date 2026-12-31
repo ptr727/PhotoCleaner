@@ -88,12 +88,12 @@ public sealed class LifetimeTests : IDisposable
         using Process shell = StartApp(StopsOnInterrupt);
         (Task<string> output, int app, int tool) = await WaitForToolAsync(shell);
 
-        // One shell sends both, so no process start separates them.
+        // The kernel merges a second pending signal of the same number, so that pair needs a gap.
         (
             await RunAsync(
                 "bash",
                 "-c",
-                "kill -s \"$1\" \"$3\"; kill -s \"$2\" \"$3\"",
+                "kill -s \"$1\" \"$3\"; [ \"$1\" != \"$2\" ] || sleep 0.05; kill -s \"$2\" \"$3\"",
                 "bash",
                 first,
                 second,
