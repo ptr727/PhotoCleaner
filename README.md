@@ -86,14 +86,14 @@ PhotoCleaner analyzes and transforms media files through a validation pipeline t
   Longer videos with a matching image trigger a warning but are kept.
 - **Converts video formats**: Remuxes MTS, M2TS, M2T, and MKV to MP4 when MP4 can hold the file.
   That means every video, audio, and subtitle stream, with no attachment. Otherwise an MTS, M2TS, or M2T
-  is remuxed to MKV. An MKV stays as it is. See [Video Containers](#video-containers).
+  is remuxed to MKV. An MKV stays as it is. See [Video Containers][video-containers].
   It re-encodes WMV, ASF, AVI, 3GP, and GIF to MP4 (H.264/AAC). In a MOV or MP4
   with PCM audio, it re-encodes to AAC the PCM and any audio that MP4 cannot hold, and copies the rest. A GIF with one frame, no duration, or one no longer than
   `--duration` becomes a PNG instead. Source metadata (including `ContentIdentifier` and other
   QuickTime tags) is copied to a converted MP4 or PNG using `exiftool -TagsFromFile`. A converted
   MKV gets only the creation date and the camera make and model. An MP4 from a transport stream gets
   the make and model too. The keywords of an MKV become `XMP:Subject` tags in an MP4. An
-  [XMP sidecar](#xmp-sidecars) adds its date and tags to any of them.
+  [XMP sidecar][xmp-sidecars] adds its date and tags to any of them.
 - **Imports into date folders** (via `import` command): Copies (default) or moves supported
   media files from source directories into `outpath/date/filename` using EXIF date metadata.
   Falls back to a deterministic `0001/01` bucket when no date is found. Supports a custom
@@ -277,7 +277,7 @@ Options:
 - `--outpath`: required for `import`. Target directory (created on demand).
 - `--format`: optional (`import` only). A C# date format string used to name date
   subdirectories (default `"yyyy/MM/dd"`). Must be date-only, so time components are rejected.
-  Files with no date in themselves or their [sidecar](#xmp-sidecars) land in a `"0001/01/01"`
+  Files with no date in themselves or their [sidecar][xmp-sidecars] land in a `"0001/01/01"`
   fallback bucket, unless `--datepath` or `--date` gives them one.
 - `--deleteempty`: optional (`import`, `process`). After the command completes, deletes
   empty child subdirectories from the target directory (deepest first). For `import` the
@@ -293,15 +293,15 @@ Options:
   using ExifTool. Files at the root of `--path` receive no tags. Tags are applied with a
   remove-then-add pattern (`-XMP:Subject-= / -XMP:Subject+=`) so existing tags are preserved
   and duplicates are not created. Other tag fields of the file can get them too, see
-  [Tag Fields](#tag-fields). An MKV takes the tags as keywords instead, see
-  [MKV Dates and Tags](#mkv-dates-and-tags). Only MKV and the detected types in `import`'s ExifTool
-  write list are tagged. For any other type the tags go into an [XMP sidecar](#xmp-sidecars).
+  [Tag Fields][tag-fields]. An MKV takes the tags as keywords instead, see
+  [MKV Dates and Tags][mkv-dates-and-tags]. Only MKV and the detected types in `import`'s ExifTool
+  write list are tagged. For any other type the tags go into an [XMP sidecar][xmp-sidecars].
 - `--tags`: optional (`import` only). A comma-separated list of tags applied to
   every organized file (e.g. `--tags "vacation,family trip,2018"`). Tags are applied using the
   same remove-then-add pattern as `--tagpath`. Can be combined with `--tagpath`, and both sets of
   tags are merged. The same types are tagged as with `--tagpath`.
 - `--datepath`: optional (`import`, `process`). When neither a file nor its
-  [sidecar](#xmp-sidecars) has a creation date, infers one from the filename or the directories below `--path` (via `DateFromPath`). It writes the
+  [sidecar][xmp-sidecars] has a creation date, infers one from the filename or the directories below `--path` (via `DateFromPath`). It writes the
   inferred date to the destination file before restoring mtime. A date in `--path` itself or in a
   directory above it is ignored. The time in an iPhone name such as
   `20210502_200152957_iOS.jpg` is UTC, so it is written with a `+00:00` offset. Any other time is
@@ -309,9 +309,9 @@ Options:
   January 1, and only when no directory in the path holds a full date. Opt-in because writing to
   files is destructive. Use it on `import`, since the source path can hold a date that the
   organized path does not. For a type that is neither MKV nor in that write list, the date goes into
-  an [XMP sidecar](#xmp-sidecars).
+  an [XMP sidecar][xmp-sidecars].
   - For `process`, only a converted file is dated, and only when neither its source nor the
-    source's [sidecar](#xmp-sidecars) has a date. The date comes from the source's file name, or else from its folders below `--path`:
+    source's [sidecar][xmp-sidecars] has a date. The date comes from the source's file name, or else from its folders below `--path`:
     - A folder named `2009-01-02`, `2009_01_02`, or `20090102` gives that day, and so do nested
       folders such as `2009/01/02`. The dated folder nearest the file wins.
     - A year folder, as in `2009/01`, gives January 1, but only when no folder holds a full date.
@@ -333,17 +333,17 @@ Options:
   - In an MP4, MOV, or 3GP file it also sets the modified date and the creation date of each track.
     A date up to 1970-01-01 is an exception, see below.
     The modified dates of an image, the modified dates of a video's tracks, and all GPS times stay.
-  - In an MKV it also removes the older dates, see [MKV Dates and Tags](#mkv-dates-and-tags).
+  - In an MKV it also removes the older dates, see [MKV Dates and Tags][mkv-dates-and-tags].
   - The output directory uses the given date.
   - It cannot be combined with `--datepath`.
   - For a type that is neither MKV nor in that write list, the date goes into an
-    [XMP sidecar](#xmp-sidecars), as with `--datepath`.
+    [XMP sidecar][xmp-sidecars], as with `--datepath`.
   - With `--db`, a file imported before is skipped, so its date does not change.
   - An MP4, MOV, or 3GP file gets a date up to 1970-01-01 in XMP. The QuickTime UTC dates
     that a later date would set are cleared. The same holds for one that `--datepath` or `process` dates. ExifTool and FFmpeg read an
     older QuickTime date wrongly. One from 1965 reads as 2031.
 - `--failunwritable`: optional (`import` only). A file fails when its
-  [XMP sidecar](#xmp-sidecars) cannot take a `--tagpath`, `--tags`, `--datepath`, or `--date` write
+  [XMP sidecar][xmp-sidecars] cannot take a `--tagpath`, `--tags`, `--datepath`, or `--date` write
   that belongs there. It is not copied or moved, where by default it imports with a warning.
 - `--db <path>`: optional for `import` and `process`, **required** for `index`. Path to a
   SQLite database file. Uses a single `files` table (`path` PRIMARY KEY, `sha256`, `sha1`,
@@ -404,7 +404,7 @@ Options:
     After a duplicate cull in Immich, `process --imagehash` deletes the kept copy's processed file,
     and `import --imagehash` skips its source.
 - `--report <path>`: optional (`import`, `process`). Writes one JSON document that says what happened to
-  each file, see [Run Report](#run-report). A missing directory is created. A path that cannot be
+  each file, see [Run Report][run-report]. A missing directory is created. A path that cannot be
   written stops the run before any file changes. It needs ExifTool 12.63 or newer, and takes extra
   time to hash the files the run had no need to hash.
 - `--processdb <path>`: optional (`trash` only). Path to the Process.db of the files that were
@@ -502,7 +502,7 @@ exit code should not go on to upload against it.
 
 `import --report <path>` and `process --report <path>` write one JSON document at the end of the run.
 Use it in a script rather than the log, whose text can change in any version.
-The document follows [`report.schema.json`](./PhotoCleaner/report.schema.json), which ships beside
+The document follows [`report.schema.json`][report-schema], which ships beside
 the executable in each release and in the Docker image.
 
 A run that finishes writes the report, whether it exits `0` or `2`. An exit of `2` means that at least
@@ -541,7 +541,7 @@ given holds its default, or `null` where it has none.
 
 `files` holds one entry for each file found below `--path` at the start, sorted by `source`. A name
 that starts with `.photocleaner-` is not listed, since an unfinished import left it. Nor is the
-[sidecar](#xmp-sidecars) of a file. `process` can run
+[sidecar][xmp-sidecars] of a file. `process` can run
 a file more than once, and its one entry holds the final result.
 
 | Field | Meaning |
@@ -551,7 +551,7 @@ a file more than once, and its one entry holds the final result.
 | `reason` | Why, as one of the codes below. |
 | `match` | The full path of the file this one matched. A match in `--db` or `--skipdb` is the path recorded there. For Import.db that is a source, and on a second run it can be the file itself. For a Live Photo video it is the still, which can be gone when only `--db` still lists it. A trash match has none. |
 | `output` | The full path of the file the run leaves, or `null` when it leaves none. A failed file can have one, such as a moved file whose date was not written. |
-| `sidecar` | The full path of the [XMP sidecar](#xmp-sidecars) that the run leaves beside `output`, or `null` without one. |
+| `sidecar` | The full path of the [XMP sidecar][xmp-sidecars] that the run leaves beside `output`, or `null` without one. |
 | `sha256` | The SHA-256 of the source as the run found it. It is `null` only for a file that could not be read. |
 | `sha1` | The SHA-1 of `output`, which Immich uses as its checksum. |
 | `image_hash` | The hash of the image data of `output`. It is `null` when ExifTool gives none, as for a type it cannot hash or an invalid file. It is also `null` when ExifTool never read the file, as for an ignored one. |
@@ -707,7 +707,7 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
       `_hevc`-suffix match in the same folder is used.
    4. Convert legacy or incompatible video formats:
       - Remux: MTS, M2TS, M2T, MKV, to MP4 or MKV by their codecs (no re-encoding), see
-        [Video Containers](#video-containers)
+        [Video Containers][video-containers]
       - Re-encode: WMV, ASF, AVI, 3GP, GIF (H.264 CRF 21 / AAC 128k, padded to even dimensions)
       - Still image: a GIF with one frame, no duration, or no longer than `--duration` takes its
         first frame to PNG. As an MP4 the short clip rule would delete it
@@ -719,7 +719,7 @@ PhotoCleaner verify --path "${HOME}/Intermediate" --db /data/verify.db
         and model. An MP4 from a transport stream gets the make and model too. The keywords of an
         MKV become `XMP:Subject` tags in an MP4. With `--datepath`, a source with no date takes
         one from its name or folder. A sidecar comes ahead of all of these, see
-        [XMP Sidecars](#xmp-sidecars)
+        [XMP Sidecars][xmp-sidecars]
    5. Warn on DNG version > v1.4.
 5. **Reprocess loop**: Any file that was renamed or converted runs through the steps again until stable.
    A file still changing after 10 passes is reported as failed.
@@ -751,7 +751,7 @@ Of the source's metadata, PhotoCleaner writes only the creation date and the cam
 
 A camera can record its make and model in the video stream of a transport stream. A converted MP4 or MKV gets what ExifTool reads there, which for some cameras is the make alone.
 
-An [XMP sidecar](#xmp-sidecars) beside the source gives an MKV its date and tags, and stays beside it.
+An [XMP sidecar][xmp-sidecars] beside the source gives an MKV its date and tags, and stays beside it.
 
 A camera clip at or under `--duration` is converted first, and the next pass deletes it. Its original stays in a `.bak` file unless `--skipbackup` is set.
 
@@ -793,7 +793,7 @@ Some types cannot hold a date or tags that `import` can write, such as AVI, WMV,
 - A conversion to MP4 or PNG merges the sidecar into the output. Its date and tags replace those of the source. Its other fields are added where ExifTool can write them. The backup keeps the rest, so `--skipbackup` loses them.
 - A conversion to MKV writes the date and tags into the output. The sidecar also goes along as `clip.mkv.xmp`, since an MKV cannot hold the other fields.
 - A conversion fails when the sidecar is damaged, and both files stay as they are.
-- A file of a [supported type](#supported-file-types) that is renamed or deleted takes its sidecar along. The sidecar of a backup is `clip.avi.bak.xmp`, and `undo` brings it back.
+- A file of a [supported type][supported-file-types] that is renamed or deleted takes its sidecar along. The sidecar of a backup is `clip.avi.bak.xmp`, and `undo` brings it back.
 - An output never takes a name that only a sidecar holds. It gets the next free name instead.
 - A sidecar beside a file that needs no conversion stays as it is.
 
@@ -826,7 +826,7 @@ It scans the given directories for backup files of supported media types and rev
    `process` can cull an output it converted in the same run, as a short clip or a live photo
    video. It then deletes the output and the marker rather than backing them up. When undo
    cannot tell which file is the output, it changes nothing in that group and counts it as failed.
-   An [XMP sidecar](#xmp-sidecars) beside the output is deleted with it.
+   An [XMP sidecar][xmp-sidecars] beside the output is deleted with it.
 2. **Restore originals** - every other backup is an original and moves back to its own name, with its sidecar.
    Another file can hold that name, such as the original from `X.bak` when `X.bak1` restores.
    A sidecar left without its file holds it too.
@@ -851,9 +851,9 @@ The `import` command copies (default) or moves every supported media file in the
 directories to `outpath/date/filename`:
 
 1. **Date inference** (opt-in via `--datepath`): infers a creation date when neither the file nor its
-   [sidecar](#xmp-sidecars) has one. It reads the source file path below `--path` using `DateFromPath`. It reads filename
+   [sidecar][xmp-sidecars] has one. It reads the source file path below `--path` using `DateFromPath`. It reads filename
    patterns like `20210502_200152.jpg` and directory structures like `2021/05/02/`. The inferred date is
-   written to the destination file, or to its [sidecar](#xmp-sidecars), and used for subdirectory placement.
+   written to the destination file, or to its [sidecar][xmp-sidecars], and used for subdirectory placement.
    Applied before the file is moved so the original path is still available. `--date` skips the
    inference and gives every file the same date, whether or not it holds one.
 2. **Skip checks** (opt-in): before any file operation, the source file is hashed (SHA-256;
@@ -872,7 +872,7 @@ directories to `outpath/date/filename`:
    - `--imagehash` (opt-in): when the whole-file checks find no match, the source's image data
      hash is read with ExifTool. A match in the trash DB counts as trashed in Immich. A match in
      Import.db counts as skipped, and the log names the matched row.
-3. **Date resolution**: reads the date of a [sidecar](#xmp-sidecars) first, and then the embedded
+3. **Date resolution**: reads the date of a [sidecar][xmp-sidecars] first, and then the embedded
    metadata, via `exiftool`. In the file it uses the first date tag that parses. The order starts with `EXIF:DateTimeOriginal`, then the other EXIF, XMP, and video creation
    date tags, and the IPTC date last. A modification date is not used. A date from `--date` replaces
    that one, and `--datepath` can fill in a missing one. Falls back to `DateTime.MinValue` when no
@@ -887,8 +887,8 @@ directories to `outpath/date/filename`:
    last extension changes. Existing library files are not renamed. An extension that does not match
    the content stays, and the file still takes its date and tags. `process` corrects the extension.
 6. **Tagging**: `--tagpath` splits the source sub-directory path relative to `--path` into
-   tokens and writes each as an `XMP:Subject` tag. Other [tag fields](#tag-fields) can get it too. An MKV takes keywords instead. `--tags` applies explicit comma-separated
-   tags to every file. A type that holds no tags gets them in an [XMP sidecar](#xmp-sidecars). Both can be combined, and tags are merged and deduplicated. Applied after
+   tokens and writes each as an `XMP:Subject` tag. Other [tag fields][tag-fields] can get it too. An MKV takes keywords instead. `--tags` applies explicit comma-separated
+   tags to every file. A type that holds no tags gets them in an [XMP sidecar][xmp-sidecars]. Both can be combined, and tags are merged and deduplicated. Applied after
    copy/move, before mtime restore. Files at the root of `--path` receive no path tags.
 7. **Collision handling**: a taken name gets a `_1`, `_2`, ... suffix (e.g. `photo_1.jpg`),
    and a warning is logged. A name is taken when a file in the destination already has it,
@@ -1390,6 +1390,15 @@ The third-party tools, libraries, and actions this project depends on.
 Licensed under the [MIT License][license]\
 ![GitHub License][license-shield]
 
+<!-- Sections -->
+
+[mkv-dates-and-tags]: #mkv-dates-and-tags
+[run-report]: #run-report
+[supported-file-types]: #supported-file-types
+[tag-fields]: #tag-fields
+[video-containers]: #video-containers
+[xmp-sidecars]: #xmp-sidecars
+
 <!-- Shields -->
 
 [coverage-shield]: https://img.shields.io/codecov/c/github/ptr727/PhotoCleaner/main?logo=codecov&label=Coverage
@@ -1417,6 +1426,7 @@ Licensed under the [MIT License][license]\
 [guide]: ./GUIDE.md
 [history]: ./HISTORY.md
 [license]: ./LICENSE
+[report-schema]: ./PhotoCleaner/report.schema.json
 
 <!-- External -->
 
