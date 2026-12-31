@@ -9,12 +9,13 @@ public sealed class LifetimeTests : IDisposable
     private const string ReleaseImage = "photocleaner:local";
 
     // The first line names the app and the tool, and each interrupt the tool sees adds one more.
-    // It lingers after the first, so a second one would show.
+    // It lingers after the first, so a second one would show, and a kill would cut its cleanup short.
     private const string StopsOnInterrupt = """
         trap 'echo interrupted >> "$0.log"; stop=1' INT
         echo "$PPID $$" >> "$0.log"
         while [ -z "$stop" ]; do sleep 0.05; done
         for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.05; done
+        echo cleaned >> "$0.log"
         exit 130
         """;
 
@@ -71,7 +72,50 @@ public sealed class LifetimeTests : IDisposable
         (await File.ReadAllLinesAsync(ToolLog, _timeout.Token))
             .Skip(1)
             .Should()
-            .Equal("interrupted");
+            .Equal("interrupted", "cleaned");
+    }
+
+    // The runtime can run the two handlers in either order, so the logged signal is the one to match.
+    [Theory]
+    [InlineData("HUP", "HUP")]
+    [InlineData("TERM", "HUP")]
+    [InlineData("HUP", "TERM")]
+    public async Task Main_HangupBackToBackWithAnotherSignal_LetsToolCleanUp(
+        string first,
+        string second
+    )
+    {
+        using Process shell = StartApp(StopsOnInterrupt);
+        (Task<string> output, int app, int tool) = await WaitForToolAsync(shell);
+
+        // The kernel merges a second pending signal of the same number, so that pair needs a gap.
+        (
+            await RunAsync(
+                "bash",
+                "-c",
+                "kill -s \"$1\" \"$3\"; [ \"$1\" != \"$2\" ] || sleep 0.05; kill -s \"$2\" \"$3\"",
+                "bash",
+                first,
+                second,
+                $"{app}"
+            )
+        )
+            .ExitCode.Should()
+            .Be(0);
+        string log = await output;
+
+        log.Should().NotContain("killing tools");
+        string logged = log.Contains("SIGHUP received, stopping", StringComparison.Ordinal)
+            ? "HUP"
+            : "TERM";
+        logged.Should().BeOneOf(first, second);
+        log.Should().Contain($"SIG{logged} received, stopping");
+        log.Should().Contain($"status {(logged == "HUP" ? 129 : 143)}");
+        IsRunning(tool).Should().BeFalse();
+        (await File.ReadAllLinesAsync(ToolLog, _timeout.Token))
+            .Skip(1)
+            .Should()
+            .Equal("interrupted", "cleaned");
     }
 
     [Fact]
@@ -89,7 +133,7 @@ public sealed class LifetimeTests : IDisposable
         (await File.ReadAllLinesAsync(ToolLog, _timeout.Token))
             .Skip(1)
             .Should()
-            .Equal("interrupted");
+            .Equal("interrupted", "cleaned");
     }
 
     [Fact]
